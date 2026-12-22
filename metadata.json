@@ -1,0 +1,6 @@
+{
+  "name": "Sistema Solar 3D — Edição Definitiva Supernova",
+  "description": "Simulação 3D ultra-realista do Sistema Solar com órbitas Keplerianas, shaders GLSL de pós-processamento, cinematografia de Supernova e síntese de áudio procedural Web Audio API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

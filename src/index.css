@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+:root {
+  --neon-cyan: #7dd3fc;
+  --neon-green: #6ee7b7;
+  --neon-pink: #f472b6;
+  --neon-amber: #fbbf24;
+  --neon-blue: #38bdf8;
+  --panel-bg: rgba(8, 12, 20, 0.88);
+  --panel-border: rgba(255, 255, 255, 0.11);
+  --panel-glow: rgba(56, 189, 248, 0.08);
+  --text-dim: #94a3b8;
+  --text-bright: #f1f5f9;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body, html {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #02040a;
+  font-family: 'Share Tech Mono', ui-monospace, SFMono-Regular, Menlo, sans-serif;
+  color: var(--text-bright);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-orbitron {
+  font-family: 'Orbitron', sans-serif;
+}
+
+.font-mono-sci {
+  font-family: 'Share Tech Mono', ui-monospace, SFMono-Regular, Menlo, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined minimal range inputs */
+input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.16);
+  height: 3px;
+  border-radius: 999px;
+  outline: none;
+}
+
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 1.5px solid rgba(56, 189, 248, 0.75);
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease;
+}
+
+input[type=range]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  background: #ffffff;
+}
+
+/* Subtle calm animations */
+@keyframes pulseRed {
+  from { opacity: 0.85; }
+  to { opacity: 1; }
+}
+
+.animate-pulse-red {
+  animation: pulseRed 2.2s infinite alternate ease-in-out;
+}
+
+@keyframes pulseAmber {
+  0%, 100% { opacity: 0.94; }
+  50% { opacity: 1; }
+}
+
+.animate-pulse-amber {
+  animation: pulseAmber 2.6s infinite ease-in-out;
+}
+
+@keyframes slideInSmooth {
+  0% {
+    opacity: 0;
+    transform: translateX(-10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-slide-in-smooth {
+  animation: slideInSmooth 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes blinkSlow {
+  from { opacity: 0.5; }
+  to { opacity: 1; }
+}
+
+.animate-blink {
+  animation: blinkSlow 1s infinite alternate;
+}
+
+/* Cinema Widescreen bars */
+.cinema-bar {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background: #000;
+  z-index: 20;
+  transition: height 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.cinema-bar-top {
+  top: 0;
+}
+
+.cinema-bar-bottom {
+  bottom: 0;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Planet POV Panel Smooth Transitions & Fade-in */
+@keyframes povFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(5px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-pov-fade-in {
+  animation: povFadeIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes povPanelSwitch {
+  0% {
+    opacity: 0.15;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-pov-panel-switch {
+  animation: povPanelSwitch 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes povProgressFill {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.9;
+  }
+  85% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0.45;
+  }
+}
+
+.pov-progress-fast {
+  transform-origin: left center;
+  animation: povProgressFill 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pov-progress-smooth {
+  transform-origin: left center;
+  animation: povProgressFill 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pov-progress-cinematic {
+  transform-origin: left center;
+  animation: povProgressFill 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes povSheen {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateX(130%);
+    opacity: 0;
+  }
+}
+
+.animate-pov-sheen {
+  animation: povSheen 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pov-fade-in,
+  .animate-pov-panel-switch,
+  .animate-pov-sheen,
+  .pov-progress-fast,
+  .pov-progress-smooth,
+  .pov-progress-cinematic {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
