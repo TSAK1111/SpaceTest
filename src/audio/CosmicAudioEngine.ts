@@ -674,4 +674,88 @@ export class CosmicAudioEngine {
     osc.stop(now + 1.15);
     over.stop(now + 1.15);
   }
+
+  /**
+   * Subtle procedural planetary footstep (rock, sand/regolith, ice, cloud-deck soft, plasma boot)
+   */
+  public playFootstep(
+    kind: 'rock' | 'sand' | 'ice' | 'soft' | 'plasma',
+    sprint = false
+  ): void {
+    if (!this.enabled || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const vol = sprint ? 0.085 : 0.055;
+
+    // Low-end boot heel thud
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'sine';
+    const baseF = kind === 'ice' ? 118 : kind === 'plasma' ? 76 : kind === 'soft' ? 68 : 88;
+    thud.frequency.setValueAtTime(baseF * (0.94 + Math.random() * 0.14), now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.07);
+    tg.gain.setValueAtTime(0.001, now);
+    tg.gain.linearRampToValueAtTime(vol * 0.9, now + 0.006);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+    thud.connect(tg);
+    tg.connect(this.sfxGain);
+    thud.start(now);
+    thud.stop(now + 0.095);
+
+    // Surface crunch / grit texture
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const startOff = Math.random() * Math.max(0.1, this.noiseBuffer.duration - 0.15);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = kind === 'ice' ? 'highpass' : 'bandpass';
+      bp.frequency.setValueAtTime(
+        kind === 'ice'
+          ? 2400 + Math.random() * 600
+          : kind === 'sand'
+          ? 760 + Math.random() * 240
+          : kind === 'plasma'
+          ? 420 + Math.random() * 140
+          : kind === 'soft'
+          ? 300 + Math.random() * 90
+          : 1180 + Math.random() * 380,
+        now
+      );
+      bp.Q.setValueAtTime(kind === 'ice' ? 0.9 : 1.6, now);
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(vol * (kind === 'soft' ? 0.45 : 0.72), now + 0.01);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + (kind === 'sand' ? 0.11 : 0.075));
+
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.reverbSend || this.sfxGain);
+      n.start(now, startOff, 0.13);
+    }
+  }
+
+  /**
+   * Weighted landing thump scaled by vertical impact velocity
+   */
+  public playJumpLand(
+    intensity: number,
+    kind: 'rock' | 'sand' | 'ice' | 'soft' | 'plasma'
+  ): void {
+    if (!this.enabled || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.min(1.0, Math.max(0.2, intensity));
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11 * clamped, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.17);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+    this.playFootstep(kind, clamped > 0.55);
+  }
 }

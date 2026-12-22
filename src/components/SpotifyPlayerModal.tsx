@@ -118,7 +118,7 @@ export function SpotifyPlayerModal({
   isOpen,
   onClose,
   onTrackChange,
-  lyricsVisible = true,
+  lyricsVisible = false,
   onToggleLyrics,
   initialTab = 'queue'
 }: SpotifyPlayerModalProps) {

@@ -66,6 +66,16 @@ import {
   STELLAR_COLOR_PRESETS,
   AMBIENT_PRESETS
 } from './components/LightingStudioPanel';
+import {
+  createRealSurfaceHorizon,
+  RealSurfaceHorizonHandle,
+  getWorldGravityG,
+  getFootstepSurfaceKind
+} from './scene/RealSurfaceHorizon';
+import {
+  SURFACE_PROFILES,
+  SURFACE_WORLD_ORDER
+} from './scene/surfaceProfiles';
 
 type CameraMode = 'ORBITAL' | 'FREE' | 'CHASE' | 'SURFACE' | 'TOP' | 'SIDE' | 'ECLIPSE' | 'POLE' | 'RINGS' | 'DRONE' | 'SYSTEM' | 'TOUR' | 'CINEMATIC' | 'CUTSCENE';
 type CinematicShotStyle = 'AUTO' | 'ORBIT_SWEEP' | 'HORIZON_FLYBY' | 'RING_GLIDE' | 'ECLIPSE_REVEAL' | 'LOW_CRESCENT' | 'VERTIGO_PULL' | 'SOLAR_PANORAMA';
@@ -114,8 +124,10 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('ORBITAL');
   const [isAudioEnabled, setIsAudioEnabled] = useState<boolean>(false);
   const [isMusicModalOpen, setIsMusicModalOpen] = useState<boolean>(false);
+  const [surfaceTimeMode, setSurfaceTimeMode] = useState<'day' | 'dusk' | 'night' | 'auto'>('dusk');
+  const [surfaceGazeUp, setSurfaceGazeUp] = useState<boolean>(false);
   const [musicInitialTab, setMusicInitialTab] = useState<'queue' | 'lyrics'>('queue');
-  const [showLyrics, setShowLyrics] = useState<boolean>(true);
+  const [showLyrics, setShowLyrics] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(0.7);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [pausedAxialPlanets, setPausedAxialPlanets] = useState<string[]>([]);
@@ -185,6 +197,34 @@ export default function App() {
   const chaseSideRef = useRef<1 | -1>(1);
   const surfacePanPausedRef = useRef<boolean>(false);
   const surfaceAzimuthRef = useRef<number>(0);
+  const surfaceTimeModeRef = useRef<'day' | 'dusk' | 'night' | 'auto'>('dusk');
+  const realSurfaceRef = useRef<RealSurfaceHorizonHandle | null>(null);
+  const surfaceYawRef = useRef<number>(0);
+  const surfacePitchRef = useRef<number>(0.18);
+  const surfaceFovRef = useRef<number>(74);
+  const surfaceLonOffsetRef = useRef<number>(0);
+  const surfaceWalkRef = useRef({
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    y: 0,
+    vy: 0,
+    grounded: true,
+    stridePhase: 0,
+    prevSinStride: 0,
+    headBob: 0
+  });
+  const surfaceDragRef = useRef<{ active: boolean; x: number; y: number }>({ active: false, x: 0, y: 0 });
+  const surfacePhaseTextRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceElevTextRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceCompassRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceWalkerStatsRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceNearestPlanetRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceBaseDistRef = useRef<HTMLSpanElement | null>(null);
+  const surfaceLastUiUpdateRef = useRef<number>(0);
+  const hiddenSurfaceMeshesRef = useRef<THREE.Object3D[]>([]);
+  const hiddenSurfaceBodyIdRef = useRef<string | null>(null);
   const tourPausedRef = useRef<boolean>(false);
   const tourProgressBarRef = useRef<HTMLDivElement | null>(null);
   const eclipseOffsetRef = useRef<-1 | 0 | 1>(0);
@@ -446,6 +486,10 @@ export default function App() {
   }, [isMusicModalOpen]);
 
   useEffect(() => {
+    surfaceTimeModeRef.current = surfaceTimeMode;
+  }, [surfaceTimeMode]);
+
+  useEffect(() => {
     isIdleHiddenRef.current = isIdleHidden;
   }, [isIdleHidden]);
 
@@ -656,6 +700,11 @@ export default function App() {
         focusOnSelected(id);
       } else if (m === 'SURFACE') {
         surfaceAzimuthRef.current = 0;
+        surfaceYawRef.current = 0;
+        surfacePitchRef.current = 0.18;
+        surfaceLonOffsetRef.current = 0;
+        surfaceWalkRef.current = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0, grounded: true, stridePhase: 0, prevSinStride: 0, headBob: 0 };
+        setSurfaceGazeUp(false);
       } else {
         focusOnSelected(id);
       }
@@ -929,6 +978,18 @@ export default function App() {
     } else if (mode === 'SURFACE') {
       controls.enabled = false;
       surfaceAzimuthRef.current = 0;
+      surfaceYawRef.current = 0;
+      surfacePitchRef.current = 0.18;
+      surfaceFovRef.current = 74;
+      surfaceLonOffsetRef.current = 0;
+      surfaceWalkRef.current = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0, grounded: true, stridePhase: 0, prevSinStride: 0, headBob: 0 };
+      setSurfaceGazeUp(false);
+      setSurfacePanPaused(false);
+      surfacePanPausedRef.current = false;
+      camera.fov = 74;
+      camera.near = 0.12;
+      camera.far = 75000;
+      camera.updateProjectionMatrix();
       cameraOffsetRef.current.set(0, 0, 0);
     } else if (mode === 'ECLIPSE' || mode === 'POLE' || mode === 'RINGS' || mode === 'DRONE' || mode === 'SYSTEM') {
       controls.enabled = false;
@@ -1469,20 +1530,40 @@ export default function App() {
         audioRef.current?.playHoloClick();
       } else if (e.code === 'KeyC' && cameraModeRef.current !== 'FREE') {
         setShowLyrics(prev => !prev);
+      } else if (e.code === 'Space' && cameraModeRef.current === 'SURFACE') {
+        e.preventDefault();
+        const wk = surfaceWalkRef.current;
+        if (wk.grounded) {
+          const grav = getWorldGravityG(selectedBodyIdRef.current);
+          // Scale jump impulse realistically: Moon/Pluto launch floaty arcs; Earth feels natural
+          wk.vy = Math.min(10.5, Math.max(4.6, 5.8 * Math.pow(grav, 0.22)));
+          wk.grounded = false;
+          const surfP = SURFACE_PROFILES[selectedBodyIdRef.current] || SURFACE_PROFILES.earth;
+          audioRef.current?.playFootstep(getFootstepSurfaceKind(surfP), true);
+        }
       } else if (e.code === 'Space' && cameraModeRef.current !== 'FREE') {
         e.preventDefault();
         setIsPaused(prev => !prev);
         audioRef.current?.playHoloClick();
-      } else if ((e.code === 'ArrowRight' || e.code === 'BracketRight') && cameraModeRef.current !== 'FREE' && !cutsceneRef.current.active) {
+      } else if ((e.code === 'ArrowRight' || e.code === 'BracketRight') && cameraModeRef.current !== 'FREE' && cameraModeRef.current !== 'SURFACE' && !cutsceneRef.current.active) {
         const idx = CELESTIAL_DATA.findIndex(b => b.id === selectedBodyIdRef.current);
         const next = CELESTIAL_DATA[(idx + 1 + CELESTIAL_DATA.length) % CELESTIAL_DATA.length];
         handleSelectPlanet(next.id, true);
         audioRef.current?.playHoloClick();
-      } else if ((e.code === 'ArrowLeft' || e.code === 'BracketLeft') && cameraModeRef.current !== 'FREE' && !cutsceneRef.current.active) {
+      } else if ((e.code === 'ArrowLeft' || e.code === 'BracketLeft') && cameraModeRef.current !== 'FREE' && cameraModeRef.current !== 'SURFACE' && !cutsceneRef.current.active) {
         const idx = CELESTIAL_DATA.findIndex(b => b.id === selectedBodyIdRef.current);
         const prev = CELESTIAL_DATA[(idx - 1 + CELESTIAL_DATA.length) % CELESTIAL_DATA.length];
         handleSelectPlanet(prev.id, true);
         audioRef.current?.playHoloClick();
+      } else if (e.code === 'KeyR' && cameraModeRef.current === 'SURFACE') {
+        surfaceWalkRef.current.x = 0;
+        surfaceWalkRef.current.z = 0;
+        surfaceWalkRef.current.vx = 0;
+        surfaceWalkRef.current.vz = 0;
+        surfaceWalkRef.current.y = 0;
+        surfaceWalkRef.current.vy = 0;
+        surfaceWalkRef.current.grounded = true;
+        audioRef.current?.playWhoosh();
       } else if (e.code === 'Escape') {
         if (isPhotoModeRef.current) {
           setIsPhotoMode(false);
@@ -1515,12 +1596,12 @@ export default function App() {
     scene.fog = new THREE.FogExp2(0x000103, 0.000024);
     sceneRef.current = scene;
 
-    // Camera
+    // Camera (extended far clip 75000 for deep-space clarity from planetary surfaces)
     const camera = new THREE.PerspectiveCamera(
       48,
       window.innerWidth / window.innerHeight,
       0.5,
-      45000
+      75000
     );
     camera.position.set(0, 450, 1400);
     cameraRef.current = camera;
@@ -1591,6 +1672,10 @@ export default function App() {
     deepSpaceEnvRef.current = deepSpaceEnv;
     starFieldRef.current = deepSpaceEnv.starField;
     nebulaMaterialsRef.current = [];
+
+    // Real-scene translucent atmospheric horizon rig for true 1st-person surface mode
+    const realSurface = createRealSurfaceHorizon(scene, SURFACE_PROFILES.earth);
+    realSurfaceRef.current = realSurface;
 
     // Belts (Asteroid & Kuiper) with soft circular sprites & natural rock/ice color variation
     const makeBelt = (
@@ -2714,7 +2799,7 @@ export default function App() {
     const mouseVec = new THREE.Vector2();
 
     const handleCanvasClick = (e: MouseEvent) => {
-      if (cutsceneRef.current.active) return;
+      if (cutsceneRef.current.active || cameraModeRef.current === 'SURFACE') return;
       // Ignore if user was dragging the camera
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
 
@@ -2747,8 +2832,46 @@ export default function App() {
       }
     };
 
+    // Real-scene 1st-person surface pointer free-look & scroll optical FOV zoom
+    const handleSurfacePointerDown = (e: PointerEvent) => {
+      if (cameraModeRef.current !== 'SURFACE') return;
+      surfaceDragRef.current.active = true;
+      surfaceDragRef.current.x = e.clientX;
+      surfaceDragRef.current.y = e.clientY;
+    };
+    const handleSurfacePointerMove = (e: PointerEvent) => {
+      if (cameraModeRef.current !== 'SURFACE' || !surfaceDragRef.current.active) return;
+      const dx = e.clientX - surfaceDragRef.current.x;
+      const dy = e.clientY - surfaceDragRef.current.y;
+      surfaceDragRef.current.x = e.clientX;
+      surfaceDragRef.current.y = e.clientY;
+      surfaceYawRef.current -= dx * 0.0044;
+      surfacePitchRef.current = THREE.MathUtils.clamp(
+        surfacePitchRef.current + dy * 0.0042,
+        -0.28,
+        1.48
+      );
+    };
+    const handleSurfacePointerUp = () => {
+      surfaceDragRef.current.active = false;
+    };
+    const handleSurfaceWheel = (e: WheelEvent) => {
+      if (cameraModeRef.current !== 'SURFACE') return;
+      e.preventDefault();
+      surfaceFovRef.current = THREE.MathUtils.clamp(
+        surfaceFovRef.current + e.deltaY * 0.048,
+        18,
+        95
+      );
+    };
+
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('click', handleCanvasClick);
+    canvas.addEventListener('pointerdown', handleSurfacePointerDown);
+    window.addEventListener('pointermove', handleSurfacePointerMove);
+    window.addEventListener('pointerup', handleSurfacePointerUp);
+    window.addEventListener('pointercancel', handleSurfacePointerUp);
+    canvas.addEventListener('wheel', handleSurfaceWheel, { passive: false });
 
     // Initial focus on Earth
     focusOnSelected('earth');
@@ -2763,6 +2886,10 @@ export default function App() {
     const _prevSelectedPos = new THREE.Vector3();
     let _prevSelectedId = '';
     const _scratchOrigin = new THREE.Vector3(0, 0, 0);
+    const _surfU3 = new THREE.Vector3();
+    const _surfLocalUp = new THREE.Vector3();
+    const _surfRight = new THREE.Vector3();
+    const _surfLookDir = new THREE.Vector3();
     let animId = 0;
     let isDisposed = false;
     let elapsedReal = 0;
@@ -3544,6 +3671,28 @@ export default function App() {
         }
       };
 
+      // Restore opaque planet sphere & near plane whenever leaving real-scene 1st-person mode
+      if (cMode !== 'SURFACE') {
+        if (realSurfaceRef.current?.group.visible) {
+          realSurfaceRef.current.setVisible(false);
+        }
+        if (hiddenSurfaceMeshesRef.current.length > 0) {
+          for (const obj of hiddenSurfaceMeshesRef.current) {
+            obj.visible = true;
+          }
+          hiddenSurfaceMeshesRef.current = [];
+          hiddenSurfaceBodyIdRef.current = null;
+        }
+        if (Math.abs(camera.near - 0.5) > 0.01) {
+          camera.near = 0.5;
+          camera.up.set(0, 1, 0);
+          camera.updateProjectionMatrix();
+        }
+        if (scene.fog instanceof THREE.FogExp2 && Math.abs(scene.fog.density - 0.000024) > 0.000002) {
+          scene.fog.density = 0.000024;
+        }
+      }
+
       if (cMode === 'FREE') {
         const f = freeFlyRef.current;
         const isTurbo = Boolean(f.keys['ShiftLeft'] || f.keys['ShiftRight']);
@@ -3861,56 +4010,268 @@ export default function App() {
         _prevSelectedPos.copy(_scratchB);
         _prevSelectedId = selectedObj.data.id;
       } else if (cMode === 'SURFACE' && selectedObj) {
-        // Living sunlit golden-hour horizon vantage (safe limb height, never dark or clipped inside planet)
-        smoothFov(58, 3.8);
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const rad = profile.visualRadius;
+        // TRUE Walkable 1st-person planetary exploration inside the REAL Solar System!
+        const activeId = selectedObj.data.id;
+        const surfProfile = SURFACE_PROFILES[activeId] || SURFACE_PROFILES.earth;
+        const camProfile = getPlanetCameraProfile(activeId);
+        const rad = camProfile.visualRadius;
 
-        if (!surfacePanPausedRef.current) {
-          surfaceAzimuthRef.current += delta * 0.11;
+        // Crisp depth precision for 1.5km planetary horizon + crystal-clear 75km deep space
+        if (Math.abs(camera.near - 0.12) > 0.005) {
+          camera.near = 0.12;
+          camera.updateProjectionMatrix();
         }
-        const pan = surfaceAzimuthRef.current;
+        if (scene.fog instanceof THREE.FogExp2 && Math.abs(scene.fog.density - 0.000005) > 0.000001) {
+          scene.fog.density = 0.000005;
+        }
 
-        if (selectedObj.data.id === 'sun') {
-          const sunRim = Math.max(getBodySafeCameraRadius('sun'), rad * 1.32);
-          _scratchA.set(Math.cos(pan * 0.6) * sunRim, rad * 0.42 + Math.sin(pan * 0.4) * rad * 0.18, Math.sin(pan * 0.6) * sunRim);
-          _scratchC.set(-Math.sin(pan * 0.6) * rad * 2.8, rad * 0.32, Math.cos(pan * 0.6) * rad * 2.8);
+        // Hide ONLY the opaque sphere/shell of the stood-on body while keeping its REAL 3D rings & moons visible!
+        if (hiddenSurfaceBodyIdRef.current !== activeId) {
+          for (const obj of hiddenSurfaceMeshesRef.current) {
+            obj.visible = true;
+          }
+          hiddenSurfaceMeshesRef.current = [];
+          hiddenSurfaceBodyIdRef.current = activeId;
+
+          const hideObj = (o: THREE.Object3D | null | undefined) => {
+            if (o && o.visible) {
+              o.visible = false;
+              hiddenSurfaceMeshesRef.current.push(o);
+            }
+          };
+
+          if (activeId === 'sun') {
+            hideObj(sunMeshRef.current);
+            hideObj(outerCoronaMeshRef.current);
+            hideObj(sunHaloSpriteRef.current);
+            hideObj(sunProminencesRef.current);
+          } else if (activeId === 'moon') {
+            hideObj(selectedObj.mesh);
+          } else {
+            hideObj(selectedObj.spinMesh);
+            if (selectedObj.tiltGroup) {
+              for (const child of selectedObj.tiltGroup.children) {
+                const nm = child.name || '';
+                if (
+                  nm.endsWith('-atmosphere') ||
+                  nm === 'earth-clouds' ||
+                  nm === 'earth-outer-atmosphere'
+                ) {
+                  hideObj(child);
+                }
+              }
+            }
+          }
+        }
+
+        // --- Walkable Physics (WASD/Arrows move, Shift sprint, Space real-gravity jump!) ---
+        const ks = freeFlyRef.current.keys;
+        const wk = surfaceWalkRef.current;
+        const isSprint = Boolean(ks['ShiftLeft'] || ks['ShiftRight']);
+        const gravG = getWorldGravityG(activeId);
+        const footKind = getFootstepSurfaceKind(surfProfile);
+
+        // Optional Q/E camera yaw rotation for keyboard-only explorers
+        if (ks['KeyQ']) surfaceYawRef.current -= delta * 1.45;
+        if (ks['KeyE']) surfaceYawRef.current += delta * 1.45;
+
+        const yaw = surfaceYawRef.current + surfaceAzimuthRef.current;
+        const fwdInput = (ks['KeyW'] || ks['ArrowUp'] ? 1 : 0) - (ks['KeyS'] || ks['ArrowDown'] ? 1 : 0);
+        const strafeInput = (ks['KeyD'] || ks['ArrowRight'] ? 1 : 0) - (ks['KeyA'] || ks['ArrowLeft'] ? 1 : 0);
+        const moveMag = Math.hypot(fwdInput, strafeInput);
+
+        const maxWalkSpeed = isSprint ? 24.5 : 10.8;
+        let wishX = 0;
+        let wishZ = 0;
+        if (moveMag > 0.01) {
+          const nf = fwdInput / moveMag;
+          const ns = strafeInput / moveMag;
+          // Local horizontal frame: -Z is forward at yaw=0, +X is right at yaw=0
+          const sinY = Math.sin(yaw);
+          const cosY = Math.cos(yaw);
+          wishX = (sinY * nf + cosY * ns) * maxWalkSpeed;
+          wishZ = (-cosY * nf + sinY * ns) * maxWalkSpeed;
+        }
+
+        const accelRate = wk.grounded ? 10.5 : 3.2;
+        wk.vx = THREE.MathUtils.damp(wk.vx, wishX, accelRate, delta);
+        wk.vz = THREE.MathUtils.damp(wk.vz, wishZ, accelRate, delta);
+        wk.x += wk.vx * delta;
+        wk.z += wk.vz * delta;
+
+        // Vertical gravity physics & ground height hugging
+        const groundY = realSurfaceRef.current ? realSurfaceRef.current.getGroundHeight(wk.x, wk.z) : 0;
+        const gravityAccel = 9.81 * Math.max(0.08, Math.min(2.6, gravG));
+        if (!wk.grounded || wk.y > groundY + 0.02 || wk.vy > 0) {
+          wk.vy -= gravityAccel * delta;
+          wk.y += wk.vy * delta;
+          if (wk.y <= groundY) {
+            const impact = Math.abs(wk.vy);
+            wk.y = groundY;
+            wk.vy = 0;
+            if (!wk.grounded && impact > 2.2) {
+              audioRef.current?.playJumpLand(Math.min(1, impact / 12), footKind);
+            }
+            wk.grounded = true;
+          }
         } else {
-          // Stand on the golden sunlit limb looking tangentially across the glowing atmosphere & distant Sun
-          const hLen = Math.hypot(_scratchB.x, _scratchB.z) || 1;
-          const toSunX = -_scratchB.x / hLen;
-          const toSunZ = -_scratchB.z / hLen;
-          const sideX = -toSunZ;
-          const sideZ = toSunX;
-
-          // Position near safe limb altitude (outside atmosphere & ring clearance)
-          const limbR = Math.max(getBodySafeCameraRadius(selectedObj.data.id) * 1.02, rad * profile.surfaceOffsetFactor * 1.06);
-          const posAngle = 0.52 + Math.sin(pan * 0.35) * 0.25;
-          const dirX = toSunX * Math.cos(posAngle) + sideX * Math.sin(posAngle);
-          const dirZ = toSunZ * Math.cos(posAngle) + sideZ * Math.sin(posAngle);
-
-          _scratchA.set(
-            _scratchB.x + dirX * limbR * 0.68,
-            _scratchB.y + limbR * 0.84,
-            _scratchB.z + dirZ * limbR * 0.68
-          );
-          // Sweep gaze across the sunlit horizon toward the sky/Sun/rings
-          const lookAngle = pan * 0.45;
-          const lookX = toSunX * Math.cos(lookAngle) + sideX * Math.sin(lookAngle);
-          const lookZ = toSunZ * Math.cos(lookAngle) + sideZ * Math.sin(lookAngle);
-          _scratchC.set(
-            _scratchB.x + lookX * rad * 3.8,
-            _scratchB.y + rad * 0.68 + Math.sin(pan * 0.5) * rad * 0.22,
-            _scratchB.z + lookZ * rad * 3.8
-          );
+          wk.y = THREE.MathUtils.damp(wk.y, groundY, 18.0, delta);
         }
-        camera.position.lerp(_scratchA, damp(4.0));
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 4.2, delta);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(_scratchC);
+
+        // Stride-synced subtle head-bob + procedural footstep audio
+        const horizSpeed = Math.hypot(wk.vx, wk.vz);
+        if (wk.grounded && horizSpeed > 0.7) {
+          const strideRate = isSprint ? 11.2 : 7.4;
+          wk.stridePhase += delta * strideRate * (0.45 + 0.55 * Math.min(1, horizSpeed / maxWalkSpeed));
+          const sinS = Math.sin(wk.stridePhase);
+          if (wk.prevSinStride <= 0 && sinS > 0) {
+            audioRef.current?.playFootstep(footKind, isSprint);
+          }
+          wk.prevSinStride = sinS;
+          const bobAmp = isSprint ? 0.14 : 0.085;
+          wk.headBob = THREE.MathUtils.damp(wk.headBob, Math.abs(sinS) * bobAmp, 14, delta);
+        } else {
+          wk.headBob = THREE.MathUtils.damp(wk.headBob, 0, 10, delta);
+          wk.prevSinStride = 0;
+        }
+
+        // Subtle dynamic FOV widening when sprinting across the planet
+        const targetFov = THREE.MathUtils.clamp(
+          surfaceFovRef.current + (isSprint && horizSpeed > 12 ? 4.5 : 0),
+          18,
+          98
+        );
+        smoothFov(targetFov, 6.2);
+
+        selectedObj.mesh.getWorldPosition(_scratchB);
+
+        // Compute REAL 3D Sun direction from the observer's planet
+        const sunDir = _scratchD;
+        if (activeId === 'sun') {
+          sunDir.set(1, 0.22, -0.25).normalize();
+        } else {
+          sunDir.copy(_scratchOrigin).sub(_scratchB);
+          if (sunDir.lengthSq() < 1e-4) sunDir.set(1, 0, 0);
+          else sunDir.normalize();
+        }
+
+        // Build orthonormal basis around real Sun vector so Day / Dusk / Night match actual solar elevation
+        const wUp = _scratchA.set(0, 1, 0);
+        const u2 = _scratchC.copy(wUp).addScaledVector(sunDir, -wUp.dot(sunDir));
+        if (u2.lengthSq() < 1e-4) u2.set(0, 0, 1);
+        else u2.normalize();
+        const u3 = _surfU3.crossVectors(u2, sunDir).normalize();
+
+        const modeT = surfaceTimeModeRef.current;
+        // Walking far actually rotates your planet position subtly beneath the real stars & Sun!
+        const hikeTiltLon = THREE.MathUtils.clamp(wk.z * -0.00055, -1.2, 1.2);
+        const hikeTiltLat = THREE.MathUtils.clamp(wk.x * 0.00045, -0.8, 0.8);
+        let elevRad = THREE.MathUtils.degToRad(5.5);
+        if (modeT === 'day') elevRad = THREE.MathUtils.degToRad(32) + hikeTiltLon;
+        else if (modeT === 'dusk') elevRad = THREE.MathUtils.degToRad(5.5) + hikeTiltLon;
+        else if (modeT === 'night') elevRad = THREE.MathUtils.degToRad(-28) + hikeTiltLon;
+        else {
+          if (!surfacePanPausedRef.current) {
+            surfaceLonOffsetRef.current += delta * 0.14;
+          }
+          elevRad = Math.sin(surfaceLonOffsetRef.current) * 0.72 + hikeTiltLon * 0.5;
+        }
+
+        // Stand at elevated latitude on ringed giants so their real 3D rings arch overhead across the sky
+        const latAng = (activeId === 'saturn' || activeId === 'uranus' ? 0.52 : 0.22) + hikeTiltLat;
+        const localUp = _surfLocalUp
+          .copy(sunDir).multiplyScalar(Math.sin(elevRad))
+          .addScaledVector(u2, Math.cos(elevRad) * Math.cos(latAng))
+          .addScaledVector(u3, Math.cos(elevRad) * Math.sin(latAng))
+          .normalize();
+
+        const surfaceR = activeId === 'sun' ? rad * 1.15 : rad * 1.045;
+        // Anchor horizon rig directly on planet surface; raise camera eyes above ground height + jump + bob!
+        camera.position.copy(_scratchB).addScaledVector(localUp, surfaceR);
+
+        if (realSurfaceRef.current) {
+          realSurfaceRef.current.setWorld(surfProfile);
+          realSurfaceRef.current.setVisible(true);
+          const telem = realSurfaceRef.current.update(
+            delta,
+            camera.position,
+            localUp,
+            sunDir,
+            wk.x,
+            wk.z,
+            surfacePanPausedRef.current
+          );
+          if (elapsedReal - surfaceLastUiUpdateRef.current > 0.22) {
+            surfaceLastUiUpdateRef.current = elapsedReal;
+            if (surfacePhaseTextRef.current) {
+              surfacePhaseTextRef.current.innerText = telem.phaseLabel;
+            }
+            if (surfaceElevTextRef.current) {
+              const sign = telem.sunElevDeg >= 0 ? '+' : '';
+              surfaceElevTextRef.current.innerText = `Sol ${sign}${telem.sunElevDeg.toFixed(0)}°`;
+            }
+            if (surfaceCompassRef.current) {
+              const deg = (((yaw * 180) / Math.PI) % 360 + 360) % 360;
+              const dirs = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
+              const lbl = dirs[Math.round(deg / 45) % 8];
+              surfaceCompassRef.current.innerText = `${lbl} ${Math.round(deg).toString().padStart(3, '0')}°`;
+            }
+            if (surfaceWalkerStatsRef.current) {
+              const altSign = telem.groundY >= 0 ? '+' : '';
+              surfaceWalkerStatsRef.current.innerText = `Alt ${altSign}${telem.groundY.toFixed(1)}m · ${horizSpeed.toFixed(1)} m/s`;
+            }
+            if (surfaceBaseDistRef.current) {
+              surfaceBaseDistRef.current.innerText = `Base ${Math.round(telem.landmarkDistM)}m`;
+            }
+            if (surfaceNearestPlanetRef.current) {
+              let nearName = '';
+              let nearDist = Infinity;
+              planetsMapRef.current.forEach((bObj, bId) => {
+                if (bId === activeId) return;
+                bObj.mesh.getWorldPosition(_scratchA);
+                const d = _scratchA.distanceTo(_scratchB);
+                if (d < nearDist) {
+                  nearDist = d;
+                  nearName = bObj.data.name;
+                }
+              });
+              if (nearName) {
+                const realLabel = nearDist < 45 ? `${Math.round(nearDist * 20700)} km` : `${(nearDist / 160).toFixed(2)} UA`;
+                surfaceNearestPlanetRef.current.innerText = `${nearName} · ${realLabel}`;
+              }
+            }
+          }
+        }
+
+        // Apply player eye height (2.15m) + actual terrain height + jump + head-bob along planet zenith normal
+        const eyeOffset = wk.y + 2.15 + wk.headBob;
+        camera.position.addScaledVector(localUp, eyeOffset);
+
+        // Lock look basis directly to the terrain rig quaternion so WASD walks straight toward
+        // every visible rock, ridge, crater, and the Landing Beacon at (14, -30) with zero drift!
+        const fwd0 = _scratchC.set(0, 0, -1);
+        const right0 = _surfRight.set(1, 0, 0);
+        if (realSurfaceRef.current) {
+          fwd0.applyQuaternion(realSurfaceRef.current.group.quaternion).normalize();
+          right0.applyQuaternion(realSurfaceRef.current.group.quaternion).normalize();
+        }
+        const pitch = surfacePitchRef.current;
+        const cosP = Math.cos(pitch);
+        const lookDir = _surfLookDir
+          .copy(fwd0).multiplyScalar(Math.cos(yaw) * cosP)
+          .addScaledVector(right0, Math.sin(yaw) * cosP)
+          .addScaledVector(localUp, Math.sin(pitch))
+          .normalize();
+
+        cameraRollRef.current = 0;
+        camera.up.copy(localUp);
+        camera.lookAt(
+          camera.position.x + lookDir.x * 200,
+          camera.position.y + lookDir.y * 200,
+          camera.position.z + lookDir.z * 200
+        );
         _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
+        _prevSelectedId = activeId;
       } else if (cMode === 'TOUR' && !cutsceneRef.current.active) {
         const activeId = selectedBodyIdRef.current;
         const activeProfile = getPlanetCameraProfile(activeId);
@@ -4223,6 +4584,8 @@ export default function App() {
       // across ORBITAL, FREE, CHASE, SURFACE, TOUR, and CINEMATIC modes (including mid-transition chords).
       if (!cutsceneRef.current.active) {
         planetsMapRef.current.forEach((bodyObj, bodyId) => {
+          // Allow standing directly on the selected real planet in 1st-person SURFACE mode
+          if (cMode === 'SURFACE' && bodyId === selectedBodyIdRef.current) return;
           bodyObj.mesh.getWorldPosition(_scratchD);
           const safeMin = getBodySafeCameraRadius(bodyId);
           const res = clampCameraOutsideSphere(
@@ -4275,6 +4638,12 @@ export default function App() {
       window.removeEventListener('resize', handleResize);
       canvas.removeEventListener('mousedown', handleMouseDown);
       canvas.removeEventListener('click', handleCanvasClick);
+      canvas.removeEventListener('pointerdown', handleSurfacePointerDown);
+      window.removeEventListener('pointermove', handleSurfacePointerMove);
+      window.removeEventListener('pointerup', handleSurfacePointerUp);
+      window.removeEventListener('pointercancel', handleSurfacePointerUp);
+      canvas.removeEventListener('wheel', handleSurfaceWheel);
+      realSurface.dispose();
       deepSpaceEnv.dispose();
       spacecraftPack.dispose();
       envRT.dispose();
@@ -4781,7 +5150,9 @@ export default function App() {
       <div
         id="hud"
         className={`absolute top-0 left-0 w-full h-full z-10 pointer-events-none flex flex-col justify-between p-2.5 transition-all duration-500 ${
-          uiVisible && !isIdleHidden && cameraMode !== 'CINEMATIC' ? 'opacity-100 visible' : 'opacity-0 invisible pointer-events-none'
+          uiVisible && !isIdleHidden && cameraMode !== 'CINEMATIC' && cameraMode !== 'SURFACE'
+            ? 'opacity-100 visible'
+            : 'opacity-0 invisible pointer-events-none'
         }`}
       >
         {/* Top Bar: quiet, balanced, minimal */}
@@ -4818,7 +5189,7 @@ export default function App() {
                 : cameraMode === 'CHASE'
                 ? 'Seguir'
                 : cameraMode === 'SURFACE'
-                ? 'Horizonte'
+                ? '1ª Pessoa'
                 : cameraMode === 'TOP'
                 ? 'Topo'
                 : cameraMode === 'SIDE'
@@ -4854,6 +5225,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              onClick={() => handleChangeCameraMode('SURFACE')}
+              id="btn-surface-view"
+              className="px-2 py-1 text-[10px] rounded-lg border border-sky-200/25 bg-sky-300/10 text-sky-100 hover:bg-sky-300/20 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              title="Descer à superfície real do planeta com atmosfera simulada"
+            >
+              1ª Pessoa
+            </button>
+
             <button
               onClick={handleTogglePhotoMode}
               id="btn-photo-mode"
@@ -6317,13 +6697,16 @@ export default function App() {
 
                   <button
                     id="btn-pov-surface"
-                    onClick={() => handleSetPlanetPOV('SURFACE_SKY')}
+                    onClick={() => {
+                      handleSetPlanetPOV('SURFACE_SKY');
+                      handleChangeCameraMode('SURFACE');
+                    }}
                     className={`py-1.5 px-2 rounded-lg transition-colors cursor-pointer ${
                       planetPOV === 'SURFACE_SKY'
                         ? 'bg-white text-[#090e18] font-medium'
                         : 'bg-white/[0.04] text-slate-200 hover:bg-white/10'
                     }`}
-                    title="Céu da superfície"
+                    title="Descer à superfície real deste planeta"
                   >
                     Superfície
                   </button>
@@ -6477,7 +6860,7 @@ export default function App() {
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0a0f18]/92 border border-white/10 text-[10px] text-slate-300 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
                 <button
                   onClick={() => {
-                    surfaceAzimuthRef.current -= 0.4;
+                    surfaceYawRef.current -= 0.4;
                     audioRef.current?.playHoloClick();
                   }}
                   className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/14 text-slate-100 cursor-pointer transition-colors"
@@ -6496,11 +6879,11 @@ export default function App() {
                       : 'text-slate-200 hover:bg-white/10'
                   }`}
                 >
-                  {surfacePanPaused ? 'Retomar panorâmica' : 'Pausar panorâmica'}
+                  {surfacePanPaused ? 'Retomar ciclo' : 'Pausar ciclo'}
                 </button>
                 <button
                   onClick={() => {
-                    surfaceAzimuthRef.current += 0.4;
+                    surfaceYawRef.current += 0.4;
                     audioRef.current?.playHoloClick();
                   }}
                   className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/14 text-slate-100 cursor-pointer transition-colors"
@@ -6652,7 +7035,7 @@ export default function App() {
                 [
                   ['ORBITAL', 'Órbita'],
                   ['CHASE', 'Seguir'],
-                  ['SURFACE', 'Horizonte'],
+                  ['SURFACE', '1ª Pessoa'],
                   ['ECLIPSE', 'Eclipse'],
                   ['RINGS', 'Equador'],
                   ['POLE', 'Polos'],
@@ -6720,6 +7103,196 @@ export default function App() {
         lyricsVisible={showLyrics}
         onToggleLyrics={() => setShowLyrics(prev => !prev)}
       />
+      {/* Minimal Real-Scene 1st-Person Planetary Surface HUD (keeps the live Solar System visible overhead) */}
+      {cameraMode === 'SURFACE' && !cutsceneActive && !isPhotoMode && (() => {
+        const activeSurf = SURFACE_PROFILES[selectedBody.id] || SURFACE_PROFILES.earth;
+        return (
+          <div
+            id="surface-hud"
+            className={`absolute inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 transition-opacity duration-500 ${
+              uiVisible && !isIdleHidden ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            {/* Top Bar */}
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              {/* Top-left: Return + Planet Atmospheric & Live Explorer Readout */}
+              <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
+                <button
+                  id="btn-surface-exit"
+                  onClick={() => handleChangeCameraMode('ORBITAL')}
+                  className="px-3 py-1.5 rounded-xl bg-[#080d18]/90 border border-white/14 text-[10.5px] text-slate-100 hover:bg-white/14 transition-colors cursor-pointer whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+                >
+                  ‹ Sistema Solar
+                </button>
+                <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#080d18]/88 border border-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+                  <PlanetIcon id={activeSurf.id} size={22} />
+                  <div className="flex flex-col leading-tight">
+                    <div className="flex items-center gap-2">
+                      <span className="font-orbitron text-[11px] tracking-[0.14em] text-white font-semibold uppercase">
+                        {activeSurf.name}
+                      </span>
+                      <span ref={surfacePhaseTextRef} className="text-[9.5px] text-sky-200/90">
+                        Crepúsculo
+                      </span>
+                      <span ref={surfaceElevTextRef} className="text-[9.5px] font-mono-sci tabular-nums text-amber-200/90">
+                        Sol +6°
+                      </span>
+                      <span ref={surfaceCompassRef} className="text-[9.5px] font-mono-sci tabular-nums text-slate-300 border-l border-white/12 pl-2">
+                        N 000°
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[9px] text-slate-400 whitespace-nowrap">
+                      <span>{activeSurf.atmosphereLabel} · {activeSurf.tempLabel} · {activeSurf.gravityLabel}</span>
+                      <span aria-hidden="true" className="opacity-40">|</span>
+                      <span ref={surfaceWalkerStatsRef} className="font-mono-sci tabular-nums text-slate-300">
+                        Alt +0.0m · 0.0 m/s
+                      </span>
+                      <span aria-hidden="true" className="opacity-40">|</span>
+                      <span ref={surfaceBaseDistRef} className="font-mono-sci tabular-nums text-amber-200/80">
+                        Base 33m
+                      </span>
+                      <span aria-hidden="true" className="opacity-40">|</span>
+                      <span ref={surfaceNearestPlanetRef} className="font-mono-sci tabular-nums text-sky-200/80">
+                        Lua · 384 mil km
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Top-right: Time-of-day, Gaze, Zoom, Base, Orbits & Pause */}
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#080d18]/90 border border-white/12 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[10px]">
+                {(
+                  [
+                    ['day', 'Dia'],
+                    ['dusk', 'Crepúsculo'],
+                    ['night', 'Noite'],
+                    ['auto', 'Auto']
+                  ] as const
+                ).map(([tMode, label]) => (
+                  <button
+                    key={tMode}
+                    onClick={() => {
+                      setSurfaceTimeMode(tMode);
+                      surfaceTimeModeRef.current = tMode;
+                      audioRef.current?.playHoloClick();
+                    }}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                      surfaceTimeMode === tMode
+                        ? 'bg-white text-[#090e18] font-medium'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <div className="w-px h-3.5 bg-white/12 mx-0.5" />
+                <button
+                  onClick={() => {
+                    const nextUp = !surfaceGazeUp;
+                    setSurfaceGazeUp(nextUp);
+                    surfacePitchRef.current = nextUp ? 1.12 : 0.18;
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Alternar entre olhar o horizonte ou o zênite"
+                >
+                  {surfaceGazeUp ? 'Horizonte' : 'Céu ↑'}
+                </button>
+                <button
+                  onClick={() => {
+                    surfaceFovRef.current = surfaceFovRef.current < 42 ? 74 : 28;
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Zoom telescópio para ver planetas e anéis em detalhe"
+                >
+                  Zoom
+                </button>
+                <button
+                  onClick={() => {
+                    surfaceWalkRef.current.x = 0;
+                    surfaceWalkRef.current.z = 0;
+                    surfaceWalkRef.current.vx = 0;
+                    surfaceWalkRef.current.vz = 0;
+                    surfaceWalkRef.current.y = 0;
+                    surfaceWalkRef.current.vy = 0;
+                    surfaceWalkRef.current.grounded = true;
+                    audioRef.current?.playWhoosh();
+                  }}
+                  className="px-2 py-1 rounded-lg text-amber-200 hover:bg-amber-200/12 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Voltar à Base / Sonda [R]"
+                >
+                  Base
+                </button>
+                <button
+                  onClick={() => {
+                    const nextVal = !showOrbits;
+                    setShowOrbits(nextVal);
+                    orbitLinesMapRef.current.forEach(l => {
+                      l.visible = nextVal;
+                    });
+                    orbitBeamsMapRef.current.forEach(b => {
+                      b.visible = nextVal;
+                    });
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    showOrbits
+                      ? 'bg-white/14 text-white font-medium'
+                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                  }`}
+                >
+                  Órbitas
+                </button>
+                <button
+                  onClick={() => {
+                    setIsPaused(prev => !prev);
+                    setSurfacePanPaused(prev => !prev);
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-100 hover:bg-white/12 transition-colors cursor-pointer text-[9px]"
+                  title={isPaused ? 'Retomar' : 'Pausar'}
+                  aria-label={isPaused ? 'Retomar' : 'Pausar'}
+                >
+                  {isPaused ? '▶' : '⏸'}
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom-center: Explorer Controls Hint + Planet Teleporter Dock */}
+            <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
+              <div className="text-[9px] tracking-[0.05em] text-slate-200/80 bg-[#060a12]/72 px-3 py-0.5 rounded-md border border-white/8">
+                WASD/Setas andar · Shift correr · Espaço pular · Arraste olhar 360° · Scroll zoom · R base · ESC sair
+              </div>
+              <div
+                id="surface-world-dock"
+                className="flex items-center gap-0.5 p-1 rounded-2xl bg-[#080d18]/92 border border-white/12 shadow-[0_10px_28px_rgba(0,0,0,0.5)] max-w-[95vw] overflow-x-auto no-scrollbar"
+              >
+                {SURFACE_WORLD_ORDER.map(wid => {
+                  const prof = SURFACE_PROFILES[wid];
+                  if (!prof) return null;
+                  const active = selectedBody.id === wid;
+                  return (
+                    <button
+                      key={wid}
+                      onClick={() => handleSelectPlanet(wid, true)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-white text-[#090e18] font-medium'
+                          : 'text-slate-300 hover:text-white hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <PlanetIcon id={wid} size={16} />
+                      <span>{prof.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

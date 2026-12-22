@@ -1,0 +1,1482 @@
+/**
+ * Real-Scene Planetary Surface Horizon, Walkable Terrain & Extreme Atmosphere Rig
+ * Attaches directly inside the main Solar System Three.js scene centered on the
+ * explorer's position along the planet's local surface normal (+Y = zenith).
+ *
+ * Features:
+ *  - Deterministic infinite-wrapping displaced planetary terrain (1200×1200 m)
+ *    with biome-authentic geology (alpine peaks, lunar craters, Martian dunes,
+ *    volcanic sulfur fissures, nitrogen-ice spires, stratospheric cloud waves,
+ *    boiling solar plasma granules) lit by the REAL 3D Sun!
+ *  - 280+ instanced geological props (angular rocks, ice spires, volcanic vents)
+ *    deterministically pinned to world cells so landmarks persist as you hike.
+ *  - Composite 9-part Telemetry Landing Beacon / Observatory Platform seated flush
+ *    on the terrain near the landing zone for unmistakable human scale.
+ *  - Triple parallax colossal mountain/crater/cloud horizon rings (r = 320/640/1080 m).
+ *  - Massive translucent Rayleigh + Mie atmospheric dome (r = 1550 m) with Belt of
+ *    Venus anti-solar twilight arch, lightning, drifting FBM clouds, dual aurora
+ *    curtains, solar prominence arches, and shooting-star meteors.
+ *  - Because the dome is physically translucent (depthWrite: false), the REAL Sun,
+ *    REAL orbiting planets, REAL Saturn/Uranus rings, REAL Moon, Milky Way, nebulae,
+ *    and deep galaxies shine directly through the planet's simulated atmosphere!
+ */
+
+import * as THREE from 'three';
+import { SurfaceWorldProfile } from './surfaceProfiles';
+
+export interface RealSurfaceUpdateResult {
+  sunElevDeg: number;
+  phaseLabel: 'Dia' | 'Crepúsculo' | 'Noite';
+  groundY: number;
+  landmarkDistM: number;
+  landmarkBearingRad: number;
+}
+
+export interface RealSurfaceHorizonHandle {
+  group: THREE.Group;
+  setWorld: (profile: SurfaceWorldProfile) => void;
+  setVisible: (visible: boolean) => void;
+  getGroundHeight: (wx: number, wz: number) => number;
+  update: (
+    dt: number,
+    anchorPos: THREE.Vector3,
+    localUp: THREE.Vector3,
+    sunDirWorld: THREE.Vector3,
+    walkX: number,
+    walkZ: number,
+    paused: boolean
+  ) => RealSurfaceUpdateResult;
+  dispose: () => void;
+}
+
+const WORLD_GRAVITY_G: Record<string, number> = {
+  earth: 1.0,
+  moon: 0.165,
+  mars: 0.379,
+  venus: 0.904,
+  mercury: 0.378,
+  jupiter: 2.528,
+  saturn: 1.065,
+  uranus: 0.886,
+  neptune: 1.137,
+  pluto: 0.063,
+  sun: 2.15 // Mag-boot compensated for playable solar hops!
+};
+
+export function getWorldGravityG(worldId: string): number {
+  return WORLD_GRAVITY_G[worldId] ?? 1.0;
+}
+
+export function getFootstepSurfaceKind(
+  profile: SurfaceWorldProfile
+): 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' {
+  switch (profile.terrainType) {
+    case 'dunes':
+      return 'sand';
+    case 'ice':
+      return 'ice';
+    case 'clouds':
+      return 'soft';
+    case 'plasma':
+      return 'plasma';
+    default:
+      return 'rock';
+  }
+}
+
+// Reusable scratch math helpers (zero per-frame GC)
+const _worldUp = new THREE.Vector3(0, 1, 0);
+const _quat = new THREE.Quaternion();
+const _invQuat = new THREE.Quaternion();
+const _localSunDir = new THREE.Vector3();
+const _dummyObj = new THREE.Object3D();
+const _tmpColor = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+const _tmpColorC = new THREE.Color();
+
+function hash2(x: number, y: number, seed: number): number {
+  let n =
+    Math.imul(Math.floor(x), 374761393) +
+    Math.imul(Math.floor(y), 668265263) +
+    Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function smoothNoise(x: number, y: number, seed: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, seed);
+  const b = hash2(xi + 1, yi, seed);
+  const c = hash2(xi, yi + 1, seed);
+  const d = hash2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function fbm(x: number, y: number, seed: number, octaves = 4): number {
+  let val = 0;
+  let amp = 0.5;
+  let freq = 1;
+  for (let i = 0; i < octaves; i++) {
+    val += amp * smoothNoise(x * freq, y * freq, seed + i * 29);
+    freq *= 2.04;
+    amp *= 0.5;
+  }
+  return val;
+}
+
+function worldSeed(id: string): number {
+  let s = 17;
+  for (let i = 0; i < id.length; i++) s = (s * 31 + id.charCodeAt(i)) | 0;
+  return Math.abs(s) % 997;
+}
+
+/**
+ * Deterministic walkable terrain height at (wx, wz) in local meters.
+ * Flat gentle basin near landing zone (0, 0) and lander (14, -30) so spawn is scenic & unobstructed.
+ */
+export function terrainHeightAt(
+  wx: number,
+  wz: number,
+  profile: SurfaceWorldProfile
+): number {
+  const seed = worldSeed(profile.id);
+  const landingDist = Math.hypot(wx - 4, wz + 12);
+  const spawnFlatten = THREE.MathUtils.smoothstep(landingDist, 14, 72);
+  const landerDist = Math.hypot(wx - LANDER_X, wz - LANDER_Z);
+  const landerFlatten = THREE.MathUtils.smoothstep(landerDist, 7, 26);
+  const flatMask = Math.min(1, spawnFlatten * 0.8 + 0.2) * (0.2 + 0.8 * landerFlatten);
+
+  const nx = wx * 0.011;
+  const nz = wz * 0.011;
+  const macro = fbm(nx + 4.1, nz - 2.3, seed, 4);
+  const mid = fbm(wx * 0.036 - 1.7, wz * 0.036 + 5.2, seed + 71, 3);
+  const fine = smoothNoise(wx * 0.14, wz * 0.14, seed + 131);
+
+  let h = 0;
+  switch (profile.terrainType) {
+    case 'craters': {
+      // Bowl-shaped impact craters layered on rolling regolith
+      const cellX = Math.floor(wx / 68);
+      const cellZ = Math.floor(wz / 68);
+      const cx = (cellX + 0.25 + hash2(cellX, cellZ, seed + 11) * 0.5) * 68;
+      const cz = (cellZ + 0.25 + hash2(cellX, cellZ, seed + 23) * 0.5) * 68;
+      const cr = 10 + hash2(cellX, cellZ, seed + 37) * 18;
+      const d = Math.hypot(wx - cx, wz - cz) / cr;
+      let crater = 0;
+      if (d < 1.35) {
+        if (d < 0.88) crater = -3.8 * (1 - (d / 0.88) ** 2);
+        else crater = 2.6 * Math.exp(-Math.pow((d - 1.0) / 0.18, 2));
+      }
+      h = (macro - 0.45) * 12 + (mid - 0.5) * 3.6 + crater * 1.15 + (fine - 0.5) * 0.6;
+      break;
+    }
+    case 'dunes': {
+      const ripple = Math.sin(wx * 0.095 + macro * 5.2 + wz * 0.042);
+      const ridge = 1.0 - Math.abs(ripple);
+      h = (macro - 0.42) * 15 + ridge * 4.8 + (mid - 0.5) * 3.2 + (fine - 0.5) * 0.35;
+      break;
+    }
+    case 'ice': {
+      const plate = Math.floor(macro * 5) / 5;
+      const spire = Math.pow(Math.max(0, mid - 0.48) * 2.0, 2.1);
+      h = (plate - 0.38) * 9 + (macro - 0.45) * 8 + spire * 13.5 + (fine - 0.5) * 0.45;
+      break;
+    }
+    case 'clouds': {
+      h =
+        Math.sin(wx * 0.022 + macro * 3.4) * 3.4 +
+        Math.cos(wz * 0.026 - mid * 2.8) * 2.6 +
+        (macro - 0.5) * 5.2;
+      break;
+    }
+    case 'plasma': {
+      const cell = 1.0 - Math.abs(Math.sin(wx * 0.055 + macro * 4.1) * Math.cos(wz * 0.055 + mid * 3.6));
+      h = (cell - 0.5) * 5.2 + (macro - 0.5) * 6.5;
+      break;
+    }
+    case 'volcanic': {
+      const plateau = Math.min(0.72, macro * 1.18);
+      const crack = Math.pow(Math.max(0, 1.0 - Math.abs(mid * 2 - 1)), 5.0);
+      h = (plateau - 0.36) * 16.5 - crack * 2.8 + (fine - 0.5) * 0.85;
+      break;
+    }
+    default: {
+      // Earth alpine rolling hills & sweeping distant mountains
+      const peak = Math.pow(1.0 - Math.abs(macro * 2 - 1), 1.85);
+      h = peak * 19.5 + (mid - 0.45) * 5.2 + (fine - 0.5) * 0.65 - 2.2;
+      break;
+    }
+  }
+
+  // Slight dramatic perimeter uplift at large distances so terrain always cradles the horizon
+  return h * flatMask * profile.terrainHeight * 0.82;
+}
+
+const LANDER_X = 14;
+const LANDER_Z = -30;
+
+function createParticleTex(): THREE.CanvasTexture {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.38, 'rgba(255,255,255,0.38)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createContactShadowTex(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0.68)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  return tex;
+}
+
+function ridgeHeight(angle: number, profile: SurfaceWorldProfile, seed: number): number {
+  const x = Math.cos(angle) * 4.5 + 11.7;
+  const y = Math.sin(angle) * 4.5 - 6.3;
+  const base = fbm(x, y, seed, 5);
+  const fine = fbm(x * 3.4, y * 3.4, seed + 53, 3);
+
+  switch (profile.terrainType) {
+    case 'craters': {
+      const ridge = 1.0 - Math.abs(base * 2 - 1);
+      return (Math.pow(ridge, 1.5) * 0.65 + fine * 0.35) * profile.terrainHeight;
+    }
+    case 'dunes': {
+      const wave = 0.5 + 0.5 * Math.sin(angle * 7.0 + base * 4.0);
+      return (wave * 0.45 + base * 0.55) * profile.terrainHeight;
+    }
+    case 'ice': {
+      const spire = Math.pow(1.0 - Math.abs(base * 2 - 1), 2.3);
+      return (spire * 1.18 + fine * 0.38) * profile.terrainHeight;
+    }
+    case 'clouds':
+      return (Math.sin(angle * 5.0 + base * 3.2) * 0.24 + base * 0.58) * profile.terrainHeight;
+    case 'plasma':
+      return (Math.sin(angle * 9.0 + base * 4.8) * 0.34 + fine * 0.48) * profile.terrainHeight;
+    case 'volcanic':
+      return (Math.min(0.86, base * 1.2) * 0.72 + Math.pow(fine, 1.6) * 0.45) * profile.terrainHeight;
+    default: {
+      const peak = Math.pow(1.0 - Math.abs(base * 2 - 1), 1.85);
+      return (peak * 0.96 + fine * 0.34) * profile.terrainHeight;
+    }
+  }
+}
+
+/**
+ * Builds a composite 9-part planetary Telemetry Landing Beacon / Observatory Platform
+ * anchored near the landing site for unmistakable human-scale parallax.
+ */
+function buildLandingBeacon(
+  profile: SurfaceWorldProfile,
+  shadowTex: THREE.CanvasTexture
+): { group: THREE.Group; beaconTipMat: THREE.MeshBasicMaterial; disposables: Array<{ dispose: () => void }> } {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const g = new THREE.Group();
+  g.name = 'planetary-landing-beacon';
+
+  const foilMat = new THREE.MeshStandardMaterial({
+    color: profile.id === 'sun' ? 0xe8edf5 : 0xd4a448,
+    metalness: 0.88,
+    roughness: 0.30
+  });
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0xdce4ee,
+    metalness: 0.52,
+    roughness: 0.42
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x262e3a,
+    metalness: 0.78,
+    roughness: 0.38
+  });
+  const accentHex =
+    profile.terrainType === 'dunes' || profile.terrainType === 'volcanic'
+      ? 0x38bdf8
+      : profile.terrainType === 'plasma'
+      ? 0x60f0ff
+      : 0xffb347;
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.4,
+    metalness: 0.2,
+    roughness: 0.18
+  });
+  const beaconTipMat = new THREE.MeshBasicMaterial({
+    color: accentHex
+  });
+  disposables.push(foilMat, hullMat, darkMetalMat, visorMat, beaconTipMat);
+
+  // Soft contact shadow decal seated on ground
+  const shGeo = new THREE.CircleGeometry(5.6, 32);
+  shGeo.rotateX(-Math.PI / 2);
+  const shMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false
+  });
+  const shMesh = new THREE.Mesh(shGeo, shMat);
+  shMesh.position.y = 0.08;
+  g.add(shMesh);
+  disposables.push(shGeo, shMat);
+
+  // 1. Octagonal descent stage baseplate
+  const baseGeo = new THREE.CylinderGeometry(2.15, 2.55, 1.05, 8);
+  const base = new THREE.Mesh(baseGeo, foilMat);
+  base.position.y = 1.65;
+  g.add(base);
+  disposables.push(baseGeo);
+
+  // 2. Dark structural truss collar
+  const collarGeo = new THREE.CylinderGeometry(1.75, 2.05, 0.32, 16);
+  const collar = new THREE.Mesh(collarGeo, darkMetalMat);
+  collar.position.y = 2.34;
+  g.add(collar);
+  disposables.push(collarGeo);
+
+  // 3. Four angled landing struts + circular footpads grounded at y=0
+  const strutGeo = new THREE.CylinderGeometry(0.11, 0.13, 2.75, 8);
+  const padGeo = new THREE.CylinderGeometry(0.55, 0.68, 0.18, 12);
+  disposables.push(strutGeo, padGeo);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const strut = new THREE.Mesh(strutGeo, darkMetalMat);
+    strut.position.set(Math.cos(a) * 2.55, 1.05, Math.sin(a) * 2.55);
+    strut.lookAt(Math.cos(a) * 1.4, 2.05, Math.sin(a) * 1.4);
+    strut.rotateX(Math.PI / 2);
+    g.add(strut);
+
+    const pad = new THREE.Mesh(padGeo, hullMat);
+    pad.position.set(Math.cos(a) * 3.15, 0.09, Math.sin(a) * 3.15);
+    g.add(pad);
+  }
+
+  // 4. Cylindrical sensor/habitat module
+  const bodyGeo = new THREE.CylinderGeometry(1.48, 1.56, 1.85, 20);
+  const body = new THREE.Mesh(bodyGeo, hullMat);
+  body.position.y = 3.42;
+  g.add(body);
+  disposables.push(bodyGeo);
+
+  // 5. Glowing telemetry visor ring
+  const visorGeo = new THREE.CylinderGeometry(1.53, 1.53, 0.24, 24);
+  const visor = new THREE.Mesh(visorGeo, visorMat);
+  visor.position.y = 3.72;
+  g.add(visor);
+  disposables.push(visorGeo);
+
+  // 6. Upper dome cap
+  const capGeo = new THREE.SphereGeometry(1.48, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const cap = new THREE.Mesh(capGeo, darkMetalMat);
+  cap.position.y = 4.32;
+  g.add(cap);
+  disposables.push(capGeo);
+
+  // 7. Parabolic communications dish + arm
+  const dishGeo = new THREE.SphereGeometry(1.1, 18, 10, 0, Math.PI * 2, 0, 0.92);
+  const dish = new THREE.Mesh(dishGeo, hullMat);
+  dish.position.set(1.25, 5.25, 0.55);
+  dish.rotation.set(0.55, 0.4, -0.45);
+  g.add(dish);
+  disposables.push(dishGeo);
+
+  // 8. Tall beacon mast
+  const mastGeo = new THREE.CylinderGeometry(0.055, 0.09, 4.4, 8);
+  const mast = new THREE.Mesh(mastGeo, darkMetalMat);
+  mast.position.set(-0.5, 6.4, -0.4);
+  g.add(mast);
+  disposables.push(mastGeo);
+
+  // 9. Pulsing navigation beacon tip (subtle steady glow)
+  const tipGeo = new THREE.SphereGeometry(0.22, 12, 12);
+  const tip = new THREE.Mesh(tipGeo, beaconTipMat);
+  tip.position.set(-0.5, 8.65, -0.4);
+  g.add(tip);
+  disposables.push(tipGeo);
+
+  return { group: g, beaconTipMat, disposables };
+}
+
+/**
+ * Generates an angular sculpted rock/boulder geometry (never a smooth sphere!).
+ */
+function createRockGeometry(seed: number, spire = false): THREE.BufferGeometry {
+  const geo = spire
+    ? new THREE.ConeGeometry(0.85, 3.8, 6, 3)
+    : new THREE.DodecahedronGeometry(1.0, 1);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const n = 0.72 + fbm(vx * 2.1 + seed, vz * 2.1 - vy * 1.4, seed, 2) * 0.56;
+    pos.setXYZ(i, vx * n, spire ? (vy + 1.9) * (0.85 + n * 0.25) : vy * n * 0.68, vz * n);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+interface MeteorItem {
+  mesh: THREE.Mesh;
+  active: boolean;
+  life: number;
+  maxLife: number;
+  dir: THREE.Vector3;
+  speed: number;
+}
+
+export function createRealSurfaceHorizon(
+  scene: THREE.Scene,
+  initialProfile: SurfaceWorldProfile
+): RealSurfaceHorizonHandle {
+  const group = new THREE.Group();
+  group.name = 'real-surface-horizon-rig';
+  group.visible = false;
+  scene.add(group);
+
+  // Scoped local scene lighting for 3D rocks & landing beacon (zeroed when hidden!)
+  const localSunLight = new THREE.DirectionalLight(0xfff4e0, 0);
+  const localHemiLight = new THREE.HemisphereLight(0x6699dd, 0x222633, 0);
+  group.add(localSunLight, localHemiLight);
+
+  const particleTex = createParticleTex();
+  const shadowTex = createContactShadowTex();
+
+  let currentProfile = initialProfile;
+  let elapsed = 0;
+  let disposables: Array<{ dispose: () => void }> = [];
+
+  let atmoMat: THREE.ShaderMaterial | null = null;
+  let cloudMat: THREE.ShaderMaterial | null = null;
+  let auroraMat: THREE.ShaderMaterial | null = null;
+  let terrainMesh: THREE.Mesh | null = null;
+  let terrainMat: THREE.ShaderMaterial | null = null;
+  let terrainGeo: THREE.BufferGeometry | null = null;
+  let lastGridSnapX = Number.NaN;
+  let lastGridSnapZ = Number.NaN;
+  let ridgeMats: THREE.ShaderMaterial[] = [];
+  let particlePoints: THREE.Points | null = null;
+  let prominenceGroup: THREE.Group | null = null;
+  let propGroup: THREE.Group | null = null;
+  let rockInstanced: THREE.InstancedMesh | null = null;
+  let spireInstanced: THREE.InstancedMesh | null = null;
+  let lastPropSnapX = Number.NaN;
+  let lastPropSnapZ = Number.NaN;
+  let landerGroup: THREE.Group | null = null;
+  let beaconTipMat: THREE.MeshBasicMaterial | null = null;
+  let meteors: MeteorItem[] = [];
+  let meteorCooldown = 2.4;
+
+  // Terrain grid configuration: 1200×1200 m (r = 600) smoothly wrapped around walker!
+  const TERRAIN_SIZE = 1200;
+  const TERRAIN_SEGS = 84;
+  const TERRAIN_STEP = TERRAIN_SIZE / TERRAIN_SEGS;
+  const PROP_CELL = 24;
+  const PROP_RADIUS_CELLS = 9; // ~216 m radius populated around walker
+
+  const dayZenith = new THREE.Color();
+  const dayHorizon = new THREE.Color();
+  const duskZenith = new THREE.Color();
+  const duskHorizon = new THREE.Color();
+  const nightZenith = new THREE.Color();
+  const nightHorizon = new THREE.Color();
+  const mieCol = new THREE.Color();
+  const mixZenith = new THREE.Color();
+  const mixHorizon = new THREE.Color();
+  const cloudMix = new THREE.Color();
+  const terrainMix = new THREE.Color();
+  const groundMix = new THREE.Color();
+  const highMix = new THREE.Color();
+
+  const rebuildTerrainGeometry = (centerSnapX: number, centerSnapZ: number) => {
+    if (!terrainGeo) return;
+    const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const col = terrainGeo.attributes.color as THREE.BufferAttribute;
+
+    const baseCol = _tmpColor.setRGB(...currentProfile.groundColorDay);
+    const midCol = _tmpColorB.setRGB(...currentProfile.terrainColorDay);
+    const peakCol = _tmpColorC.copy(midCol);
+    if (currentProfile.id === 'earth') peakCol.setRGB(0.86, 0.90, 0.95);
+    else if (currentProfile.id === 'pluto') peakCol.setRGB(0.84, 0.92, 0.98);
+    else if (currentProfile.id === 'mars') peakCol.setRGB(0.80, 0.44, 0.28);
+    else if (currentProfile.id === 'venus') peakCol.setRGB(0.86, 0.44, 0.14);
+    else if (currentProfile.id === 'sun') peakCol.setRGB(1.0, 0.88, 0.42);
+    else peakCol.multiplyScalar(1.38);
+
+    const half = TERRAIN_SIZE * 0.5;
+    let idx = 0;
+    for (let iz = 0; iz <= TERRAIN_SEGS; iz++) {
+      const lz = iz * TERRAIN_STEP - half;
+      const wz = centerSnapZ + lz;
+      for (let ix = 0; ix <= TERRAIN_SEGS; ix++) {
+        const lx = ix * TERRAIN_STEP - half;
+        const wx = centerSnapX + lx;
+        const h = terrainHeightAt(wx, wz, currentProfile);
+        // Subtle horizon bowl dip past 400m so planetary curvature feels palpable!
+        const dist = Math.hypot(lx, lz);
+        const curveDip = dist > 280 ? Math.pow((dist - 280) / 360, 2) * 16.0 : 0;
+        pos.setXYZ(idx, lx, h - curveDip, lz);
+
+        const normH = THREE.MathUtils.clamp((h + 4.5) / 17.5, 0, 1);
+        const r =
+          normH < 0.55
+            ? THREE.MathUtils.lerp(baseCol.r, midCol.r, normH / 0.55)
+            : THREE.MathUtils.lerp(midCol.r, peakCol.r, (normH - 0.55) / 0.45);
+        const g =
+          normH < 0.55
+            ? THREE.MathUtils.lerp(baseCol.g, midCol.g, normH / 0.55)
+            : THREE.MathUtils.lerp(midCol.g, peakCol.g, (normH - 0.55) / 0.45);
+        const b =
+          normH < 0.55
+            ? THREE.MathUtils.lerp(baseCol.b, midCol.b, normH / 0.55)
+            : THREE.MathUtils.lerp(midCol.b, peakCol.b, (normH - 0.55) / 0.45);
+        col.setXYZ(idx, r, g, b);
+        idx++;
+      }
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    terrainGeo.computeVertexNormals();
+    terrainGeo.computeBoundingSphere();
+  };
+
+  const rebuildPropsAround = (snapCellX: number, snapCellZ: number) => {
+    if (!rockInstanced || !spireInstanced) return;
+    const seed = worldSeed(currentProfile.id);
+    const isGas = currentProfile.terrainType === 'clouds';
+    const isPlasma = currentProfile.terrainType === 'plasma';
+    const maxRocks = rockInstanced.instanceMatrix.count;
+    const maxSpires = spireInstanced.instanceMatrix.count;
+    let rCount = 0;
+    let sCount = 0;
+
+    const baseTint = _tmpColor.setRGB(...currentProfile.terrainColorDay);
+    const altTint = _tmpColorB.setRGB(...currentProfile.groundColorDay);
+
+    for (let cz = snapCellZ - PROP_RADIUS_CELLS; cz <= snapCellZ + PROP_RADIUS_CELLS; cz++) {
+      for (let cx = snapCellX - PROP_RADIUS_CELLS; cx <= snapCellX + PROP_RADIUS_CELLS; cx++) {
+        const hPick = hash2(cx, cz, seed + 201);
+        if (hPick < 0.24) continue; // Keep open sightlines
+        const wx = (cx + 0.12 + hash2(cx, cz, seed + 17) * 0.76) * PROP_CELL;
+        const wz = (cz + 0.12 + hash2(cx, cz, seed + 31) * 0.76) * PROP_CELL;
+
+        // Keep spawn corridor and landing beacon clear!
+        if (Math.hypot(wx, wz) < 8.5) continue;
+        if (Math.hypot(wx - LANDER_X, wz - LANDER_Z) < 10.5) continue;
+
+        const gy = terrainHeightAt(wx, wz, currentProfile);
+        const isSpire =
+          (currentProfile.terrainType === 'ice' ||
+            currentProfile.terrainType === 'volcanic' ||
+            isPlasma) &&
+          hPick > 0.78;
+
+        if (isGas) {
+          // Subtle floating atmospheric ice/vapor wisps far apart instead of boulders
+          if (hPick < 0.88 || rCount >= maxRocks) continue;
+          const sc = 0.8 + hash2(cx, cz, seed + 59) * 1.4;
+          _dummyObj.position.set(wx, gy - 0.6, wz);
+          _dummyObj.rotation.set(0, hash2(cx, cz, seed + 73) * Math.PI * 2, 0);
+          _dummyObj.scale.set(sc * 2.4, sc * 0.35, sc * 1.8);
+          _dummyObj.updateMatrix();
+          rockInstanced.setMatrixAt(rCount, _dummyObj.matrix);
+          rockInstanced.setColorAt(rCount, _tmpColorC.copy(baseTint).lerp(altTint, 0.35));
+          rCount++;
+          continue;
+        }
+
+        if (isSpire && sCount < maxSpires) {
+          const sc = 0.65 + hash2(cx, cz, seed + 89) * 1.9;
+          _dummyObj.position.set(wx, gy - 0.45 * sc, wz);
+          _dummyObj.rotation.set(
+            (hash2(cx, cz, seed + 41) - 0.5) * 0.28,
+            hash2(cx, cz, seed + 53) * Math.PI * 2,
+            (hash2(cx, cz, seed + 61) - 0.5) * 0.28
+          );
+          _dummyObj.scale.set(sc * (0.7 + hash2(cx, cz, seed + 71) * 0.5), sc, sc * 0.85);
+          _dummyObj.updateMatrix();
+          spireInstanced.setMatrixAt(sCount, _dummyObj.matrix);
+          const shade = 0.78 + hash2(cx, cz, seed + 97) * 0.42;
+          _tmpColorC.copy(baseTint).multiplyScalar(shade);
+          if (isPlasma) _tmpColorC.setRGB(1.0, 0.56 + Math.random() * 0.2, 0.14);
+          spireInstanced.setColorAt(sCount, _tmpColorC);
+          sCount++;
+        } else if (rCount < maxRocks) {
+          const sc = 0.42 + Math.pow(hash2(cx, cz, seed + 109), 1.9) * 3.1;
+          _dummyObj.position.set(wx, gy - sc * 0.22, wz);
+          _dummyObj.rotation.set(
+            (hash2(cx, cz, seed + 113) - 0.5) * 0.5,
+            hash2(cx, cz, seed + 127) * Math.PI * 2,
+            (hash2(cx, cz, seed + 139) - 0.5) * 0.5
+          );
+          _dummyObj.scale.set(
+            sc * (0.85 + hash2(cx, cz, seed + 149) * 0.35),
+            sc * (0.65 + hash2(cx, cz, seed + 157) * 0.55),
+            sc * (0.85 + hash2(cx, cz, seed + 163) * 0.35)
+          );
+          _dummyObj.updateMatrix();
+          rockInstanced.setMatrixAt(rCount, _dummyObj.matrix);
+          const t = hash2(cx, cz, seed + 173);
+          const shade = 0.68 + t * 0.56;
+          _tmpColorC.copy(baseTint).lerp(altTint, t * 0.5).multiplyScalar(shade);
+          rockInstanced.setColorAt(rCount, _tmpColorC);
+          rCount++;
+        }
+      }
+    }
+
+    rockInstanced.count = rCount;
+    rockInstanced.instanceMatrix.needsUpdate = true;
+    if (rockInstanced.instanceColor) rockInstanced.instanceColor.needsUpdate = true;
+    rockInstanced.computeBoundingSphere();
+
+    spireInstanced.count = sCount;
+    spireInstanced.instanceMatrix.needsUpdate = true;
+    if (spireInstanced.instanceColor) spireInstanced.instanceColor.needsUpdate = true;
+    spireInstanced.computeBoundingSphere();
+  };
+
+  const clear = () => {
+    const keepLights = new Set<THREE.Object3D>([localSunLight, localHemiLight]);
+    for (let i = group.children.length - 1; i >= 0; i--) {
+      if (!keepLights.has(group.children[i])) {
+        group.remove(group.children[i]);
+      }
+    }
+    for (const d of disposables) d.dispose();
+    disposables = [];
+    atmoMat = null;
+    cloudMat = null;
+    auroraMat = null;
+    terrainMesh = null;
+    terrainMat = null;
+    terrainGeo = null;
+    ridgeMats = [];
+    particlePoints = null;
+    prominenceGroup = null;
+    propGroup = null;
+    rockInstanced = null;
+    spireInstanced = null;
+    landerGroup = null;
+    beaconTipMat = null;
+    meteors = [];
+    lastGridSnapX = Number.NaN;
+    lastGridSnapZ = Number.NaN;
+    lastPropSnapX = Number.NaN;
+    lastPropSnapZ = Number.NaN;
+  };
+
+  const build = (profile: SurfaceWorldProfile) => {
+    clear();
+    currentProfile = profile;
+    dayZenith.setRGB(...profile.rayleighZenith);
+    dayHorizon.setRGB(...profile.rayleighHorizon);
+    duskZenith.setRGB(...profile.duskZenith);
+    duskHorizon.setRGB(...profile.duskHorizon);
+    nightZenith.setRGB(...profile.nightZenith);
+    nightHorizon.setRGB(...profile.nightHorizon);
+    mieCol.setRGB(...profile.mieColor);
+
+    // 1. MASSIVE TRANSLUCENT Physical Rayleigh + Mie Atmospheric Dome (r = 1550 m)
+    // Includes authentic Belt of Venus anti-solar twilight arch & night airglow!
+    const atmoGeo = new THREE.SphereGeometry(1550, 64, 40);
+    atmoMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(0, 0.3, -1) },
+        uZenithColor: { value: dayZenith.clone() },
+        uHorizonColor: { value: dayHorizon.clone() },
+        uMieColor: { value: mieCol.clone() },
+        uMiePower: { value: profile.miePower },
+        uAtmoDensity: { value: profile.atmoDensity },
+        uAtmoAlpha: { value: 0.72 },
+        uDuskFactor: { value: 0.5 },
+        uLightning: { value: 0 }
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uZenithColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uMieColor;
+        uniform float uMiePower;
+        uniform float uAtmoDensity;
+        uniform float uAtmoAlpha;
+        uniform float uDuskFactor;
+        uniform float uLightning;
+        varying vec3 vDir;
+
+        void main() {
+          vec3 d = normalize(vDir);
+          if (d.y < -0.18) discard;
+          float elev = max(0.0, d.y);
+
+          // Rayleigh optical depth exponential gradient: dense atmospheric band along horizon,
+          // opening cleanly at zenith so REAL Sun, Saturn rings, Moon, Milky Way & galaxies shine!
+          float horizonBand = exp(-elev * 3.85);
+          float softGrad = pow(1.0 - elev, 2.0);
+          vec3 col = mix(uZenithColor, uHorizonColor, max(horizonBand, softGrad * 0.65));
+
+          // Mie forward scattering around the REAL 3D Sun (blue on Mars, golden on Earth!)
+          vec3 sDir = normalize(uSunDir);
+          float sunDot = max(0.0, dot(d, sDir));
+          float tightHalo = pow(sunDot, uMiePower * 1.9) * (0.45 + horizonBand * 0.85);
+          float broadGlow = pow(sunDot, max(2.0, uMiePower * 0.55)) * horizonBand * 0.55;
+          col += uMieColor * (tightHalo * 1.05 + broadGlow) * clamp(uAtmoDensity, 0.04, 1.4);
+
+          // Belt of Venus (subtle pink-violet anti-solar arch during twilight!)
+          float antiSun = max(0.0, dot(d, -sDir));
+          float venusBand = exp(-pow((elev - 0.12) / 0.10, 2.0)) * pow(antiSun, 1.8) * uDuskFactor;
+          col += vec3(0.58, 0.30, 0.52) * venusBand * clamp(uAtmoDensity, 0.0, 1.0) * 0.55;
+
+          // Subtle lightning flashes inside Venus / Jupiter storm decks
+          if (uLightning > 0.01) {
+            float flash = pow(max(0.0, sin(d.x * 3.8 + uTime * 2.4)), 4.0) * (1.0 - elev * 0.42);
+            col += vec3(0.86, 0.94, 1.0) * uLightning * flash * 0.52;
+          }
+
+          float alpha = uAtmoAlpha * (0.28 + horizonBand * 0.72) * clamp(uAtmoDensity, 0.0, 1.25);
+          alpha += (tightHalo * 0.34 + broadGlow * 0.18 + venusBand * 0.22);
+          alpha *= smoothstep(-0.18, 0.02, d.y);
+          alpha = clamp(alpha, 0.0, 0.89);
+          if (alpha < 0.004) discard;
+
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      fog: false
+    });
+    const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+    atmoMesh.renderOrder = 2;
+    atmoMesh.frustumCulled = false;
+    group.add(atmoMesh);
+    disposables.push(atmoGeo, atmoMat);
+
+    // 2. Layered Drifting Volumetric FBM Clouds (r = 1180 m)
+    if (profile.cloudCoverage > 0.01) {
+      const cGeo = new THREE.SphereGeometry(1180, 48, 22, 0, Math.PI * 2, 0, Math.PI * 0.49);
+      cloudMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uCoverage: { value: profile.cloudCoverage },
+          uCloudColor: { value: new THREE.Color(...profile.cloudColorDay) },
+          uSunDir: { value: new THREE.Vector3(0, 0.3, -1) },
+          uOpacity: { value: 0.78 }
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uCoverage;
+          uniform vec3 uCloudColor;
+          uniform vec3 uSunDir;
+          uniform float uOpacity;
+          varying vec3 vDir;
+
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+              f.y
+            );
+          }
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.5;
+            for (int i = 0; i < 4; i++) {
+              v += a * noise(p);
+              p *= 2.08;
+              a *= 0.5;
+            }
+            return v;
+          }
+
+          void main() {
+            vec3 d = normalize(vDir);
+            if (d.y < 0.035) discard;
+            vec2 uv = d.xz / (d.y + 0.16) * 1.5;
+            uv.x += uTime;
+            float n = fbm(uv);
+            float n2 = fbm(uv * 2.35 - vec2(uTime * 0.45, 0.22));
+            float density = smoothstep(1.0 - uCoverage * 1.08, 1.0 - uCoverage * 0.22, n * 0.72 + n2 * 0.34);
+            float horizonFade = smoothstep(0.035, 0.20, d.y);
+            float sunRim = pow(max(0.0, dot(d, normalize(uSunDir))), 5.0) * 0.65;
+            vec3 col = uCloudColor * (0.84 + sunRim + n2 * 0.24);
+            float alpha = density * horizonFade * uOpacity;
+            if (alpha < 0.008) discard;
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        fog: false
+      });
+      const cMesh = new THREE.Mesh(cGeo, cloudMat);
+      cMesh.scale.y = profile.cloudHeight * 0.58;
+      cMesh.renderOrder = 3;
+      cMesh.frustumCulled = false;
+      group.add(cMesh);
+      disposables.push(cGeo, cloudMat);
+    }
+
+    // 3. Undulating Dual Aurora Borealis Curtains (Earth, Jupiter, Saturn, Uranus, Neptune)
+    const auraPalette: [string, string] | null =
+      profile.hasAurora && profile.auroraColors
+        ? profile.auroraColors
+        : profile.id === 'uranus' || profile.id === 'neptune'
+        ? ['#38bdf8', '#818cf8']
+        : null;
+    if (auraPalette) {
+      const aGeo = new THREE.CylinderGeometry(920, 920, 290, 72, 1, true, Math.PI * 0.48, Math.PI * 1.04);
+      auroraMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uColorA: { value: new THREE.Color(auraPalette[0]) },
+          uColorB: { value: new THREE.Color(auraPalette[1]) },
+          uOpacity: { value: 0 }
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            vec3 p = position;
+            p.x += sin(uv.x * 16.0) * 58.0;
+            p.z += cos(uv.x * 12.0) * 44.0;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uColorA;
+          uniform vec3 uColorB;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            float wave = 0.5 + 0.5 * sin(vUv.x * 38.0 + uTime * 0.62 + sin(vUv.x * 14.0 - uTime * 0.28) * 2.2);
+            float curtain = pow(wave, 2.0) * (0.65 + 0.35 * sin(vUv.x * 92.0 - uTime * 1.05));
+            float vertFade = smoothstep(0.0, 0.22, vUv.y) * pow(1.0 - vUv.y, 1.48);
+            float edgeFade = sin(vUv.x * 3.14159);
+            vec3 col = mix(uColorA, uColorB, smoothstep(0.15, 0.85, vUv.y));
+            float alpha = curtain * vertFade * edgeFade * uOpacity;
+            if (alpha < 0.004) discard;
+            gl_FragColor = vec4(col * 1.38, alpha);
+          }
+        `,
+        side: THREE.DoubleSide,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: false,
+        fog: false
+      });
+      const aurora = new THREE.Mesh(aGeo, auroraMat);
+      aurora.position.y = 330;
+      aurora.rotation.y = Math.PI * 0.5;
+      aurora.renderOrder = 4;
+      group.add(aurora);
+      disposables.push(aGeo, auroraMat);
+    }
+
+    // 4. Towering Solar Prominence Arches (only on the Sun!)
+    if (profile.hasProminences) {
+      prominenceGroup = new THREE.Group();
+      const arches = [
+        { rotY: 0.22, r: 440, tube: 18, y: -45, col: 0xffa630 },
+        { rotY: -1.18, r: 530, tube: 22, y: -62, col: 0xff5a12 },
+        { rotY: 2.15, r: 380, tube: 14, y: -32, col: 0xffcf60 }
+      ];
+      for (const ac of arches) {
+        const tg = new THREE.TorusGeometry(ac.r, ac.tube, 10, 48, Math.PI);
+        const tm = new THREE.MeshBasicMaterial({
+          color: ac.col,
+          transparent: true,
+          opacity: 0.5,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          depthTest: false,
+          fog: false
+        });
+        const m = new THREE.Mesh(tg, tm);
+        m.position.set(Math.sin(ac.rotY) * 580, ac.y, -Math.cos(ac.rotY) * 580);
+        m.rotation.y = ac.rotY + 0.35;
+        m.renderOrder = 4;
+        prominenceGroup.add(m);
+        disposables.push(tg, tm);
+      }
+      group.add(prominenceGroup);
+    }
+
+    // 5. Ambient Upper-Sky Shooting-Star Meteors (5 reusable streaks!)
+    const meteorGeo = new THREE.CylinderGeometry(0.18, 2.2, 85, 6);
+    meteorGeo.rotateX(Math.PI / 2);
+    const meteorMat = new THREE.MeshBasicMaterial({
+      color: 0xe6f4ff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+      fog: false
+    });
+    disposables.push(meteorGeo, meteorMat);
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Mesh(meteorGeo, meteorMat.clone());
+      m.visible = false;
+      m.renderOrder = 4;
+      group.add(m);
+      disposables.push(m.material as THREE.Material);
+      meteors.push({
+        mesh: m,
+        active: false,
+        life: 0,
+        maxLife: 1.0,
+        dir: new THREE.Vector3(1, -0.3, 0).normalize(),
+        speed: 420
+      });
+    }
+
+    // 6. HIGH-DETAIL WALKABLE DISPLACED TERRAIN (1200×1200 m, seamlessly wraps!)
+    const plane = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGS, TERRAIN_SEGS);
+    plane.rotateX(-Math.PI / 2);
+    const vertCount = plane.attributes.position.count;
+    plane.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3));
+    terrainGeo = plane;
+
+    terrainMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(0, 0.35, -1) },
+        uFogColor: { value: dayHorizon.clone() },
+        uFogStrength: { value: profile.horizonFogStrength },
+        uLightFactor: { value: 1.0 },
+        uAmbientTint: { value: new THREE.Color(...profile.groundColorNight) },
+        uWalkOffset: { value: new THREE.Vector2(0, 0) },
+        uIsPlasma: { value: profile.terrainType === 'plasma' ? 1.0 : 0.0 },
+        uIsVolcanic: { value: profile.terrainType === 'volcanic' ? 1.0 : 0.0 },
+        uIsIce: { value: profile.terrainType === 'ice' ? 1.0 : 0.0 }
+      },
+      vertexShader: `
+        attribute vec3 color;
+        varying vec3 vColor;
+        varying vec3 vNormalLocal;
+        varying vec3 vLocalPos;
+        void main() {
+          vColor = color;
+          vNormalLocal = normalize(normal);
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uFogColor;
+        uniform float uFogStrength;
+        uniform float uLightFactor;
+        uniform vec3 uAmbientTint;
+        uniform vec2 uWalkOffset;
+        uniform float uIsPlasma;
+        uniform float uIsVolcanic;
+        uniform float uIsIce;
+        varying vec3 vColor;
+        varying vec3 vNormalLocal;
+        varying vec3 vLocalPos;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+
+        void main() {
+          vec2 wuv = vLocalPos.xz + uWalkOffset;
+          float micro = noise(wuv * 0.42 + vec2(uTime * uIsPlasma * 0.32, 0.0));
+          float grit = noise(wuv * 1.9 - vec2(0.0, uTime * uIsPlasma * 0.22));
+          float detail = 0.80 + micro * 0.26 + grit * 0.14;
+
+          vec3 n = normalize(vNormalLocal);
+          vec3 sDir = normalize(uSunDir);
+          float ndl = max(0.0, dot(n, sDir));
+          float diffuse = mix(0.24, 1.18, ndl) * uLightFactor;
+
+          // Subtle crisp specular glint on nitrogen ice / Earth snow
+          vec3 col = vColor * detail * diffuse + uAmbientTint * (0.45 + (1.0 - uLightFactor) * 0.65);
+
+          if (uIsIce > 0.5) {
+            float spark = pow(grit * micro, 3.0) * (0.4 + ndl * 0.9);
+            col += vec3(0.75, 0.92, 1.0) * spark * 0.65;
+          }
+          if (uIsVolcanic > 0.5) {
+            float vein = smoothstep(0.66, 0.82, micro * (1.0 - grit * 0.35));
+            col += vec3(1.0, 0.34, 0.05) * vein * (0.45 + 0.25 * sin(uTime * 1.8));
+          }
+          if (uIsPlasma > 0.5) {
+            col = vColor * (0.92 + micro * 0.32) + vec3(1.0, 0.72, 0.20) * pow(micro * grit, 1.15) * 1.15;
+          }
+
+          // Smooth aerial perspective fog dissolving into the Rayleigh horizon
+          float dist = length(vLocalPos.xz);
+          float fog = smoothstep(95.0, 580.0, dist) * clamp(uFogStrength, 0.02, 0.98);
+          // Fade far edge smoothly on airless worlds too so terrain ends organically
+          col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      transparent: true,
+      depthWrite: true,
+      depthTest: true,
+      fog: false
+    });
+
+    // Clear depth buffer right after sky/atmosphere pass so ALL real planets, rings, Moon,
+    // Sun & galaxies sit cleanly behind the local mountains, terrain, rocks, and landing beacon!
+    const clearGeo = new THREE.PlaneGeometry(0.1, 0.1);
+    const clearMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false
+    });
+    const clearDepthBarrier = new THREE.Mesh(clearGeo, clearMat);
+    clearDepthBarrier.frustumCulled = false;
+    clearDepthBarrier.renderOrder = 5;
+    clearDepthBarrier.onBeforeRender = rendererRef => {
+      rendererRef.clearDepth();
+    };
+    group.add(clearDepthBarrier);
+    disposables.push(clearGeo, clearMat);
+
+    terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    terrainMesh.renderOrder = 7;
+    terrainMesh.frustumCulled = false;
+    group.add(terrainMesh);
+    disposables.push(terrainGeo, terrainMat);
+
+    // 7. Instanced 3D Geological Props (rocks/boulders/ice spires/vents) pinned to world grid!
+    propGroup = new THREE.Group();
+    const seed = worldSeed(profile.id);
+    const rockGeo = createRockGeometry(seed, false);
+    const spireGeo = createRockGeometry(seed + 13, true);
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: profile.terrainType === 'ice' ? 0.35 : 0.86,
+      metalness: profile.terrainType === 'volcanic' ? 0.22 : 0.06,
+      transparent: true,
+      depthWrite: true,
+      depthTest: true
+    });
+    const spireMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: profile.terrainType === 'ice' ? 0.22 : 0.72,
+      metalness: profile.terrainType === 'ice' ? 0.14 : 0.08,
+      emissive: profile.terrainType === 'plasma' ? new THREE.Color(0xff5500) : new THREE.Color(0x000000),
+      emissiveIntensity: profile.terrainType === 'plasma' ? 1.2 : 0,
+      transparent: true,
+      depthWrite: true,
+      depthTest: true
+    });
+    rockInstanced = new THREE.InstancedMesh(rockGeo, rockMat, 260);
+    spireInstanced = new THREE.InstancedMesh(spireGeo, spireMat, 96);
+    rockInstanced.renderOrder = 8;
+    spireInstanced.renderOrder = 8;
+    rockInstanced.frustumCulled = false;
+    spireInstanced.frustumCulled = false;
+    propGroup.add(rockInstanced, spireInstanced);
+    group.add(propGroup);
+    disposables.push(rockGeo, spireGeo, rockMat, spireMat);
+
+    // 8. Composite 9-part Telemetry Landing Beacon / Observatory Platform seated on ground
+    const lander = buildLandingBeacon(profile, shadowTex);
+    landerGroup = lander.group;
+    beaconTipMat = lander.beaconTipMat;
+    landerGroup.position.set(LANDER_X, terrainHeightAt(LANDER_X, LANDER_Z, profile), LANDER_Z);
+    landerGroup.rotation.y = -0.55;
+    landerGroup.traverse(obj => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const meshObj = obj as THREE.Mesh;
+        const m = meshObj.material as THREE.Material & { transparent?: boolean };
+        if (m && !m.transparent) {
+          m.transparent = true;
+          m.depthWrite = true;
+          m.depthTest = true;
+        }
+        meshObj.renderOrder = m && m.depthWrite === false ? 8 : 8;
+      }
+    });
+    propGroup.add(landerGroup);
+    disposables.push(...lander.disposables);
+
+    // 9. TRIPLE Parallax Colossal Horizon Ranges (r = 320 / 640 / 1080 m)
+    const rings = [
+      { radius: 320, baseH: 34, fog: 0.28, seed: 19 },
+      { radius: 640, baseH: 76, fog: 0.58, seed: 47 },
+      { radius: 1080, baseH: 138, fog: 0.84, seed: 83 }
+    ];
+    for (const rc of rings) {
+      const segs = 160;
+      const geo = new THREE.BufferGeometry();
+      const verts = new Float32Array((segs + 1) * 2 * 3);
+      const indices: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const h = ridgeHeight(ang, profile, rc.seed) * rc.baseH;
+        const px = Math.cos(ang) * rc.radius;
+        const pz = Math.sin(ang) * rc.radius;
+        const bi = i * 6;
+        verts[bi] = px;
+        verts[bi + 1] = -42;
+        verts[bi + 2] = pz;
+        verts[bi + 3] = px;
+        verts[bi + 4] = h - 18;
+        verts[bi + 5] = pz;
+        if (i < segs) {
+          const a = i * 2;
+          indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      const rMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(...profile.terrainColorDay) },
+          uFogColor: { value: dayHorizon.clone() },
+          uFogAmount: { value: rc.fog * profile.horizonFogStrength }
+        },
+        vertexShader: `
+          varying float vH;
+          void main() {
+            vH = position.y;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform vec3 uFogColor;
+          uniform float uFogAmount;
+          varying float vH;
+          void main() {
+            float rim = clamp((vH + 42.0) / 140.0, 0.0, 1.0);
+            vec3 shaded = uColor * (0.58 + rim * 0.62);
+            vec3 col = mix(shaded, uFogColor, clamp(uFogAmount * (1.0 - rim * 0.16), 0.0, 0.96));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        side: THREE.DoubleSide,
+        transparent: true,
+        depthWrite: true,
+        depthTest: true,
+        fog: false
+      });
+      const rMesh = new THREE.Mesh(geo, rMat);
+      rMesh.renderOrder = 6;
+      group.add(rMesh);
+      ridgeMats.push(rMat);
+      disposables.push(geo, rMat);
+    }
+
+    // 10. Multi-Layer Wind-Driven Foreground Atmospheric Motes (dust, diamond ice, solar sparks)
+    const pCount = 340;
+    const pGeo = new THREE.BufferGeometry();
+    const pArr = new Float32Array(pCount * 3);
+    for (let i = 0; i < pCount; i++) {
+      const r = 4 + Math.random() * 68;
+      const th = Math.random() * Math.PI * 2;
+      pArr[i * 3] = Math.cos(th) * r;
+      pArr[i * 3 + 1] = -2 + Math.random() * 24;
+      pArr[i * 3 + 2] = Math.sin(th) * r;
+    }
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+    const pMat = new THREE.PointsMaterial({
+      map: particleTex,
+      color: new THREE.Color(profile.particleColor),
+      size: Math.max(0.24, profile.particleSize * 0.22),
+      transparent: true,
+      opacity: Math.min(0.85, profile.particleOpacity * 1.15),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false
+    });
+    particlePoints = new THREE.Points(pGeo, pMat);
+    particlePoints.renderOrder = 9;
+    group.add(particlePoints);
+    disposables.push(pGeo, pMat);
+
+    // Build initial terrain & props around origin
+    rebuildTerrainGeometry(0, 0);
+    lastGridSnapX = 0;
+    lastGridSnapZ = 0;
+    rebuildPropsAround(0, 0);
+    lastPropSnapX = 0;
+    lastPropSnapZ = 0;
+  };
+
+  build(initialProfile);
+
+  return {
+    group,
+    setWorld(profile) {
+      if (profile.id !== currentProfile.id) {
+        build(profile);
+      }
+    },
+    setVisible(visible) {
+      group.visible = visible;
+      if (!visible) {
+        localSunLight.intensity = 0;
+        localHemiLight.intensity = 0;
+      }
+    },
+    getGroundHeight(wx, wz) {
+      return terrainHeightAt(wx, wz, currentProfile);
+    },
+    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused) {
+      const safeDt = Math.min(0.05, Math.max(0.001, dt));
+      if (!paused) elapsed += safeDt;
+
+      // Anchor horizon rig at walker's base position along the planet's local Zenith normal
+      group.position.copy(anchorPos);
+      _quat.setFromUnitVectors(_worldUp, localUp);
+      group.quaternion.copy(_quat);
+      _invQuat.copy(_quat).invert();
+
+      // Transform REAL 3D Sun direction into local horizon frame!
+      _localSunDir.copy(sunDirWorld).applyQuaternion(_invQuat).normalize();
+      const sunElevDeg = THREE.MathUtils.radToDeg(
+        Math.asin(THREE.MathUtils.clamp(_localSunDir.y, -1, 1))
+      );
+
+      const dayF = THREE.MathUtils.smoothstep(sunElevDeg, 2, 24);
+      const duskF = Math.exp(-Math.pow((sunElevDeg - 2.0) / 11.5, 2));
+      const nightF = 1.0 - THREE.MathUtils.smoothstep(sunElevDeg, -10, 6);
+
+      mixZenith.copy(nightZenith).lerp(duskZenith, duskF).lerp(dayZenith, dayF);
+      mixHorizon.copy(nightHorizon).lerp(duskHorizon, duskF).lerp(dayHorizon, dayF);
+
+      // Update scoped directional light for 3D rocks & landing beacon
+      localSunLight.position.copy(_localSunDir).multiplyScalar(120);
+      localSunLight.intensity = currentProfile.id === 'sun' ? 2.4 : 0.45 + dayF * 2.25 + duskF * 1.15;
+      localSunLight.color.setRGB(
+        THREE.MathUtils.lerp(1.0, 0.96, dayF),
+        THREE.MathUtils.lerp(0.66, 0.94, dayF),
+        THREE.MathUtils.lerp(0.42, 0.92, dayF)
+      );
+      localHemiLight.color.copy(mixZenith);
+      localHemiLight.groundColor.copy(mixHorizon).multiplyScalar(0.5);
+      localHemiLight.intensity = 0.25 + dayF * 0.65 + duskF * 0.32;
+
+      // Subtle aviation beacon pulse on lander
+      if (beaconTipMat) {
+        const pulse = 0.55 + 0.45 * Math.sin(elapsed * 3.8);
+        beaconTipMat.color.setScalar(0.65 + pulse * 0.55);
+      }
+
+      // Snap and seamlessly shift infinite terrain mesh around walker (zero visible walls or seams!)
+      const snapX = Math.round(walkX / TERRAIN_STEP) * TERRAIN_STEP;
+      const snapZ = Math.round(walkZ / TERRAIN_STEP) * TERRAIN_STEP;
+      if (snapX !== lastGridSnapX || snapZ !== lastGridSnapZ) {
+        lastGridSnapX = snapX;
+        lastGridSnapZ = snapZ;
+        rebuildTerrainGeometry(snapX, snapZ);
+      }
+      if (terrainMesh) {
+        terrainMesh.position.set(snapX - walkX, 0, snapZ - walkZ);
+      }
+
+      // Shift instanced geological props & landing beacon smoothly opposite the walker
+      if (propGroup) {
+        propGroup.position.set(-walkX, 0, -walkZ);
+      }
+      const pCellX = Math.round(walkX / PROP_CELL);
+      const pCellZ = Math.round(walkZ / PROP_CELL);
+      if (pCellX !== lastPropSnapX || pCellZ !== lastPropSnapZ) {
+        lastPropSnapX = pCellX;
+        lastPropSnapZ = pCellZ;
+        rebuildPropsAround(pCellX, pCellZ);
+      }
+
+      // Atmosphere veil opacity drops cleanly at night & on airless worlds so REAL space blazes!
+      const atmoAlpha =
+        currentProfile.atmoDensity < 0.06
+          ? 0.04
+          : Math.min(0.86, nightF * 0.08 + duskF * 0.60 + dayF * 0.74);
+
+      let lightning = 0;
+      if (currentProfile.hasLightning && !paused) {
+        const p = Math.sin(elapsed * 13.3) * Math.sin(elapsed * 4.1);
+        if (p > 0.925) lightning = (p - 0.925) * 12.0;
+      }
+
+      if (atmoMat) {
+        atmoMat.uniforms.uTime.value = elapsed;
+        atmoMat.uniforms.uSunDir.value.copy(_localSunDir);
+        atmoMat.uniforms.uZenithColor.value.copy(mixZenith);
+        atmoMat.uniforms.uHorizonColor.value.copy(mixHorizon);
+        atmoMat.uniforms.uAtmoAlpha.value = atmoAlpha;
+        atmoMat.uniforms.uDuskFactor.value = duskF;
+        atmoMat.uniforms.uLightning.value = lightning;
+      }
+
+      if (cloudMat) {
+        cloudMat.uniforms.uTime.value = elapsed * currentProfile.cloudSpeed;
+        cloudMat.uniforms.uSunDir.value.copy(_localSunDir);
+        cloudMix
+          .setRGB(...currentProfile.cloudColorNight)
+          .lerp(highMix.setRGB(...currentProfile.cloudColorDusk), duskF * 0.95)
+          .lerp(groundMix.setRGB(...currentProfile.cloudColorDay), dayF);
+        cloudMat.uniforms.uCloudColor.value.copy(cloudMix);
+        cloudMat.uniforms.uOpacity.value = Math.min(0.86, 0.20 + dayF * 0.56 + duskF * 0.36);
+      }
+
+      if (auroraMat) {
+        auroraMat.uniforms.uTime.value = elapsed;
+        auroraMat.uniforms.uOpacity.value = Math.max(0, nightF * 0.68 + duskF * 0.22);
+      }
+
+      if (prominenceGroup && !paused) {
+        prominenceGroup.rotation.y += safeDt * 0.018;
+      }
+
+      // Shooting-star meteors streaking across night/dusk/airless skies
+      if (!paused) {
+        const allowMeteors = nightF > 0.25 || duskF > 0.35 || currentProfile.atmoDensity < 0.08;
+        if (allowMeteors) {
+          meteorCooldown -= safeDt;
+          if (meteorCooldown <= 0) {
+            const slot = meteors.find(m => !m.active);
+            if (slot) {
+              slot.active = true;
+              slot.life = 0;
+              slot.maxLife = 0.75 + Math.random() * 0.85;
+              const az = Math.random() * Math.PI * 2;
+              const dist = 620 + Math.random() * 340;
+              slot.mesh.position.set(Math.cos(az) * dist, 280 + Math.random() * 320, Math.sin(az) * dist);
+              slot.dir.set(-Math.sin(az) * 0.85, -0.32 - Math.random() * 0.28, Math.cos(az) * 0.85).normalize();
+              slot.speed = 380 + Math.random() * 260;
+              slot.mesh.lookAt(
+                slot.mesh.position.x + slot.dir.x * 50,
+                slot.mesh.position.y + slot.dir.y * 50,
+                slot.mesh.position.z + slot.dir.z * 50
+              );
+              slot.mesh.visible = true;
+            }
+            meteorCooldown = 1.8 + Math.random() * 3.6;
+          }
+        }
+        for (const m of meteors) {
+          if (!m.active) continue;
+          m.life += safeDt;
+          m.mesh.position.addScaledVector(m.dir, m.speed * safeDt);
+          const frac = m.life / m.maxLife;
+          const mat = m.mesh.material as THREE.MeshBasicMaterial;
+          mat.opacity = Math.sin(Math.min(1, frac) * Math.PI) * 0.82;
+          if (frac >= 1) {
+            m.active = false;
+            m.mesh.visible = false;
+          }
+        }
+      }
+
+      if (terrainMat) {
+        terrainMat.uniforms.uTime.value = elapsed;
+        terrainMat.uniforms.uSunDir.value.copy(_localSunDir);
+        terrainMat.uniforms.uFogColor.value.copy(mixHorizon);
+        terrainMat.uniforms.uLightFactor.value = Math.min(1.25, 0.22 + dayF * 0.92 + duskF * 0.56);
+        terrainMat.uniforms.uAmbientTint.value.setRGB(...currentProfile.groundColorNight);
+        terrainMat.uniforms.uWalkOffset.value.set(snapX, snapZ);
+      }
+
+      terrainMix
+        .setRGB(...currentProfile.terrainColorNight)
+        .lerp(groundMix.setRGB(...currentProfile.terrainColorDay), dayF + duskF * 0.44);
+      for (const rm of ridgeMats) {
+        rm.uniforms.uColor.value.copy(terrainMix);
+        rm.uniforms.uFogColor.value.copy(mixHorizon);
+      }
+
+      if (particlePoints && !paused) {
+        particlePoints.rotation.y += safeDt * currentProfile.particleSpeed * 0.028;
+      }
+
+      const groundY = terrainHeightAt(walkX, walkZ, currentProfile);
+      const dxL = LANDER_X - walkX;
+      const dzL = LANDER_Z - walkZ;
+      const landmarkDistM = Math.hypot(dxL, dzL);
+      const landmarkBearingRad = Math.atan2(dxL, -dzL);
+      const phaseLabel: 'Dia' | 'Crepúsculo' | 'Noite' =
+        sunElevDeg > 9 ? 'Dia' : sunElevDeg > -5 ? 'Crepúsculo' : 'Noite';
+
+      return { sunElevDeg, phaseLabel, groundY, landmarkDistM, landmarkBearingRad };
+    },
+    dispose() {
+      clear();
+      particleTex.dispose();
+      shadowTex.dispose();
+      group.remove(localSunLight, localHemiLight);
+      scene.remove(group);
+    }
+  };
+}
