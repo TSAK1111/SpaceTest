@@ -1,95 +1,142 @@
+<div align="center">
+
 # Sistema Solar 3D — Edição Definitiva Supernova
 
-Simulação 3D interativa e ultra-realista do Sistema Solar em WebGL / Three.js com shaders personalizados (GLSL), atmosfera Rayleigh na Terra, luzes noturnas da cidade no hemisfério escuro, coroa e plasma dinâmico no Sol, rastros orbitais Keplerianos, Modo Foto 4K, Modo Diretor Cinemático, Câmera Livre 6-DOF desatrelada e Cosmic Music Player estilo Spotify com Equalizador Gráfico de 5 bandas e Amplificador Web Audio API.
+**Uma simulação interativa do Sistema Solar em tempo real, direto no navegador.**
+
+[![Site no ar](https://img.shields.io/badge/▶_Explorar_agora-tsak1111.github.io%2FSpaceTest-0ea5e9?style=for-the-badge)](https://tsak1111.github.io/SpaceTest/)
+[![Three.js](https://img.shields.io/badge/Three.js-WebGL-black?style=for-the-badge&logo=three.js)](https://threejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+
+![Terra em contraluz contra o Sol, com luzes noturnas das cidades](docs/screenshots/terra.jpg)
+
+*Terra em contraluz: atmosfera em dispersão de Rayleigh e luzes das cidades no hemisfério noturno.*
+
+</div>
 
 ---
 
-## 🌐 Hospedagem no GitHub Pages (Opção `main` e `/ (root)`)
+## Sobre o projeto
 
-O repositório já está **100% pré-compilado e estruturado na raiz** para funcionar imediatamente com o GitHub Pages direto da branch **`main`** e diretório **`/ (root)`**, sem necessidade de configurar servidores de build ou Actions!
+O **Sistema Solar 3D — Edição Definitiva Supernova** é um observatório espacial interativo que roda inteiramente no navegador. Oito planetas, Plutão, a Lua, cinturões de asteroides, cometas, nebulosas e mais de 20 mil estrelas são renderizados em tempo real com WebGL e shaders GLSL próprios — sem instalar nada, sem baixar nada.
 
-### Passo a passo rápido:
+Cada corpo celeste tem órbita kepleriana, rotação axial, inclinação real do eixo e dados físicos consultáveis. A câmera pode orbitar livremente, perseguir um planeta, voar em 6 graus de liberdade ou assumir o papel de diretor de cinema, com cortes automáticos entre os astros.
 
-1. **Suba os arquivos para o seu repositório no GitHub:**
-   ```bash
-   git add .
-   git commit -m "feat: Sistema Solar 3D pronto para GitHub Pages"
-   git push origin main
-   ```
+<div align="center">
 
-2. **Ative o GitHub Pages:**
-   - No GitHub, abra seu repositório e vá em **Settings** (Configurações).
-   - No menu lateral esquerdo, clique em **Pages**.
-   - Em **Build and deployment**:
-     - **Source**: selecione `Deploy from a branch`
-     - **Branch**: selecione `main`
-     - **Folder**: selecione `/ (root)`
-   - Clique em **Save**.
+![Panorama do Sistema Solar com órbitas, cinturão de asteroides e nebulosa azul](docs/screenshots/panorama.jpg)
 
-3. **Pronto!** Em poucos segundos, o GitHub Pages publicará seu site em:
-   ```
-   https://<seu-usuario>.github.io/<nome-do-repositorio>/
-   ```
+*Panorama orbital: o Sol ao centro, os cinturões e as trilhas keplerianas dos planetas.*
 
----
+</div>
 
-## 💡 Estúdio de Iluminação & Controle Individual do Sol
+## Destaques
 
-Uma aba dedicada na interface (`[☀️ ILUMINAÇÃO & SOL]`, atalho de teclado `[L]`) permite controlar todos os parâmetros fotométricos e astronômicos da cena:
-- **Intensidade Individual do Sol (PointLight)**: De 0.0x até 10.0x com botões de atalho (0.5x Suave, 2.0x Natural, 3.5x Real, 6.0x Forte, 10.0x Supernova).
-- **Espectro e Temperatura de Cor Estelar (Kelvin)**:
-  - ☀️ **Solar Padrão (5.778 K - G2V)**: Espectro solar realista
-  - ⚪ **Branco Radiante (9.600 K - A0V)**: Estilo Sirius / Vega
-  - 🟠 **Anã Laranja (4.400 K - K5V)**: Estilo Alpha Centauri B
-  - 🔵 **Supergigante Azul (32.000 K - O9)**: Estilo Rigel / Radiação UV
-  - 🔴 **Anã Vermelha (3.000 K - M3V)**: Estilo Proxima Centauri
-- **Brilho da Coroa & Erupções Solares**: Ajuste contínuo das proeminências e da coroa do Sol.
-- **Alcance & Atenuação Física (Decay)**: Distância de iluminação de 4.000 a 25.000 unidades com expoente de decaimento ajustável.
-- **Luz Ambiente do Vácuo Profundo**: Intensidade e 4 matizes cósmicos (Vácuo Cósmico, Nebulosa Azul, Espaço Violeta, Breu Absoluto).
-- **Luz de Borda & Difusão Galáctica (Rim Light & Hemisphere)**: Realce dos contornos em crescente dos planetas na escuridão do espaço.
-- **Exposição Tone Mapping (ACES Filmic)**: Ajuste fino de exposição cinematográfica sem saturação ou corte de brancos.
+- **Sol vivo** — shader de plasma com granulação em múltiplas oitavas, escurecimento de limbo cromosférico, coroa animada e proeminências radiais.
+- **Terra detalhada** — atmosfera com dispersão de Rayleigh, nuvens tridimensionais em rotação e luzes douradas das metrópoles acesas apenas no lado oposto ao Sol.
+- **Anéis de Saturno** com a Divisão de Cassini e o intervalo de Encke renderizados com nitidez.
+- **Céu profundo** — campo estelar multi-espectral (classes O, B, A, F, G, K e M), Via Láctea inclinada com núcleo denso, nebulosas volumétricas e cometas com cauda.
+- **Pós-processamento cinematográfico** — bloom HDR seletivo, vinheta, aberração cromática sutil e filtros de cor (Aesthetic Pink, Neon Cyberpunk, Warm Kodak, Cool Sci-Fi e Deep Void).
+- **Estúdio de iluminação** — controle fotométrico completo do Sol: intensidade de 0,0× a 10,0×, temperatura de cor de 3.000 K a 32.000 K, brilho da coroa, alcance e atenuação física da luz, matizes do vácuo e exposição ACES Filmic.
+- **Cosmic Music Player** — player integrado com equalizador gráfico de 5 bandas, pré-amplificador, visualizador de espectro em tempo real, letras sincronizadas e suporte a arquivos locais e streaming.
+- **Motor de áudio de síntese** — paisagem sonora gerada em tempo real com a Web Audio API, sincronizada ao estado do universo.
 
----
+<div align="center">
 
-## 🌟 Melhorias Gráficas Implementadas
+![Saturno em primeiro plano com os anéis cruzando o Sol](docs/screenshots/saturno.jpg)
 
-- **Sol com Granulação e Coroa Animada**: Shader de convecção de plasma solar multi-oitavas (`SunShader`), escurecimento de limbo cromosférico e coroa estelar com proeminências solares radiais (`SunCoronaShader`).
-- **Terra Realista e Luzes Noturnas da Cidade**: Shaders dedicados com dispersão de Rayleigh no horizonte (`EarthAtmosphereShader`), nuvens tridimensionais rotativas e luzes noturnas douradas das metrópoles ativadas unicamente no hemisfério oposto ao Sol (`EarthNightShader`). Zero anéis incorretos na Terra.
-- **Campo Estelar Multi-Espectral e Via Láctea 3D**: Mais de 20.000 estrelas com temperaturas de cor astronômicas (estrelas tipo O, B, A, F, G, K, M) e plano galáctico inclinado com núcleo denso.
-- **Anéis de Saturno com Divisões Reais**: Textura de anéis com a Divisão de Cassini e intervalo de Encke nítidos.
-- **Pós-processamento Cinemático HDR**: Unreal Bloom Pass ajustado, vinheta suave e filtros colorimétricos cinematográficos (Aesthetic Pink, Neon Cyberpunk, Warm Kodak, Cool Sci-Fi, Deep Void).
+*Saturno em modo cinematográfico, com Júpiter e um cometa ao fundo.*
 
----
+</div>
 
-## 🎧 Cosmic Music Player Integrado
+## Modos de câmera
 
-- **Upload de Áudio Local**: Carregue arquivos MP3, WAV, FLAC, OGG, M4A do seu computador.
-- **Reprodução Contínua**: A música continua tocando em segundo plano quando você minimiza o player para explorar o cosmos.
-- **Equalizador Gráfico de 5 Bandas**: Controles individuais de Sub-Bass (60Hz), Bass (250Hz), Mid (1kHz), Presence (4kHz) e Treble (12kHz).
-- **Master Preamp & Amplificador**: Ganho ajustável de 0.5x até 3.0x com visualizador de espectro sonoro em tempo real.
-- **Suporte a Playlist do YouTube / Streaming**: Integração direta para colar URLs ou IDs de vídeos/playlists.
+| Modo | Descrição |
+| --- | --- |
+| **Órbita** | Gira ao redor do astro selecionado com zoom suave. |
+| **Livre 6-DOF** | Voo totalmente desatrelado: `WASD` + `Espaço`/`C`, olhar em 360° com o mouse. |
+| **Chase** | Persegue o planeta em movimento, acompanhando sua órbita. |
+| **Solo** | Câmera sobre a superfície, olhando o horizonte do astro. |
+| **Topo / Lado** | Vistas ortogonais do plano orbital. |
+| **Cinemático** | Diretor autônomo com letterbox IMAX 2.39:1, legendas e cortes entre os astros. |
+| **Modo Foto** | Captura em alta resolução (16:9, 2.39:1 anamórfico, 1:1 e 9:16) com pós-processamento completo. |
+| **Tour Automático** | Visita guiada contínua por todos os corpos do sistema. |
+| **Colisão & Explosão** | Simulação de impacto com física de fragmentos. |
 
----
+<div align="center">
 
-## 📷 Modos de Câmera
+![Marte em silhueta contra a superfície incandescente do Sol](docs/screenshots/marte.jpg)
 
-- **Câmera Livre (Free Cam)**: Totalmente desatrelada de qualquer planeta. Voe pelo espaço com WASD / Espaço / C e olhe em 360° com o mouse.
-- **Modo Cinemático**: Câmera autônoma de direção com cortes dinâmicos de aproximação, sobrevoo de horizonte e panorama solar.
-- **Modo Foto**: Captura screenshots em alta resolução (16:9, 2.39:1 anamórfico, 1:1, 9:16) com pós-processamento completo.
+*Marte em silhueta contra a cromosfera solar.*
 
----
+</div>
 
-## 💻 Desenvolvimento Local
+## Explorando
 
-Caso queira fazer alterações no código:
+1. Abra **[tsak1111.github.io/SpaceTest](https://tsak1111.github.io/SpaceTest/)**.
+2. Escolha um astro no seletor superior — do Sol a Plutão.
+3. Troque o modo de câmera no painel lateral, ou aperte o modo **Cinemático** e deixe a direção automática conduzir a viagem.
+4. Abra o **Cosmic Music Player** para ouvir música enquanto explora; o som continua tocando com o player minimizado.
+5. Use o **Modo Foto** para capturar a cena em alta resolução.
+
+<div align="center">
+
+![Plutão em primeiro plano com as órbitas dos planetas ao fundo](docs/screenshots/plutao.jpg)
+
+*Plutão, o planeta anão, com todo o sistema ao fundo.*
+
+</div>
+
+## Tecnologia
+
+- **React 19** + **TypeScript** para a interface e o estado da simulação.
+- **Three.js** (WebGL) para a renderização 3D, com shaders GLSL personalizados para Sol, atmosfera terrestre, coroa, nebulosas e pós-processamento.
+- **Web Audio API** para o motor de síntese sonora, o equalizador e o visualizador de espectro.
+- **Vite** para build e desenvolvimento, com publicação automática no **GitHub Pages** via GitHub Actions a cada push na `main`.
+
+<div align="center">
+
+![Vista ampla do sistema com cometas cruzando o plano orbital](docs/screenshots/panorama-cometas.jpg)
+
+*Cometas cruzando o plano orbital sob a nebulosa azul.*
+
+</div>
+
+## Desenvolvimento local
 
 ```bash
-# Instalar dependências
+# Instalar as dependências
 npm install
 
-# Iniciar servidor local de desenvolvimento (com HMR)
+# Servidor de desenvolvimento com HMR
 npm run dev
 
-# Recompilar para GitHub Pages (atualiza a raiz automaticamente)
+# Build de produção
 npm run build
+
+# Verificação de tipos
+npm run lint
 ```
+
+## Estrutura
+
+```
+src/
+├── App.tsx                 # Cena principal, câmeras e interface
+├── audio/                  # Motor de síntese, DSP e equalizador
+├── components/             # Player, painel de iluminação e overlays
+├── scene/                  # Ambiente de espaço profundo e espaçonaves
+├── shaders/                # Shaders cinematográficos GLSL
+├── textures/               # Texturas procedurais dos astros
+└── utils/                  # Astronomia, música e letras sincronizadas
+```
+
+---
+
+<div align="center">
+
+**[▶ Explorar o Sistema Solar agora](https://tsak1111.github.io/SpaceTest/)**
+
+</div>
