@@ -112,6 +112,7 @@ export class MusicAudioDSP {
   private bassFilter: BiquadFilterNode | null = null;
   private midFilter: BiquadFilterNode | null = null;
   private trebleFilter: BiquadFilterNode | null = null;
+  private airFilter: BiquadFilterNode | null = null;
   private ampGain: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
@@ -119,7 +120,7 @@ export class MusicAudioDSP {
   private isInitialized = false;
 
   private currentSettings: EqualizerSettings = { ...EQ_PRESETS.flat };
-  private fftBuffer = new Uint8Array(64);
+  private fftBuffer = new Uint8Array(128);
   private bassHistory = 0.18;
   private lastBeatTime = 0;
   private beatStrength = 0;
@@ -164,6 +165,12 @@ export class MusicAudioDSP {
       // Create nodes
       this.source = ctx.createMediaElementSource(audioEl);
 
+      // 0. Sub-sonic cleanup high-pass (removes inaudible rumble that triggers false limiting)
+      const subCut = ctx.createBiquadFilter();
+      subCut.type = 'highpass';
+      subCut.frequency.value = 24;
+      subCut.Q.value = 0.7;
+
       // 1. Bass filter (Low-Shelf at 80 Hz)
       this.bassFilter = ctx.createBiquadFilter();
       this.bassFilter.type = 'lowshelf';
@@ -174,38 +181,46 @@ export class MusicAudioDSP {
       this.midFilter = ctx.createBiquadFilter();
       this.midFilter.type = 'peaking';
       this.midFilter.frequency.value = 1000;
-      this.midFilter.Q.value = 1.0;
+      this.midFilter.Q.value = 0.9;
       this.midFilter.gain.value = this.currentSettings.mid;
 
-      // 3. Treble filter (High-Shelf at 6000 Hz)
+      // 3. Treble filter (High-Shelf at 5500 Hz)
       this.trebleFilter = ctx.createBiquadFilter();
       this.trebleFilter.type = 'highshelf';
-      this.trebleFilter.frequency.value = 6000;
+      this.trebleFilter.frequency.value = 5500;
       this.trebleFilter.gain.value = this.currentSettings.treble;
+
+      // 3b. Gentle air shelf (11.5 kHz) for sparkling open clarity
+      this.airFilter = ctx.createBiquadFilter();
+      this.airFilter.type = 'highshelf';
+      this.airFilter.frequency.value = 11500;
+      this.airFilter.gain.value = Math.max(0, this.currentSettings.treble * 0.25);
 
       // 4. Preamp Amplifier Gain (1.0x to 2.5x)
       this.ampGain = ctx.createGain();
       this.ampGain.gain.value = this.currentSettings.amplifier;
 
-      // 5. Dynamics Compressor (Limiter prevents digital clipping when bass is boosted)
+      // 5. Musical Dynamics Compressor / Soft Limiter (warm punch without harsh pumping)
       this.limiter = ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -1.5;
-      this.limiter.knee.value = 6;
-      this.limiter.ratio.value = 14;
-      this.limiter.attack.value = 0.003;
-      this.limiter.release.value = 0.25;
+      this.limiter.threshold.value = -3.0;
+      this.limiter.knee.value = 12;
+      this.limiter.ratio.value = 8;
+      this.limiter.attack.value = 0.005;
+      this.limiter.release.value = 0.18;
 
-      // 6. Analyser for real-time visualization & universe sync
+      // 6. Higher-resolution Analyser for tighter beat sync & spectral accuracy
       this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 128;
-      this.analyser.smoothingTimeConstant = 0.72;
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.74;
       this.fftBuffer = new Uint8Array(this.analyser.frequencyBinCount);
 
       // Connect DSP chain
-      this.source.connect(this.bassFilter);
+      this.source.connect(subCut);
+      subCut.connect(this.bassFilter);
       this.bassFilter.connect(this.midFilter);
       this.midFilter.connect(this.trebleFilter);
-      this.trebleFilter.connect(this.ampGain);
+      this.trebleFilter.connect(this.airFilter);
+      this.airFilter.connect(this.ampGain);
       this.ampGain.connect(this.limiter);
       this.limiter.connect(this.analyser);
       this.analyser.connect(ctx.destination);
@@ -256,8 +271,8 @@ export class MusicAudioDSP {
       this.externalStream = stream;
       this.externalSource = ctx.createMediaStreamSource(stream);
       this.externalAnalyser = ctx.createAnalyser();
-      this.externalAnalyser.fftSize = 128;
-      this.externalAnalyser.smoothingTimeConstant = 0.68;
+      this.externalAnalyser.fftSize = 256;
+      this.externalAnalyser.smoothingTimeConstant = 0.70;
       this.externalSource.connect(this.externalAnalyser);
       this.externalMode = 'tab';
       return true;
@@ -295,8 +310,8 @@ export class MusicAudioDSP {
       this.externalStream = stream;
       this.externalSource = ctx.createMediaStreamSource(stream);
       this.externalAnalyser = ctx.createAnalyser();
-      this.externalAnalyser.fftSize = 128;
-      this.externalAnalyser.smoothingTimeConstant = 0.65;
+      this.externalAnalyser.fftSize = 256;
+      this.externalAnalyser.smoothingTimeConstant = 0.68;
       this.externalSource.connect(this.externalAnalyser);
       this.externalMode = 'mic';
       return true;
@@ -344,6 +359,9 @@ export class MusicAudioDSP {
     this.currentSettings.treble = dB;
     if (this.trebleFilter && this.ctx) {
       this.trebleFilter.gain.setTargetAtTime(dB, this.ctx.currentTime, 0.05);
+    }
+    if (this.airFilter && this.ctx) {
+      this.airFilter.gain.setTargetAtTime(Math.max(0, dB * 0.25), this.ctx.currentTime, 0.05);
     }
   }
 

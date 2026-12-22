@@ -109,8 +109,8 @@ export default function App() {
   const [selectedBody, setSelectedBody] = useState<CelestialBody>(CELESTIAL_DATA[3]); // Terra default for immediate inspection
   const [uiVisible, setUiVisible] = useState<boolean>(true);
   const [isIdleHidden, setIsIdleHidden] = useState<boolean>(false);
-  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
-  const [infoPanelExpanded, setInfoPanelExpanded] = useState<boolean>(true);
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(false);
+  const [infoPanelExpanded, setInfoPanelExpanded] = useState<boolean>(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('ORBITAL');
   const [isAudioEnabled, setIsAudioEnabled] = useState<boolean>(false);
   const [isMusicModalOpen, setIsMusicModalOpen] = useState<boolean>(false);
@@ -4884,13 +4884,17 @@ export default function App() {
 
             <button
               onClick={() => {
-                setLeftPanelOpen(true);
-                setActiveTab(prev => (prev === 'LIGHTING' ? 'SYSTEM' : 'LIGHTING'));
+                if (leftPanelOpen && activeTab === 'LIGHTING') {
+                  setLeftPanelOpen(false);
+                } else {
+                  setLeftPanelOpen(true);
+                  setActiveTab('LIGHTING');
+                }
                 audioRef.current?.playHoloClick();
               }}
               id="btn-lighting-tab"
               className={`px-2 py-1 text-[10px] rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'LIGHTING'
+                leftPanelOpen && activeTab === 'LIGHTING'
                   ? 'bg-amber-200/20 text-amber-100 border-amber-200/45 font-medium'
                   : 'bg-[#080d18]/80 text-slate-200 border-white/12 hover:bg-white/10 hover:text-white'
               }`}
@@ -5066,18 +5070,18 @@ export default function App() {
           <div className="flex items-end gap-2.5 pointer-events-auto">
             {/* Left Controls Panel with Quiet Tabs */}
             <div
-              className={`left-controls flex flex-col gap-2 bg-[#080d18]/90 border border-white/10 p-3 rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-h-[82vh] overflow-y-auto no-scrollbar transition-all duration-200 ${
+              className={`left-controls flex flex-col gap-2 bg-[#080d18]/90 border border-white/10 rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-h-[82vh] overflow-y-auto no-scrollbar transition-all duration-200 ${
                 !leftPanelOpen
-                  ? 'w-auto p-2'
+                  ? 'w-auto p-1'
                   : activeTab === 'LIGHTING'
-                  ? 'w-64 sm:w-72'
+                  ? 'w-64 sm:w-72 p-3'
                   : activeTab === 'FILTERS'
-                  ? 'w-56 sm:w-64'
-                  : 'w-52 sm:w-56'
+                  ? 'w-56 sm:w-64 p-3'
+                  : 'w-52 sm:w-56 p-3'
               }`}
             >
               {/* Tab Navigation Header */}
-              <div className="flex items-center gap-1 border-b border-white/8 pb-2 shrink-0">
+              <div className={`flex items-center gap-1 shrink-0 ${leftPanelOpen ? 'border-b border-white/8 pb-2' : ''}`}>
                 {leftPanelOpen && (
                   <div className="flex flex-1 items-center gap-0.5 bg-white/5 p-0.5 rounded-lg">
                     <button
@@ -5132,11 +5136,15 @@ export default function App() {
                     setLeftPanelOpen(prev => !prev);
                     audioRef.current?.playHoloClick();
                   }}
-                  className="px-2 py-1 text-[10px] rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
-                  title={leftPanelOpen ? 'Recolher controles' : 'Expandir controles'}
-                  aria-label={leftPanelOpen ? 'Recolher controles' : 'Expandir controles'}
+                  className={`rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap ${
+                    leftPanelOpen
+                      ? 'w-6 h-6 flex items-center justify-center text-[13px] leading-none text-slate-400'
+                      : 'px-3 py-1.5 text-[10px] font-medium flex items-center gap-1.5'
+                  }`}
+                  title={leftPanelOpen ? 'Fechar controles' : 'Abrir controles'}
+                  aria-label={leftPanelOpen ? 'Fechar controles' : 'Abrir controles'}
                 >
-                  {leftPanelOpen ? '‹' : 'Controles ›'}
+                  {leftPanelOpen ? '×' : <><span>Controles</span><span className="text-slate-500">›</span></>}
                 </button>
               </div>
               <div className={leftPanelOpen ? 'contents' : 'hidden'}>
@@ -5991,11 +5999,30 @@ export default function App() {
             )}
           </div>
 
-          {/* Planetary Telemetry Card */}
+          {/* Planetary Telemetry Card (starts collapsed as a sleek miniature pill) */}
           <div
             id="info-panel"
-            className="info-panel pointer-events-auto flex flex-col gap-2.5 bg-[#080d18]/90 border border-white/10 p-3.5 rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] w-64 max-h-[82vh] overflow-y-auto no-scrollbar transition-all duration-200"
+            className={`info-panel pointer-events-auto flex flex-col bg-[#080d18]/90 border border-white/10 rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] max-h-[82vh] overflow-y-auto no-scrollbar transition-all duration-200 ${
+              infoPanelExpanded ? 'w-64 p-3.5 gap-2.5' : 'w-auto p-1'
+            }`}
           >
+            {!infoPanelExpanded ? (
+              <button
+                onClick={() => {
+                  setInfoPanelExpanded(true);
+                  audioRef.current?.playHoloClick();
+                }}
+                className="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-xl hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
+                title="Abrir detalhes do astro"
+                aria-label="Abrir detalhes do astro"
+              >
+                <PlanetIcon id={selectedBody.id} size={22} className="shrink-0" />
+                <span className="font-orbitron text-[10.5px] font-medium text-white tracking-wide">
+                  {selectedBody.name}
+                </span>
+                <span className="text-[10px] text-slate-500">‹</span>
+              </button>
+            ) : (
             <div className="flex justify-between items-center border-b border-white/8 pb-2">
               <div className="min-w-0">
                 <div id="planet-cat" className="text-[9px] text-slate-400">
@@ -6026,17 +6053,18 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => {
-                    setInfoPanelExpanded(prev => !prev);
+                    setInfoPanelExpanded(false);
                     audioRef.current?.playHoloClick();
                   }}
-                  className="px-1.5 py-1 text-[10px] rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
-                  title={infoPanelExpanded ? 'Minimizar detalhes' : 'Expandir detalhes'}
-                  aria-label={infoPanelExpanded ? 'Minimizar detalhes' : 'Expandir detalhes'}
+                  className="w-6 h-6 flex items-center justify-center text-[13px] leading-none rounded-lg text-slate-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer"
+                  title="Fechar detalhes"
+                  aria-label="Fechar detalhes"
                 >
-                  {infoPanelExpanded ? '−' : '+'}
+                  ×
                 </button>
               </div>
             </div>
+            )}
 
             <div className={infoPanelExpanded ? 'flex flex-col gap-2.5' : 'hidden'}>
 

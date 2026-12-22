@@ -361,7 +361,7 @@ export const PRESET_COSMIC_TRACKS: Track[] = [
     duration: 240,
     bpm: 84,
     sourceType: 'preset',
-    url: `${import.meta.env.BASE_URL}audio/miji.m4a`
+    url: `${import.meta.env?.BASE_URL ?? '/'}audio/miji.m4a`
   },
   {
     id: 'preset-1',

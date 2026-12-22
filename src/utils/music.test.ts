@@ -118,5 +118,7 @@ test('formatTime formats seconds properly to mm:ss', () => {
 test('PRESET_COSMIC_TRACKS contains valid default tracks', () => {
   assert.ok(PRESET_COSMIC_TRACKS.length >= 3);
   assert.ok(PRESET_COSMIC_TRACKS[0].title.length > 0);
-  assert.ok(PRESET_COSMIC_TRACKS[0].url.startsWith('https://'));
+  assert.ok(
+    PRESET_COSMIC_TRACKS.every(t => t.url.startsWith('https://') || t.url.startsWith('/') || t.url.startsWith('./'))
+  );
 });

@@ -1,10 +1,11 @@
 /**
- * CosmicAudioEngine - Synthesized Real-Time Web Audio API Engine
- * Zero external audio files. 100% procedurally synthesized in real time:
- * - Lush binaural cosmic ambient pad with harmonic fifth & stellar wind
- * - Crisp holographic UI clicks & filtered breathy camera whooshes
- * - Layered Supernova riser, seismic explosion, Black Hole suction collapse,
- *   Big Bounce genesis chord, and celestial planet reconstruction chimes.
+ * CosmicAudioEngine - Studio-Grade Procedural Web Audio API Engine
+ * Zero external audio files. 100% synthesized in real time:
+ * - Procedural stereo cosmic hall ConvolverNode reverb (velvet damped decay)
+ * - Lush evolving binaural space pad (detuned triangle/sine choir + distant shimmer + stereo wind)
+ * - Refined matte-glass UI taps & stereo breathy camera whooshes
+ * - Pre-cached seamless Supernova detonation, Black Hole collapse, Big Bounce genesis chord,
+ *   and crystalline reconstruction bells swimming in deep-space reverb.
  */
 
 export class CosmicAudioEngine {
@@ -12,13 +13,42 @@ export class CosmicAudioEngine {
   private masterGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private reverbSend: GainNode | null = null;
   public enabled = false;
   public volume = 0.7;
   private droneStarted = false;
   private noiseBuffer: AudioBuffer | null = null;
+  private explosionNoiseBuffer: AudioBuffer | null = null;
 
   constructor(defaultVolume = 0.7) {
     this.volume = defaultVolume;
+  }
+
+  /**
+   * Generates a silky, exponentially decaying stereo impulse response
+   * with progressive high-frequency damping for an authentic vast space hall.
+   */
+  private createSpaceImpulseBuffer(ctx: AudioContext, duration = 3.6, decay = 2.6): AudioBuffer {
+    const rate = ctx.sampleRate;
+    const length = Math.floor(rate * duration);
+    const buffer = ctx.createBuffer(2, length, rate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        // Soft onset avoids harsh slapback; smooth tail mimics infinite deep space
+        const env = Math.min(1, i / (rate * 0.035)) * Math.pow(1 - t, decay);
+        const white = Math.random() * 2 - 1;
+        // Progressive low-pass damping so tail grows warmer and velvety
+        const damp = 0.14 + (1 - t) * 0.34;
+        lp = lp + (white - lp) * damp;
+        data[i] = lp * env * 0.72;
+      }
+    }
+    return buffer;
   }
 
   public init(): boolean {
@@ -30,43 +60,90 @@ export class CosmicAudioEngine {
       if (!AudioContextClass) return false;
 
       this.ctx = new AudioContextClass();
+      const now = this.ctx.currentTime;
 
-      // Master Gain with gentle limiter to prevent clipping during supernova peaks
+      // Sub-sonic cleanup highpass prevents muddy rumble on headphones/speakers
+      const dcCut = this.ctx.createBiquadFilter();
+      dcCut.type = 'highpass';
+      dcCut.frequency.setValueAtTime(26, now);
+      dcCut.Q.setValueAtTime(0.7, now);
+
+      // Gentle musical mastering compressor / limiter
       const limiter = this.ctx.createDynamicsCompressor();
-      limiter.threshold.value = -2;
-      limiter.knee.value = 8;
-      limiter.ratio.value = 10;
-      limiter.attack.value = 0.005;
-      limiter.release.value = 0.25;
+      limiter.threshold.value = -5.5;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 6.5;
+      limiter.attack.value = 0.008;
+      limiter.release.value = 0.22;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
-      this.masterGain.connect(limiter);
+      this.masterGain.gain.setValueAtTime(this.volume, now);
+      this.masterGain.connect(dcCut);
+      dcCut.connect(limiter);
       limiter.connect(this.ctx.destination);
 
-      // Ambient Space Drone Gain
+      // Shared stereo cosmic reverb bus
+      this.reverbNode = this.ctx.createConvolver();
+      this.reverbNode.buffer = this.createSpaceImpulseBuffer(this.ctx, 3.6, 2.6);
+
+      const reverbTone = this.ctx.createBiquadFilter();
+      reverbTone.type = 'lowpass';
+      reverbTone.frequency.setValueAtTime(2800, now);
+
+      this.reverbSend = this.ctx.createGain();
+      this.reverbSend.gain.setValueAtTime(0.46, now);
+
+      this.reverbSend.connect(this.reverbNode);
+      this.reverbNode.connect(reverbTone);
+      reverbTone.connect(this.masterGain);
+
+      // Ambient Space Drone Gain (softly smoothed on toggle)
       this.ambientGain = this.ctx.createGain();
-      this.ambientGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      this.ambientGain.gain.setValueAtTime(0.0001, now);
       this.ambientGain.connect(this.masterGain);
+      const ambientVerb = this.ctx.createGain();
+      ambientVerb.gain.setValueAtTime(0.55, now);
+      this.ambientGain.connect(ambientVerb);
+      ambientVerb.connect(this.reverbSend);
 
-      // SFX Gain
+      // SFX Gain (dry focus + subtle deep-space air)
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.setValueAtTime(0.88, this.ctx.currentTime);
+      this.sfxGain.gain.setValueAtTime(0.84, now);
       this.sfxGain.connect(this.masterGain);
+      const sfxVerb = this.ctx.createGain();
+      sfxVerb.gain.setValueAtTime(0.32, now);
+      this.sfxGain.connect(sfxVerb);
+      sfxVerb.connect(this.reverbSend);
 
-      // Pre-generate reusable pink-ish noise buffer
+      // Pre-generate reusable stereo pink-ish noise buffer (for solar wind & whooshes)
       const bufferSize = this.ctx.sampleRate * 4;
-      this.noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const output = this.noiseBuffer.getChannelData(0);
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.99886 * b0 + white * 0.0555179;
-        b1 = 0.99332 * b1 + white * 0.0750759;
-        b2 = 0.96900 * b2 + white * 0.1538520;
-        output[i] = (b0 + b1 + b2) * 0.18;
+      this.noiseBuffer = this.ctx.createBuffer(2, bufferSize, this.ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const output = this.noiseBuffer.getChannelData(ch);
+        let b0 = 0;
+        let b1 = 0;
+        let b2 = 0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          output[i] = (b0 + b1 + b2) * 0.18;
+        }
+      }
+
+      // Pre-cache stereo explosion roar buffer (zero allocation glitch during detonation)
+      const expSize = Math.floor(this.ctx.sampleRate * 4.4);
+      this.explosionNoiseBuffer = this.ctx.createBuffer(2, expSize, this.ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = this.explosionNoiseBuffer.getChannelData(ch);
+        let brown = 0;
+        for (let i = 0; i < expSize; i++) {
+          const env = Math.exp(-i / (this.ctx.sampleRate * 1.05));
+          const white = Math.random() * 2 - 1;
+          brown = (brown + 0.06 * white) / 1.06;
+          data[i] = (brown * 2.4 + white * 0.28) * env;
+        }
       }
 
       this.createAmbientSpaceDrone();
@@ -79,7 +156,7 @@ export class CosmicAudioEngine {
   public setVolume(val: number): void {
     this.volume = Math.max(0, Math.min(1, val));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -95,47 +172,58 @@ export class CosmicAudioEngine {
 
     this.enabled = !this.enabled;
     if (this.ctx && this.ambientGain) {
-      const targetGain = this.enabled ? 0.38 : 0.0001;
-      this.ambientGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.25);
+      const targetGain = this.enabled ? 0.36 : 0.0001;
+      this.ambientGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.32);
     }
     return this.enabled;
   }
 
   /**
-   * Lush Binaural Space Pad - Sub fundamental + detuned fifth chord + slow LFO sweep + solar wind
+   * Lush Evolving Binaural Space Pad
+   * Warm triangle/sine harmonic choir + subtle maj7 shimmer + stereo solar wind
    */
   private createAmbientSpaceDrone(): void {
     if (!this.ctx || !this.ambientGain || this.droneStarted) return;
     this.droneStarted = true;
     const now = this.ctx.currentTime;
 
+    // Gentle 2-stage warm lowpass (silky, zero harsh buzz or resonance spikes)
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(195, now);
-    filter.Q.setValueAtTime(3.2, now);
+    filter.frequency.setValueAtTime(240, now);
+    filter.Q.setValueAtTime(1.1, now);
+
+    const filter2 = this.ctx.createBiquadFilter();
+    filter2.type = 'lowpass';
+    filter2.frequency.setValueAtTime(420, now);
+    filter2.Q.setValueAtTime(0.7, now);
 
     const padGain = this.ctx.createGain();
-    padGain.gain.setValueAtTime(0.45, now);
-    filter.connect(padGain);
+    padGain.gain.setValueAtTime(0.46, now);
+
+    filter.connect(filter2);
+    filter2.connect(padGain);
     padGain.connect(this.ambientGain);
 
-    // Slow breathing LFO
+    // Slow breathing filter drift LFO
     const lfo = this.ctx.createOscillator();
     const lfoGain = this.ctx.createGain();
     lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(0.065, now);
-    lfoGain.gain.setValueAtTime(75, now);
+    lfo.frequency.setValueAtTime(0.048, now);
+    lfoGain.gain.setValueAtTime(95, now);
     lfo.connect(lfoGain);
     lfoGain.connect(filter.frequency);
     lfo.start();
 
-    // Rich cosmic A-sus2 / fifth pad voices
-    const voices: Array<{ freq: number; type: OscillatorType; gain: number; pan?: number }> = [
-      { freq: 41.2, type: 'sine', gain: 0.42 },             // Sub E1
-      { freq: 55.0, type: 'sawtooth', gain: 0.12, pan: -0.6 }, // A1 left
-      { freq: 55.38, type: 'sawtooth', gain: 0.12, pan: 0.6 }, // A1 right detuned
-      { freq: 82.41, type: 'triangle', gain: 0.14, pan: -0.35 }, // E2 fifth
-      { freq: 123.47, type: 'sine', gain: 0.08, pan: 0.4 }     // B2 airy shimmer
+    // Rich cosmic A-maj9 / suspended pad voicing with wide stereo spread
+    const voices: Array<{ freq: number; type: OscillatorType; gain: number; pan?: number; vibrato?: number }> = [
+      { freq: 41.2, type: 'sine', gain: 0.36 },                         // Deep sub E1
+      { freq: 55.0, type: 'triangle', gain: 0.16, pan: -0.62, vibrato: 0.18 }, // A1 left warm
+      { freq: 55.28, type: 'triangle', gain: 0.16, pan: 0.62, vibrato: 0.22 }, // A1 right detuned
+      { freq: 82.41, type: 'sine', gain: 0.17, pan: -0.35 },            // E2 fifth
+      { freq: 110.0, type: 'sine', gain: 0.10, pan: 0.32 },             // A2 octave
+      { freq: 123.47, type: 'sine', gain: 0.085, pan: -0.52 },          // B2 sus2 halo
+      { freq: 164.81, type: 'sine', gain: 0.055, pan: 0.55 }            // E3 airy shimmer
     ];
 
     for (const v of voices) {
@@ -144,6 +232,18 @@ export class CosmicAudioEngine {
       osc.type = v.type;
       osc.frequency.setValueAtTime(v.freq, now);
       vg.gain.setValueAtTime(v.gain, now);
+
+      if (v.vibrato) {
+        const vlfo = this.ctx.createOscillator();
+        const vgain = this.ctx.createGain();
+        vlfo.type = 'sine';
+        vlfo.frequency.setValueAtTime(0.09 + Math.random() * 0.05, now);
+        vgain.gain.setValueAtTime(v.vibrato, now);
+        vlfo.connect(vgain);
+        vgain.connect(osc.frequency);
+        vlfo.start();
+      }
+
       osc.connect(vg);
       if (v.pan !== undefined && typeof this.ctx.createStereoPanner === 'function') {
         const panner = this.ctx.createStereoPanner();
@@ -156,7 +256,36 @@ export class CosmicAudioEngine {
       osc.start();
     }
 
-    // Filtered cosmic solar wind layer
+    // Ultra-delicate high-register crystalline shimmer breathing over a 20s cycle
+    const shimmerGain = this.ctx.createGain();
+    shimmerGain.gain.setValueAtTime(0.012, now);
+    const shimmerLfo = this.ctx.createOscillator();
+    const shimmerLfoG = this.ctx.createGain();
+    shimmerLfo.type = 'sine';
+    shimmerLfo.frequency.setValueAtTime(0.05, now);
+    shimmerLfoG.gain.setValueAtTime(0.012, now);
+    shimmerLfo.connect(shimmerLfoG);
+    shimmerLfoG.connect(shimmerGain.gain);
+    shimmerLfo.start();
+    shimmerGain.connect(this.ambientGain);
+
+    [246.94, 329.63].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, now);
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        const p = this.ctx.createStereoPanner();
+        p.pan.setValueAtTime(idx === 0 ? -0.72 : 0.72, now);
+        o.connect(p);
+        p.connect(shimmerGain);
+      } else {
+        o.connect(shimmerGain);
+      }
+      o.start();
+    });
+
+    // Filtered stereo cosmic solar wind layer
     if (this.noiseBuffer) {
       const noise = this.ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
@@ -164,19 +293,19 @@ export class CosmicAudioEngine {
 
       const nf = this.ctx.createBiquadFilter();
       nf.type = 'bandpass';
-      nf.frequency.setValueAtTime(290, now);
-      nf.Q.setValueAtTime(1.8, now);
+      nf.frequency.setValueAtTime(260, now);
+      nf.Q.setValueAtTime(1.25, now);
 
       const nLfo = this.ctx.createOscillator();
       const nLfoG = this.ctx.createGain();
       nLfo.type = 'sine';
-      nLfo.frequency.setValueAtTime(0.045, now);
-      nLfoG.gain.setValueAtTime(140, now);
+      nLfo.frequency.setValueAtTime(0.036, now);
+      nLfoG.gain.setValueAtTime(135, now);
       nLfo.connect(nLfoG);
       nLfoG.connect(nf.frequency);
 
       const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.setValueAtTime(0.14, now);
 
       noise.connect(nf);
       nf.connect(ng);
@@ -186,37 +315,46 @@ export class CosmicAudioEngine {
     }
   }
 
+  /**
+   * Refined matte-glass UI tap (warm, tactile, never shrill or fatiguing)
+   */
   public playHoloClick(): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
-    const osc1 = this.ctx.createOscillator();
-    const osc2 = this.ctx.createOscillator();
+    const osc = this.ctx.createOscillator();
+    const oscSoft = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
 
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(780, now);
-    osc1.frequency.exponentialRampToValueAtTime(1620, now + 0.045);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.032);
 
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(1560, now);
-    osc2.frequency.exponentialRampToValueAtTime(3120, now + 0.045);
+    oscSoft.type = 'triangle';
+    oscSoft.frequency.setValueAtTime(1040, now);
+    oscSoft.frequency.exponentialRampToValueAtTime(1380, now + 0.025);
 
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1900, now);
 
-    osc1.connect(gain);
-    osc2.connect(gain);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.055);
+
+    osc.connect(filter);
+    oscSoft.connect(filter);
+    filter.connect(gain);
     gain.connect(this.sfxGain);
 
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + 0.06);
-    osc2.stop(now + 0.06);
+    osc.start(now);
+    oscSoft.start(now);
+    osc.stop(now + 0.065);
+    oscSoft.stop(now + 0.065);
   }
 
   /**
-   * Smooth breathy camera transition & focus whoosh
+   * Smooth weightless stereo camera transition whoosh
    */
   public playWhoosh(): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
@@ -226,42 +364,42 @@ export class CosmicAudioEngine {
     const gain = this.ctx.createGain();
     const filter = this.ctx.createBiquadFilter();
 
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(320, now + 0.22);
-    osc.frequency.exponentialRampToValueAtTime(65, now + 0.56);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.26);
+    osc.frequency.exponentialRampToValueAtTime(60, now + 0.68);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(380, now);
+    filter.frequency.setValueAtTime(360, now);
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.13, now + 0.2);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.72);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(now);
-    osc.stop(now + 0.6);
+    osc.stop(now + 0.75);
 
     if (this.noiseBuffer) {
       const n = this.ctx.createBufferSource();
       n.buffer = this.noiseBuffer;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 1.6;
-      bp.frequency.setValueAtTime(220, now);
-      bp.frequency.exponentialRampToValueAtTime(1400, now + 0.24);
-      bp.frequency.exponentialRampToValueAtTime(260, now + 0.58);
+      bp.Q.value = 1.25;
+      bp.frequency.setValueAtTime(190, now);
+      bp.frequency.exponentialRampToValueAtTime(1150, now + 0.26);
+      bp.frequency.exponentialRampToValueAtTime(210, now + 0.70);
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.001, now);
-      ng.gain.linearRampToValueAtTime(0.24, now + 0.2);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      ng.gain.linearRampToValueAtTime(0.19, now + 0.22);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.72);
       n.connect(bp);
       bp.connect(ng);
       ng.connect(this.sfxGain);
       n.start(now);
-      n.stop(now + 0.6);
+      n.stop(now + 0.75);
     }
   }
 
@@ -276,18 +414,18 @@ export class CosmicAudioEngine {
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(290, now);
-    osc.frequency.linearRampToValueAtTime(580, now + 0.2);
+    osc.frequency.linearRampToValueAtTime(560, now + 0.22);
 
     osc2.type = 'sine';
     osc2.frequency.setValueAtTime(145, now);
-    osc2.frequency.linearRampToValueAtTime(290, now + 0.2);
+    osc2.frequency.linearRampToValueAtTime(280, now + 0.22);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1200, now);
+    filter.frequency.setValueAtTime(980, now);
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
 
     osc.connect(filter);
     osc2.connect(filter);
@@ -296,12 +434,12 @@ export class CosmicAudioEngine {
 
     osc.start(now);
     osc2.start(now);
-    osc.stop(now + 0.3);
-    osc2.stop(now + 0.3);
+    osc.stop(now + 0.32);
+    osc2.stop(now + 0.32);
   }
 
   /**
-   * Layered Supernova Tension Riser (sub swell + detuned harmonic rise + rushing noise)
+   * Layered Supernova Tension Riser (sub swell + detuned harmonic rise + rushing stereo noise)
    */
   public playSupernovaRiser(duration = 4.2): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
@@ -314,20 +452,20 @@ export class CosmicAudioEngine {
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(55, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + duration);
+    osc.frequency.exponentialRampToValueAtTime(480, now + duration);
 
     osc2.type = 'triangle';
     osc2.frequency.setValueAtTime(110, now);
-    osc2.frequency.exponentialRampToValueAtTime(1040, now + duration);
+    osc2.frequency.exponentialRampToValueAtTime(960, now + duration);
 
     filter.type = 'lowpass';
-    filter.Q.value = 3.5;
+    filter.Q.value = 2.4;
     filter.frequency.setValueAtTime(160, now);
-    filter.frequency.exponentialRampToValueAtTime(3600, now + duration);
+    filter.frequency.exponentialRampToValueAtTime(3200, now + duration);
 
-    gain.gain.setValueAtTime(0.03, now);
-    gain.gain.exponentialRampToValueAtTime(0.36, now + duration);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.18);
+    gain.gain.setValueAtTime(0.02, now);
+    gain.gain.exponentialRampToValueAtTime(0.32, now + duration);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.22);
 
     osc.connect(filter);
     osc2.connect(filter);
@@ -336,8 +474,8 @@ export class CosmicAudioEngine {
 
     osc.start(now);
     osc2.start(now);
-    osc.stop(now + duration + 0.2);
-    osc2.stop(now + duration + 0.2);
+    osc.stop(now + duration + 0.25);
+    osc2.stop(now + duration + 0.25);
 
     if (this.noiseBuffer) {
       const n = this.ctx.createBufferSource();
@@ -345,79 +483,81 @@ export class CosmicAudioEngine {
       n.loop = true;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 2.0;
+      bp.Q.value = 1.6;
       bp.frequency.setValueAtTime(180, now);
-      bp.frequency.exponentialRampToValueAtTime(2800, now + duration);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + duration);
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.01, now);
-      ng.gain.exponentialRampToValueAtTime(0.45, now + duration);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.2);
+      ng.gain.exponentialRampToValueAtTime(0.38, now + duration);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.22);
       n.connect(bp);
       bp.connect(ng);
       ng.connect(this.sfxGain);
       n.start(now);
-      n.stop(now + duration + 0.22);
+      n.stop(now + duration + 0.25);
     }
   }
 
   /**
-   * Colossal Nuclear Supernova Detonation (Seismic sub drop, multi-band shockwave, shimmering tail)
+   * Colossal Nuclear Supernova Detonation (pre-cached stereo shockwave, seismic sub drop, plasma echo)
    */
   public playSupernovaExplosion(): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
-    // Layer 1: Seismic Sub-Bass drop (160Hz -> 22Hz)
+    // Layer 1: Seismic Sub-Bass drop (155Hz -> 22Hz)
     const sub = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(160, now);
-    sub.frequency.exponentialRampToValueAtTime(22, now + 3.4);
-    subGain.gain.setValueAtTime(0.85, now);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+    sub.frequency.setValueAtTime(155, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 3.5);
+    subGain.gain.setValueAtTime(0.82, now);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.3);
     sub.connect(subGain);
     subGain.connect(this.sfxGain);
     sub.start(now);
-    sub.stop(now + 4.3);
+    sub.stop(now + 4.4);
 
-    // Layer 2: Multi-band shockwave roar
-    const bufferSize = this.ctx.sampleRate * 4.2;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.85));
+    // Layer 2: Pre-cached stereo warm shockwave roar
+    if (this.explosionNoiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.explosionNoiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = 1.1;
+      filter.frequency.setValueAtTime(1950, now);
+      filter.frequency.exponentialRampToValueAtTime(68, now + 3.8);
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.66, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 4.3);
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.sfxGain);
+      noise.start(now);
+      noise.stop(now + 4.4);
     }
 
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 1.4;
-    filter.frequency.setValueAtTime(1850, now);
-    filter.frequency.exponentialRampToValueAtTime(65, now + 3.6);
-    const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.72, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 4.2);
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.sfxGain);
-    noise.start(now);
-    noise.stop(now + 4.3);
-
-    // Layer 3: Shimmering plasma echo chord
+    // Layer 3: Stereo shimmering plasma echo chord sent deep into cosmic reverb
     [1320, 1760, 2200].forEach((freq, idx) => {
       if (!this.ctx || !this.sfxGain) return;
       const c = this.ctx.createOscillator();
       const cg = this.ctx.createGain();
       c.type = 'sine';
-      c.frequency.setValueAtTime(freq, now + 0.12 + idx * 0.08);
-      c.frequency.exponentialRampToValueAtTime(freq * 0.24, now + 2.9);
-      cg.gain.setValueAtTime(0.09, now + 0.12 + idx * 0.08);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + 3.0);
+      c.frequency.setValueAtTime(freq, now + 0.12 + idx * 0.09);
+      c.frequency.exponentialRampToValueAtTime(freq * 0.25, now + 3.1);
+      cg.gain.setValueAtTime(0.07, now + 0.12 + idx * 0.09);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 3.2);
       c.connect(cg);
-      cg.connect(this.sfxGain);
-      c.start(now + 0.12 + idx * 0.08);
-      c.stop(now + 3.1);
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        const p = this.ctx.createStereoPanner();
+        p.pan.setValueAtTime(idx === 0 ? -0.55 : idx === 2 ? 0.55 : 0, now);
+        cg.connect(p);
+        p.connect(this.reverbSend || this.sfxGain);
+      } else {
+        cg.connect(this.sfxGain);
+      }
+      c.start(now + 0.12 + idx * 0.09);
+      c.stop(now + 3.3);
     });
   }
 
@@ -442,12 +582,12 @@ export class CosmicAudioEngine {
     osc2.frequency.exponentialRampToValueAtTime(24, now + 4.5);
 
     filter.type = 'lowpass';
-    filter.Q.value = 5.0;
-    filter.frequency.setValueAtTime(1400, now);
-    filter.frequency.exponentialRampToValueAtTime(80, now + 4.5);
+    filter.Q.value = 3.2;
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(75, now + 4.5);
 
-    gain.gain.setValueAtTime(0.05, now);
-    gain.gain.linearRampToValueAtTime(0.38, now + 1.2);
+    gain.gain.setValueAtTime(0.04, now);
+    gain.gain.linearRampToValueAtTime(0.32, now + 1.2);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 4.8);
 
     osc.connect(filter);
@@ -462,7 +602,7 @@ export class CosmicAudioEngine {
   }
 
   /**
-   * Big Bounce Genesis Explosion + Warm Harmonic Bloom Chord
+   * Big Bounce Genesis Explosion + Warm Harmonic Bloom Chord in Reverb
    */
   public playBigBounce(): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
@@ -470,7 +610,6 @@ export class CosmicAudioEngine {
 
     this.playSupernovaExplosion();
 
-    // Warm radiant D-major9 cosmic genesis swell
     const chord = [146.83, 220.0, 293.66, 369.99, 440.0, 587.33];
     chord.forEach((freq, i) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -481,20 +620,27 @@ export class CosmicAudioEngine {
       osc.frequency.setValueAtTime(freq, now + 0.15);
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(280, now + 0.15);
-      filter.frequency.exponentialRampToValueAtTime(2400, now + 2.2);
+      filter.frequency.exponentialRampToValueAtTime(2600, now + 2.4);
       g.gain.setValueAtTime(0.001, now + 0.15);
-      g.gain.linearRampToValueAtTime(0.075, now + 1.1);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 5.2);
+      g.gain.linearRampToValueAtTime(0.068, now + 1.15);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 5.5);
       osc.connect(filter);
       filter.connect(g);
-      g.connect(this.sfxGain);
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        const p = this.ctx.createStereoPanner();
+        p.pan.setValueAtTime((i / (chord.length - 1)) * 1.2 - 0.6, now);
+        g.connect(p);
+        p.connect(this.reverbSend || this.sfxGain);
+      } else {
+        g.connect(this.sfxGain);
+      }
       osc.start(now + 0.15);
-      osc.stop(now + 5.3);
+      osc.stop(now + 5.6);
     });
   }
 
   /**
-   * Delicate crystalline chime when each planet materializes during reconstruction
+   * Warm crystalline bell chime when each planet materializes during reconstruction
    */
   public playReconstructionChime(stepIndex: number): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
@@ -503,15 +649,29 @@ export class CosmicAudioEngine {
     const freq = scale[stepIndex % scale.length];
 
     const osc = this.ctx.createOscillator();
+    const over = this.ctx.createOscillator();
     const g = this.ctx.createGain();
+
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now);
+    over.type = 'sine';
+    over.frequency.setValueAtTime(freq * 2, now);
+
+    const overG = this.ctx.createGain();
+    overG.gain.setValueAtTime(0.28, now);
+
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.09, now + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 1.05);
+
     osc.connect(g);
+    over.connect(overG);
+    overG.connect(g);
     g.connect(this.sfxGain);
+
     osc.start(now);
-    osc.stop(now + 0.9);
+    over.start(now);
+    osc.stop(now + 1.15);
+    over.stop(now + 1.15);
   }
 }
