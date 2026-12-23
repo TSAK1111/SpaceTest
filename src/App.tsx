@@ -61,6 +61,7 @@ import { TextureGen, loadRealPlanetTexture } from './textures/proceduralTextures
 import { PlanetIcon } from './components/PlanetIcon';
 import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
+import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import {
   LightingStudioPanel,
   STELLAR_COLOR_PRESETS,
@@ -216,6 +217,18 @@ export default function App() {
     headBob: 0
   });
   const surfaceDragRef = useRef<{ active: boolean; x: number; y: number }>({ active: false, x: 0, y: 0 });
+  const surfacePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const surfacePinchDistRef = useRef<number | null>(null);
+  const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints ?? 0) > 0
+    );
+  });
+  const [touchSprintActive, setTouchSprintActive] = useState<boolean>(false);
+  const touchMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchSprintRef = useRef<boolean>(false);
   const surfacePhaseTextRef = useRef<HTMLSpanElement | null>(null);
   const surfaceElevTextRef = useRef<HTMLSpanElement | null>(null);
   const surfaceCompassRef = useRef<HTMLSpanElement | null>(null);
@@ -576,6 +589,37 @@ export default function App() {
     }
   }, [uiVisible, isMusicModalOpen, isPhotoMode, cutsceneActive, scheduleIdleHide]);
 
+  const triggerSurfaceJump = useCallback(() => {
+    const wk = surfaceWalkRef.current;
+    if (wk.grounded) {
+      const grav = getWorldGravityG(selectedBodyIdRef.current);
+      // Scale jump impulse realistically: Moon/Pluto launch floaty arcs; Earth feels natural
+      wk.vy = Math.min(10.5, Math.max(4.6, 5.8 * Math.pow(grav, 0.22)));
+      wk.grounded = false;
+      const surfP = SURFACE_PROFILES[selectedBodyIdRef.current] || SURFACE_PROFILES.earth;
+      audioRef.current?.playFootstep(getFootstepSurfaceKind(surfP), true);
+    }
+  }, []);
+
+  const handleTouchMoveChange = useCallback((x: number, y: number) => {
+    touchMoveRef.current.x = x;
+    touchMoveRef.current.y = y;
+  }, []);
+
+  const handleToggleTouchSprint = useCallback(() => {
+    setTouchSprintActive(prev => {
+      const next = !prev;
+      touchSprintRef.current = next;
+      return next;
+    });
+    audioRef.current?.playHoloClick();
+  }, []);
+
+  const handleTouchZoomStep = useCallback((deltaFov: number) => {
+    surfaceFovRef.current = THREE.MathUtils.clamp(surfaceFovRef.current + deltaFov, 18, 95);
+    audioRef.current?.playHoloClick();
+  }, []);
+
   useEffect(() => {
     photoRollRef.current = photoRoll;
   }, [photoRoll]);
@@ -704,6 +748,11 @@ export default function App() {
         surfacePitchRef.current = 0.18;
         surfaceLonOffsetRef.current = 0;
         surfaceWalkRef.current = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0, grounded: true, stridePhase: 0, prevSinStride: 0, headBob: 0 };
+        touchMoveRef.current = { x: 0, y: 0 };
+        touchSprintRef.current = false;
+        setTouchSprintActive(false);
+        surfacePointersRef.current.clear();
+        surfacePinchDistRef.current = null;
         setSurfaceGazeUp(false);
       } else {
         focusOnSelected(id);
@@ -983,6 +1032,11 @@ export default function App() {
       surfaceFovRef.current = 74;
       surfaceLonOffsetRef.current = 0;
       surfaceWalkRef.current = { x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0, grounded: true, stridePhase: 0, prevSinStride: 0, headBob: 0 };
+      touchMoveRef.current = { x: 0, y: 0 };
+      touchSprintRef.current = false;
+      setTouchSprintActive(false);
+      surfacePointersRef.current.clear();
+      surfacePinchDistRef.current = null;
       setSurfaceGazeUp(false);
       setSurfacePanPaused(false);
       surfacePanPausedRef.current = false;
@@ -1532,15 +1586,7 @@ export default function App() {
         setShowLyrics(prev => !prev);
       } else if (e.code === 'Space' && cameraModeRef.current === 'SURFACE') {
         e.preventDefault();
-        const wk = surfaceWalkRef.current;
-        if (wk.grounded) {
-          const grav = getWorldGravityG(selectedBodyIdRef.current);
-          // Scale jump impulse realistically: Moon/Pluto launch floaty arcs; Earth feels natural
-          wk.vy = Math.min(10.5, Math.max(4.6, 5.8 * Math.pow(grav, 0.22)));
-          wk.grounded = false;
-          const surfP = SURFACE_PROFILES[selectedBodyIdRef.current] || SURFACE_PROFILES.earth;
-          audioRef.current?.playFootstep(getFootstepSurfaceKind(surfP), true);
-        }
+        triggerSurfaceJump();
       } else if (e.code === 'Space' && cameraModeRef.current !== 'FREE') {
         e.preventDefault();
         setIsPaused(prev => !prev);
@@ -2832,28 +2878,62 @@ export default function App() {
       }
     };
 
-    // Real-scene 1st-person surface pointer free-look & scroll optical FOV zoom
+    // Real-scene 1st-person surface multi-touch free-look, pinch-to-zoom & scroll optical FOV zoom
     const handleSurfacePointerDown = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
+      const ptrs = surfacePointersRef.current;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       surfaceDragRef.current.active = true;
       surfaceDragRef.current.x = e.clientX;
       surfaceDragRef.current.y = e.clientY;
+      if (ptrs.size === 2) {
+        const pts = Array.from(ptrs.values());
+        surfacePinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      }
     };
     const handleSurfacePointerMove = (e: PointerEvent) => {
-      if (cameraModeRef.current !== 'SURFACE' || !surfaceDragRef.current.active) return;
-      const dx = e.clientX - surfaceDragRef.current.x;
-      const dy = e.clientY - surfaceDragRef.current.y;
-      surfaceDragRef.current.x = e.clientX;
-      surfaceDragRef.current.y = e.clientY;
-      surfaceYawRef.current -= dx * 0.0044;
+      if (cameraModeRef.current !== 'SURFACE') return;
+      const ptrs = surfacePointersRef.current;
+      if (!ptrs.has(e.pointerId)) return;
+
+      const prevPt = ptrs.get(e.pointerId)!;
+      const dx = e.clientX - prevPt.x;
+      const dy = e.clientY - prevPt.y;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (ptrs.size >= 2) {
+        const pts = Array.from(ptrs.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (surfacePinchDistRef.current !== null) {
+          const pinchDelta = surfacePinchDistRef.current - dist;
+          surfaceFovRef.current = THREE.MathUtils.clamp(
+            surfaceFovRef.current + pinchDelta * 0.16,
+            18,
+            95
+          );
+        }
+        surfacePinchDistRef.current = dist;
+        return;
+      }
+
+      const lookSens = e.pointerType === 'touch' ? 0.0062 : 0.0044;
+      const pitchSens = e.pointerType === 'touch' ? 0.0058 : 0.0042;
+      surfaceYawRef.current -= dx * lookSens;
       surfacePitchRef.current = THREE.MathUtils.clamp(
-        surfacePitchRef.current + dy * 0.0042,
+        surfacePitchRef.current + dy * pitchSens,
         -0.28,
         1.48
       );
     };
-    const handleSurfacePointerUp = () => {
-      surfaceDragRef.current.active = false;
+    const handleSurfacePointerUp = (e: PointerEvent) => {
+      const ptrs = surfacePointersRef.current;
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) {
+        surfacePinchDistRef.current = null;
+      }
+      if (ptrs.size === 0) {
+        surfaceDragRef.current.active = false;
+      }
     };
     const handleSurfaceWheel = (e: WheelEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
@@ -4064,10 +4144,17 @@ export default function App() {
           }
         }
 
-        // --- Walkable Physics (WASD/Arrows move, Shift sprint, Space real-gravity jump!) ---
+        // --- Walkable Physics (WASD/Arrows + Analog Touch Joystick, Shift/Touch sprint, Space/Touch jump!) ---
         const ks = freeFlyRef.current.keys;
         const wk = surfaceWalkRef.current;
-        const isSprint = Boolean(ks['ShiftLeft'] || ks['ShiftRight']);
+        const tm = touchMoveRef.current;
+        const touchMag = Math.hypot(tm.x, tm.y);
+        const isSprint = Boolean(
+          ks['ShiftLeft'] ||
+            ks['ShiftRight'] ||
+            touchSprintRef.current ||
+            touchMag > 0.88
+        );
         const gravG = getWorldGravityG(activeId);
         const footKind = getFootstepSurfaceKind(surfProfile);
 
@@ -4076,16 +4163,19 @@ export default function App() {
         if (ks['KeyE']) surfaceYawRef.current += delta * 1.45;
 
         const yaw = surfaceYawRef.current + surfaceAzimuthRef.current;
-        const fwdInput = (ks['KeyW'] || ks['ArrowUp'] ? 1 : 0) - (ks['KeyS'] || ks['ArrowDown'] ? 1 : 0);
-        const strafeInput = (ks['KeyD'] || ks['ArrowRight'] ? 1 : 0) - (ks['KeyA'] || ks['ArrowLeft'] ? 1 : 0);
-        const moveMag = Math.hypot(fwdInput, strafeInput);
+        const kbFwd = (ks['KeyW'] || ks['ArrowUp'] ? 1 : 0) - (ks['KeyS'] || ks['ArrowDown'] ? 1 : 0);
+        const kbStrafe = (ks['KeyD'] || ks['ArrowRight'] ? 1 : 0) - (ks['KeyA'] || ks['ArrowLeft'] ? 1 : 0);
+        const rawFwd = kbFwd + tm.y;
+        const rawStrafe = kbStrafe + tm.x;
+        const rawMag = Math.hypot(rawFwd, rawStrafe);
 
         const maxWalkSpeed = isSprint ? 24.5 : 10.8;
         let wishX = 0;
         let wishZ = 0;
-        if (moveMag > 0.01) {
-          const nf = fwdInput / moveMag;
-          const ns = strafeInput / moveMag;
+        if (rawMag > 0.04) {
+          const clampedScale = rawMag > 1 ? 1 / rawMag : 1;
+          const nf = rawFwd * clampedScale;
+          const ns = rawStrafe * clampedScale;
           // Local horizontal frame: -Z is forward at yaw=0, +X is right at yaw=0
           const sinY = Math.sin(yaw);
           const cosY = Math.cos(yaw);
@@ -4760,7 +4850,7 @@ export default function App() {
         ref={canvasRef}
         id="webgl-canvas"
         style={photoRoll !== 0 ? { transform: `rotate(${photoRoll}deg) scale(1.06)` } : undefined}
-        className="absolute top-0 left-0 w-full h-full z-0 transition-transform duration-150"
+        className="absolute top-0 left-0 w-full h-full z-0 transition-transform duration-150 touch-none"
       />
 
       {/* Cinematic Cut Fade Curtain */}
@@ -7246,6 +7336,21 @@ export default function App() {
                   Órbitas
                 </button>
                 <button
+                  id="btn-surface-touch"
+                  onClick={() => {
+                    setShowTouchControls(prev => !prev);
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    showTouchControls
+                      ? 'bg-sky-200/20 text-sky-100 font-medium'
+                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                  }`}
+                  title="Mostrar ou ocultar controles por toque"
+                >
+                  Touch
+                </button>
+                <button
                   onClick={() => {
                     setIsPaused(prev => !prev);
                     setSurfacePanPaused(prev => !prev);
@@ -7260,10 +7365,22 @@ export default function App() {
               </div>
             </div>
 
+            {/* Tactile Multi-Touch Analog Joystick & Action Buttons */}
+            <SurfaceTouchControls
+              visible={showTouchControls}
+              onMoveChange={handleTouchMoveChange}
+              onJump={triggerSurfaceJump}
+              sprintActive={touchSprintActive}
+              onToggleSprint={handleToggleTouchSprint}
+              onZoomStep={handleTouchZoomStep}
+            />
+
             {/* Bottom-center: Explorer Controls Hint + Planet Teleporter Dock */}
             <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
-              <div className="text-[9px] tracking-[0.05em] text-slate-200/80 bg-[#060a12]/72 px-3 py-0.5 rounded-md border border-white/8">
-                WASD/Setas andar · Shift correr · Espaço pular · Arraste olhar 360° · Scroll zoom · R base · ESC sair
+              <div className="text-[9px] tracking-[0.05em] text-slate-200/80 bg-[#060a12]/72 px-3 py-0.5 rounded-md border border-white/8 text-center">
+                {showTouchControls
+                  ? 'Joystick andar · Arraste olhar 360° · Pinça zoom · Pular'
+                  : 'WASD/Setas andar · Shift correr · Espaço pular · Arraste olhar 360° · Scroll zoom · R base · ESC sair'}
               </div>
               <div
                 id="surface-world-dock"

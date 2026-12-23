@@ -492,6 +492,7 @@ export function createRealSurfaceHorizon(
   let lastPropSnapZ = Number.NaN;
   let landerGroup: THREE.Group | null = null;
   let beaconTipMat: THREE.MeshBasicMaterial | null = null;
+  const beaconBaseColor = new THREE.Color(0xffb347);
   let meteors: MeteorItem[] = [];
   let meteorCooldown = 2.4;
 
@@ -1151,6 +1152,7 @@ export function createRealSurfaceHorizon(
     const lander = buildLandingBeacon(profile, shadowTex);
     landerGroup = lander.group;
     beaconTipMat = lander.beaconTipMat;
+    beaconBaseColor.copy(beaconTipMat.color);
     landerGroup.position.set(LANDER_X, terrainHeightAt(LANDER_X, LANDER_Z, profile), LANDER_Z);
     landerGroup.rotation.y = -0.55;
     landerGroup.traverse(obj => {
@@ -1328,10 +1330,10 @@ export function createRealSurfaceHorizon(
       localHemiLight.groundColor.copy(mixHorizon).multiplyScalar(0.5);
       localHemiLight.intensity = 0.25 + dayF * 0.65 + duskF * 0.32;
 
-      // Subtle aviation beacon pulse on lander
+      // Subtle aviation beacon pulse on lander preserving its accent hue
       if (beaconTipMat) {
         const pulse = 0.55 + 0.45 * Math.sin(elapsed * 3.8);
-        beaconTipMat.color.setScalar(0.65 + pulse * 0.55);
+        beaconTipMat.color.copy(beaconBaseColor).multiplyScalar(0.65 + pulse * 0.55);
       }
 
       // Snap and seamlessly shift infinite terrain mesh around walker (zero visible walls or seams!)
