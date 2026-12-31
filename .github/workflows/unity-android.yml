@@ -1,0 +1,56 @@
+name: SpaceTest Unity Android
+on:
+  workflow_dispatch:
+  push:
+    branches: ['native/unity']
+    paths: ['unity/**','scripts/bake-unity.mjs','.github/workflows/unity-android.yml']
+permissions:
+  contents: write
+jobs:
+  unity-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --import tsx scripts/bake-unity.mjs
+      - run: node scripts/verify-unity.mjs
+      - name: Verify Unity license configured
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::error::Configure the legitimate Unity license in the UNITY_LICENSE repository secret."
+            exit 1
+          fi
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: 6000.0.86f1
+          targetPlatform: Android
+          projectPath: unity
+          buildMethod: SpaceTest.Editor.AndroidBuild.Build
+          allowDirtyBuild: true
+      - name: Verify APK archive and manifest
+        run: |
+          test -s unity/Build/Android/SpaceTest.apk
+          unzip -t unity/Build/Android/SpaceTest.apk
+          unzip -l unity/Build/Android/SpaceTest.apk | grep 'lib/arm64-v8a/libil2cpp.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpaceTest-Android-Unity
+          path: unity/Build/Android/SpaceTest.apk
+      - name: Publish verified APK to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="unity-android-${GITHUB_SHA:0:12}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "SpaceTest Unity Android" --notes "Android ARM64 build from the Unity port. Device testing not yet verified." --prerelease
+          gh release upload "$TAG" unity/Build/Android/SpaceTest.apk --clobber
