@@ -61,6 +61,7 @@ import {
 import { ExplorationHUD } from './components/ExplorationHUD';
 import { PhenomenaNavigator, PHENOMENON_NAMES } from './components/PhenomenaNavigator';
 import type { PhenomenonKind } from './scene/environmentPhenomena';
+import { findPhenomenonVantage } from './scene/phenomenaFocus';
 import { qualityPixelRatio, nextAdaptiveScale, readRenderPreferences, saveRenderPreferences, QUALITY_POSTFX, type GraphicsQuality } from './utils/renderQuality';
 import { TextureGen, loadRealPlanetTexture } from './textures/proceduralTextures';
 import { PlanetIcon } from './components/PlanetIcon';
@@ -1129,7 +1130,15 @@ export default function App() {
     if (!showStars) { setShowStars(true); environment.setStarsVisible(true); }
     if (!showPhenomena) { setShowPhenomena(true); environment.setPhenomenaVisible(true); }
     handleChangeCameraMode('FREE');
-    const direction = new THREE.Vector3(...spec.direction).normalize().multiplyScalar(spec.distance).sub(camera.position).normalize();
+    const target = new THREE.Vector3(...spec.direction).normalize().multiplyScalar(spec.distance);
+    const obstacles = Array.from(planetsMapRef.current.values(), body => ({
+      center: body.mesh.getWorldPosition(new THREE.Vector3()),
+      radius: getPlanetCameraProfile(body.data.id).outerExtent
+    }));
+    // A nearby planet can eclipse an otherwise centered target. Move to the
+    // closest clear vantage instead of showing an unexplained obstructed sky.
+    camera.position.copy(findPhenomenonVantage(camera.position, target, obstacles));
+    const direction = target.sub(camera.position).normalize();
     camera.up.set(0, 1, 0);
     freeFlyRef.current.velocity.set(0, 0, 0);
     freeFlyRef.current.keys = {};
