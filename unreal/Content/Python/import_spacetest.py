@@ -27,7 +27,7 @@ for i in range(0,len(mesh_tasks),24):
     unreal.log('Imported mesh batch %d / %d'%(min(i+24,len(mesh_tasks)),len(mesh_tasks)))
 meshes={}
 terrain_ids={t['mesh'] for t in CAT['terrain']}
-arch_ids={b['mesh'] for b in CAT['batches'] if b.get('architecture') and not b.get('plant')}
+arch_ids={b['mesh'] for b in CAT['batches'] if b.get('architecture') and not b.get('plant') and not b['name'].startswith('hd-detail-')}
 for i,t in enumerate(mesh_tasks):
     m=load(BASE+'/Meshes/SM_%d'%i)
     if not isinstance(m,unreal.StaticMesh):
@@ -174,7 +174,15 @@ float3 sx=ddx(WorldPos),sy=ddy(WorldPos);float3 r1=cross(sy,Normal),r2=cross(Nor
 return normalize(abs(det)*Normal-sign(det)*(ddx(h)*r1+ddy(h)*r2)*Bump*18);''',
                 [('WorldPos',wp),('Normal',vn),('Tex',t),('Bump',c(m,d.get('bump',.02)))])
             prop(n,MP.MP_NORMAL)
-    if d.get('transparent'):prop(c(m,d['color'][3]),MP.MP_OPACITY)
+            rr=custom(m,'float3 p=WorldPos*0.0065;float3 w=pow(abs(Normal),5);w/=max(dot(w,float3(1,1,1)),.001);return saturate((Texture2DSample(Tex,TexSampler,p.yz).g*w.x+Texture2DSample(Tex,TexSampler,p.xz).g*w.y+Texture2DSample(Tex,TexSampler,p.xy).g*w.z)*.55+R*.45);',[('WorldPos',wp),('Normal',vn),('Tex',t),('R',c(m,d['roughness']))],unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+            prop(rr,MP.MP_ROUGHNESS)
+    if d.get('transparent'):
+        if 'glazing' in d['name'] or 'window-glass' in d['name']:
+            m.set_editor_property('translucency_lighting_mode',unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+            vn=node(m,unreal.MaterialExpressionPixelNormalWS);view=node(m,unreal.MaterialExpressionCameraVectorWS)
+            fresnel=custom(m,'return lerp(.055,.67,pow(1-saturate(abs(dot(normalize(Normal),normalize(View)))),5));',[('Normal',vn),('View',view)],unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+            prop(fresnel,MP.MP_OPACITY);prop(c(m,.055),MP.MP_ROUGHNESS);prop(c(m,.5),MP.MP_SPECULAR)
+        else:prop(c(m,d['color'][3]),MP.MP_OPACITY)
     if d['name']=='alpine-meadow-blades':
         m.set_editor_property('shading_model',unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
         prop(mul(m,color,c(m,.4)),MP.MP_SUBSURFACE_COLOR)
@@ -200,6 +208,8 @@ albedo=blend_all(detail)
 # Keep the exact original terrain pigment; procedural tile variation is a
 # detail, not a replacement for the original palette or landscape.
 color=mix(m,base,mul(m,base,mul(m,albedo,c(m,2.0))),c(m,.72))
+wp=node(m,unreal.MaterialExpressionWorldPosition);vn0=node(m,unreal.MaterialExpressionVertexNormalWS);vn=node(m,unreal.MaterialExpressionVertexInterpolator);conn(vn0,vn,'Input')
+color=custom(m,'''float3 q=P*.01;float slope=1-smoothstep(.28,.78,abs(N.z));float strata=.5+.5*sin(q.z*.31+sin(q.x*.12)*2.5+cos(q.y*.095)*2.1);float fracture=.5+.5*sin(q.z*1.23+sin(q.x*.37)*2.8+sin(q.y*.22));float3 cliff=Rock*lerp(float3(.19,.20,.19),float3(.54,.50,.44),strata*.75+fracture*.25);return lerp(C,cliff,slope*.80);''',[('P',wp),('N',vn),('C',color),('Rock',detail[2])])
 prop(color,MP.MP_BASE_COLOR)
 packed=blend_all(norms);nn=sub(m,mul(m,packed,c(m,2)),v(m,[1,1,1]));prop(normal(m,mix(m,v(m,[0,0,1]),nn,c(m,.68))),MP.MP_NORMAL);prop(c(m,.88),MP.MP_ROUGHNESS);done(m)
 

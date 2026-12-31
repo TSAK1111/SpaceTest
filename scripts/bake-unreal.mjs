@@ -12,6 +12,7 @@ import {createEarthCollectables} from '../src/scene/EarthCollectables.ts';
 import {createEarthInventory,EARTH_PICKUPS,EARTH_ITEMS} from '../src/scene/earthInventory.ts';
 import {sampleEarthTerrain,earthTerrainPigment,EARTH_WAYPOINTS,EARTH_SPAWN_X,EARTH_SPAWN_Z,EARTH_WATER_LEVEL} from '../src/scene/earthTerrain.ts';
 import {generateEarthTerrainTextureData} from '../src/textures/EarthTerrainTextures.ts';
+import {upgradeArchitecture} from './unreal-architecture.mjs';
 import {unrealClouds} from './unreal-clouds.mjs';
 import {CELESTIAL_DATA,MOON_DATA,SIDEREAL_HOURS} from '../src/utils/astronomy.ts';
 import {synthesizePlanetSurface,synthesizeNightLights,createPlanetNoise,modelSeed} from '../src/textures/modelPlanetFields.ts';
@@ -51,8 +52,9 @@ function exportGroup(group,wx,wz,kind,first){group.updateMatrixWorld(true);const
  });
 }
 const world=createEarthWorldModels({sample:sampleEarthTerrain}),road=createEarthRoadDecor();
+let architecturalLights=[];
 const viewpoints=[[EARTH_SPAWN_X,EARTH_SPAWN_Z],[-153,-59],[-17,-227],[-244,-153],[-112,-104],[-60,-60],[-70,-175],[-290,-240],[-205,-250]];
-for(let i=0;i<viewpoints.length;i++){const [x,z]=viewpoints[i];world.update(x,z,0,1,0,0,'high',true,0);exportGroup(world.group,x,z,'world',i===0);road.update(x,z,'high');exportGroup(road.group,x,z,'road',i===0);console.log('World snapshot',i+1,viewpoints.length);}
+for(let i=0;i<viewpoints.length;i++){const [x,z]=viewpoints[i];world.update(x,z,0,1,0,0,'high',true,0);if(i===0)architecturalLights=upgradeArchitecture(world.group,x,z);exportGroup(world.group,x,z,'world',i===0);road.update(x,z,'high');exportGroup(road.group,x,z,'road',i===0);console.log('World snapshot',i+1,viewpoints.length);}
 const pickup=createEarthCollectables();for(const [x,z] of viewpoints){pickup.update(createEarthInventory(),x,z,0,(X,Z)=>sampleEarthTerrain(X,Z).height,true);exportGroup(pickup.group,x,z,'pickup',true);}
 const scooter=createEarthScooter({});scooter.update({dt:0,x:0,y:0,z:0,yaw:0,speed:0,steer:0,occupied:false,visible:true});exportGroup(scooter.group,0,0,'scooter',true);
 for(const b of batches){if(!b.plant)continue;const key=/deciduous|birch/.test(b.name)?'deciduous':/pine/.test(b.name)?'pine':'';if(key){const distant=batches.find(x=>x.name.includes('alpine-'+key+'-distant'));if(distant&&meshes[distant.mesh].vertices<meshes[b.mesh].vertices)b.lodMesh=distant.mesh;const high=batches.find(x=>x.name.includes('alpine-'+key+'-near'));if(high){b.detailMesh=high.mesh;b.detailMaterial=high.material;}if(distant&&b.name.includes('horizon')){b.visualMesh=distant.mesh;b.visualMaterial=distant.material;}}}
@@ -82,7 +84,7 @@ for(let z=-1152;z<1152;z+=128)for(let x=-1152;x<1152;x+=128){const close=x>=-384
 const sphereMesh=mesh(new T.SphereGeometry(1,160,112));
 const ringGeometry=new T.RingGeometry(1.24,2.34,384,96);ringGeometry.rotateX(-Math.PI/2);const rp=ringGeometry.getAttribute('position'),ru=ringGeometry.getAttribute('uv');for(let i=0;i<rp.count;i++)ru.setXY(i,(Math.hypot(rp.getX(i),rp.getZ(i))-1.24)/1.1,.5);
 const ringMesh=mesh(ringGeometry);const waterGeometry=new T.PlaneGeometry(1,1,64,64);waterGeometry.rotateX(-Math.PI/2);const waterMesh=mesh(waterGeometry);
-const catalog={version:1,sphereMesh,ringMesh,waterMesh,pickups:EARTH_PICKUPS.map(p=>({...p,height:sampleEarthTerrain(p.x,p.z).height,label:EARTH_ITEMS[p.item].name})),source:'SpaceTest original Three.js',spawn:[EARTH_SPAWN_X,sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z).height,-EARTH_SPAWN_Z],water:EARTH_WATER_LEVEL,meshes,materials,batches:batches.filter(b=>b.transforms.length),terrain,bodies,waypoints:EARTH_WAYPOINTS};
+const catalog={version:2,architecturalLights,sphereMesh,ringMesh,waterMesh,pickups:EARTH_PICKUPS.map(p=>({...p,height:sampleEarthTerrain(p.x,p.z).height,label:EARTH_ITEMS[p.item].name})),source:'SpaceTest original Three.js',spawn:[EARTH_SPAWN_X,sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z).height,-EARTH_SPAWN_Z],water:EARTH_WATER_LEVEL,meshes,materials,batches:batches.filter(b=>b.transforms.length),terrain,bodies,waypoints:EARTH_WAYPOINTS};
 writeFileSync(root+'/catalog.json',JSON.stringify(catalog));
 console.log('Export validated:',meshes.length,'meshes;',materials.length,'materials;',catalog.batches.reduce((s,b)=>s+b.transforms.length/10,0),'instances;',terrain.length,'terrain tiles');
 // Native asset exchange: standard GLB buffers, original right-handed metres.

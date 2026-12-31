@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const root='unreal/Generated';
 const cat=JSON.parse(fs.readFileSync(root+'/catalog.json','utf8'));
-assert.equal(cat.version,1);
+assert.equal(cat.version,2);
 assert.equal(cat.bodies.length,11);
 assert(cat.terrain.length===324&&cat.pickups.length>=13);
 assert(cat.batches.some(b=>b.architecture&&b.name.includes('panel')));
@@ -26,4 +26,10 @@ for(const b of cat.batches){assert(b.mesh>=0&&b.mesh<cat.meshes.length);assert(b
 for(const m of cat.materials)for(const key of ['map','relief'])if(m[key])assert(fs.existsSync(root+'/textures/'+m[key]+'.png'));
 for(const planet of ['earth','jupiter','saturn']){const png=fs.readFileSync(root+'/textures/'+planet+'.png');assert.equal(png.readUInt32BE(16),4096);assert.equal(png.readUInt32BE(20),2048);}
 for(const name of ['stars__linear','sun','rings','clouds','lights'])assert(fs.statSync(root+'/textures/'+name+'.png').size>100);
-console.log(JSON.stringify({meshes:cat.meshes.length,materials:cat.materials.length,instances,terrainTiles:cat.terrain.length,vertices:vCount,triangles:iCount/3,planets:cat.bodies.length,pickups:cat.pickups.length,verification:'PASS'},null,2));
+assert(cat.architecturalLights.length===23,'Expected the four upgraded buildings and 23 fixtures');
+for(const l of cat.architecturalLights)assert([l.x,l.y,l.z,l.intensity,l.radius].every(Number.isFinite)&&l.intensity>0&&l.radius>0);
+const details=cat.batches.filter(b=>b.name.startsWith('hd-detail-'));assert(details.length>=60);
+assert(cat.batches.some(b=>b.name.startsWith('lodge-interior-furnishings')));
+assert(cat.batches.some(b=>b.name.startsWith('science-interior-furnishings')));
+assert(cat.batches.some(b=>b.name.startsWith('ridge-interior-furnishings')));
+console.log(JSON.stringify({detailBatches:details.length,architecturalLights:cat.architecturalLights.length,meshes:cat.meshes.length,materials:cat.materials.length,instances,terrainTiles:cat.terrain.length,vertices:vCount,triangles:iCount/3,planets:cat.bodies.length,pickups:cat.pickups.length,verification:'PASS'},null,2));

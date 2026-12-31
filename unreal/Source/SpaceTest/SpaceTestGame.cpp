@@ -81,7 +81,7 @@ void ASpaceTestWorld::BuildModels(){
   auto* H=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);AddInstanceComponent(H);H->SetupAttachment(Kind==TEXT("scooter")?ScooterRoot.Get():GetRootComponent());
   H->SetMobility(Kind==TEXT("scooter")?EComponentMobility::Movable:EComponentMobility::Static);H->SetStaticMesh(M);
   if(auto* Mat=Material(FString::Printf(TEXT("M_%d"),MaterialId)))H->SetMaterial(0,Mat);
-  H->NumCustomDataFloats=3;H->SetCollisionProfileName(bArch&&!bPlant?TEXT("BlockAll"):TEXT("NoCollision"));H->SetCullDistances(0,Name.StartsWith(TEXT("alpine-meadow-"))?8500:115000);H->RegisterComponent();
+  H->NumCustomDataFloats=3;H->SetCollisionProfileName(bArch&&!bPlant&&!Name.StartsWith(TEXT("hd-detail-"))?TEXT("BlockAll"):TEXT("NoCollision"));H->SetCullDistances(0,Name.StartsWith(TEXT("alpine-meadow-"))?8500:115000);H->RegisterComponent();
   for(int32 I=0;I+9<Ts.Num();I+=10){const int32 Instance=H->AddInstance(SourceTransform(Ts,I));const int32 CI=I/10*3;for(int32 C=0;C<3;++C)H->SetCustomDataValue(Instance,C,Colors.IsValidIndex(CI+C)?Colors[CI+C]->AsNumber():1.f,false);}H->MarkRenderStateDirty();
   InstanceComponents.Add(H);if(Kind==TEXT("pickup"))PickupMeshes.FindOrAdd(Name).Add(H);
  }
@@ -90,9 +90,13 @@ void ASpaceTestWorld::BuildLighting(){
  Sun=NewObject<UDirectionalLightComponent>(this,TEXT("AlpineSun"));AddInstanceComponent(Sun);Sun->SetupAttachment(GetRootComponent());Sun->SetMobility(EComponentMobility::Movable);Sun->SetIntensity(85000.f);Sun->SetAtmosphereSunLight(true);Sun->SetAtmosphereSunLightIndex(0);Sun->SetLightColor(FLinearColor(1,.93,.82));Sun->RegisterComponent();
  auto* Atmos=NewObject<USkyAtmosphereComponent>(this);AddInstanceComponent(Atmos);Atmos->SetupAttachment(GetRootComponent());Atmos->RegisterComponent();
  Skylight=NewObject<USkyLightComponent>(this);AddInstanceComponent(Skylight);Skylight->SetupAttachment(GetRootComponent());Skylight->SetMobility(EComponentMobility::Movable);Skylight->SetIntensity(1.5f);Skylight->SetRealTimeCaptureEnabled(true);Skylight->RegisterComponent();
- auto* Fog=NewObject<UExponentialHeightFogComponent>(this);AddInstanceComponent(Fog);Fog->SetupAttachment(GetRootComponent());Fog->SetFogDensity(.018f);Fog->SetFogHeightFalloff(.2f);Fog->SetFogInscatteringColor(FLinearColor(.57,.72,.83));Fog->SetVolumetricFog(true);Fog->RegisterComponent();
+ auto* Fog=NewObject<UExponentialHeightFogComponent>(this);AddInstanceComponent(Fog);Fog->SetupAttachment(GetRootComponent());Fog->SetFogDensity(.009f);Fog->SetFogHeightFalloff(.2f);Fog->SetFogInscatteringColor(FLinearColor(.57,.72,.83));Fog->SetVolumetricFog(true);Fog->RegisterComponent();
+ // Real warm practical fixtures imported from the architecture authoring pipeline.
+ if(Catalog->HasField(TEXT("architecturalLights")))for(const auto& V:Catalog->GetArrayField(TEXT("architecturalLights"))){
+  const auto O=V->AsObject();auto* L=NewObject<UPointLightComponent>(this);AddInstanceComponent(L);L->SetupAttachment(GetRootComponent());L->SetMobility(EComponentMobility::Movable);L->SetIntensityUnits(ELightUnits::Lumens);L->SetIntensity(ReadNum(O,TEXT("intensity")));L->SetAttenuationRadius(ReadNum(O,TEXT("radius"))*Cm);L->SetLightColor(FLinearColor(1.f,.68f,.41f));L->SetSourceRadius(12.f);L->RegisterComponent();L->SetWorldLocation(UEPosition(ReadNum(O,TEXT("x")),ReadNum(O,TEXT("y")),ReadNum(O,TEXT("z"))));
+ }
  auto* Clouds=NewObject<UVolumetricCloudComponent>(this);AddInstanceComponent(Clouds);Clouds->SetupAttachment(GetRootComponent());Clouds->RegisterComponent();
- auto* Post=NewObject<UPostProcessComponent>(this);AddInstanceComponent(Post);Post->SetupAttachment(GetRootComponent());Post->bUnbound=true;Post->Settings.bOverride_BloomIntensity=true;Post->Settings.BloomIntensity=.28f;Post->Settings.bOverride_AutoExposureBias=true;Post->Settings.AutoExposureBias=.05f;Post->Settings.bOverride_VignetteIntensity=true;Post->Settings.VignetteIntensity=.16f;Post->RegisterComponent();
+ auto* Post=NewObject<UPostProcessComponent>(this);AddInstanceComponent(Post);Post->SetupAttachment(GetRootComponent());Post->bUnbound=true;Post->Settings.bOverride_BloomIntensity=true;Post->Settings.BloomIntensity=.28f;Post->Settings.bOverride_AutoExposureBias=true;Post->Settings.AutoExposureBias=.20f;Post->Settings.bOverride_VignetteIntensity=true;Post->Settings.VignetteIntensity=.11f;Post->RegisterComponent();
 }
 void ASpaceTestWorld::SetHour(float H){Hour=H;if(!Sun)return;const float A=(Hour-6)*15.f;Sun->SetWorldRotation(FRotator(-A,135,0));Sun->SetIntensity(85000*FMath::Clamp(FMath::Sin(FMath::DegreesToRadians(A))*1.3f,.0f,1.f));Sun->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1,.53,.25),FLinearColor(1,.95,.85),FMath::Clamp(FMath::Sin(FMath::DegreesToRadians(A))*2.f,0.f,1.f)));}
 void ASpaceTestWorld::Interact(ASpaceTestExplorer* P){

@@ -6,6 +6,20 @@ engine port. It retains the original architecture, terrain field, station interi
 scooter, inventory pickups, astronomical data, textures and seeded model generators.
 No WebView or placeholder replacement for original buildings.
 
+### Cinematic architecture pass
+
+- Real millimetre-scale bevelled geometry: individual split-stone veneer, cedar
+  cladding, roof standing seams, structural plates, recessed fixtures, raised
+  lettering and upholstered terrace furniture on the four original structures.
+- Architecture colour + relief/roughness atlases regenerated at 1024²;
+  Fresnel glazing, surface-per-pixel translucent lighting and slope-aware rock
+  shading. All original station interiors are now included in the asset export.
+- 23 warm practical lights are placed at actual fixture locations; decorative
+  overlays do not change original walkable collision.
+- Offline preview command: `blender -b -P scripts/render-unreal-architecture.py`.
+  This renders the exported meshes with Cycles, not Unreal; the native project
+  still requires a UE 5.7+ build and device testing.
+
 ## Visual priorities
 
 - Original static meshes, instance transforms, vertex colors, texture colors,
