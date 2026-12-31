@@ -59,12 +59,12 @@ def precipitation(kind):
  rng=random.Random(526);cam=sc.camera;Q=cam.rotation_euler.to_quaternion();right=Q@Vector((1,0,0));up=Q@Vector((0,1,0));forward=Q@Vector((0,0,-1));origin=cam.location
  v=[];f=[];m=bpy.data.materials.new(kind+' physical precipitation');m.use_nodes=True;nt=m.node_tree;nt.nodes.clear()
  transparent=nt.nodes.new('ShaderNodeBsdfTransparent');em=nt.nodes.new('ShaderNodeEmission');em.inputs['Color'].default_value=(.74,.83,1,1) if kind=='rain' else (.90,.95,1,1);em.inputs['Strength'].default_value=1.1 if kind=='rain' else 1.25
- mix=nt.nodes.new('ShaderNodeMixShader');mix.inputs[0].default_value=.16 if kind=='rain' else .77;link(nt,transparent.outputs[0],mix.inputs[1]);link(nt,em.outputs[0],mix.inputs[2]);o=nt.nodes.new('ShaderNodeOutputMaterial');link(nt,mix.outputs[0],o.inputs[0])
- count=2200 if kind=='rain' else 1700
+ mix=nt.nodes.new('ShaderNodeMixShader');mix.inputs[0].default_value=.33 if kind=='rain' else .77;link(nt,transparent.outputs[0],mix.inputs[1]);link(nt,em.outputs[0],mix.inputs[2]);o=nt.nodes.new('ShaderNodeOutputMaterial');link(nt,mix.outputs[0],o.inputs[0])
+ count=6800 if kind=='rain' else 1700
  for i in range(count):
-  depth=5.5+rng.random()*45;pt=origin+forward*depth+right*(rng.uniform(-.59,.59)*depth)+up*(rng.uniform(-.40,.40)*depth)
+  depth=(4.5 if kind=='rain' else 5.5)+rng.random()*45;pt=origin+forward*depth+right*(rng.uniform(-.59,.59)*depth)+up*(rng.uniform(-.40,.40)*depth)
   if kind=='rain':
-   width=.0007+rng.random()*.0013;length=.07+rng.random()*.22;d=Vector((.12,-.07,-1))*length;w=right*width
+   width=.0010+rng.random()*.0016;length=.12+rng.random()*.29;d=Vector((.40,-.12,-1))*length;w=right*width
    idx=len(v);v.extend([tuple(pt-w),tuple(pt+w),tuple(pt+d+w),tuple(pt+d-w)]);f.append((idx,idx+1,idx+2,idx+3))
   else:
    r=.003+rng.random()*.009;idx=len(v);v.append(tuple(pt));
@@ -78,7 +78,7 @@ def render(name):
 # Weather environments correspond to the native cycle (sun, rain, snow).
 set_sky(None,.24,3.5);sc.view_settings.exposure=.22
 render('SpaceTest_Clima_Sol.png')
-restore_dry();wet_materials();set_sky((.28,.35,.43,1),.65,.24);world.mist_settings.start=14;world.mist_settings.depth=330;sc.view_settings.exposure=.48
+restore_dry();wet_materials();set_sky((.28,.35,.43,1),.65,.24);world.mist_settings.start=12;world.mist_settings.depth=220;sc.view_settings.exposure=.48
 rain=precipitation('rain');render('SpaceTest_Clima_Chuva.png');bpy.data.objects.remove(rain,do_unlink=True)
 restore_dry();snow_materials();set_sky((.60,.68,.77,1),.77,.60);world.mist_settings.start=24;world.mist_settings.depth=480;sc.view_settings.exposure=.12
 snow=precipitation('snow');render('SpaceTest_Clima_Neve.png')

@@ -98,13 +98,13 @@ void ASpaceTestWorld::BuildWeather(){
   auto* C=NewObject<UInstancedStaticMeshComponent>(this);AddInstanceComponent(C);C->SetupAttachment(GetRootComponent());C->SetMobility(EComponentMobility::Movable);C->SetStaticMesh(M);C->SetMaterial(0,Material(FString::Printf(TEXT("M_%d"),(int32)ReadNum(O,TEXT("material")))));C->SetCollisionEnabled(ECollisionEnabled::NoCollision);C->SetCastShadow(false);C->RegisterComponent();
   for(int32 i=0;i<Count;++i)C->AddInstance(FTransform::Identity);C->SetVisibility(false);return C;
  };
- RainParticles=Create(TEXT("rain"),680);SnowParticles=Create(TEXT("snow"),420);
+ RainParticles=Create(TEXT("rain"),1500);SnowParticles=Create(TEXT("snow"),720);
  ApplyWeather();
 }
 void ASpaceTestWorld::CycleWeather(){if(!bSurfaceWorld)return;WeatherMode=(WeatherMode+1)%3;ApplyWeather();}
 void ASpaceTestWorld::ApplyWeather(){
  for(const auto& D:WeatherMaterials)if(D){D->SetScalarParameterValue(TEXT("WeatherWet"),WeatherMode==1?1.f:0.f);D->SetScalarParameterValue(TEXT("WeatherSnow"),WeatherMode==2?1.f:0.f);}
- if(WeatherFog)WeatherFog->SetFogDensity(WeatherMode==0?.009f:WeatherMode==1?.047f:.032f);
+ if(WeatherFog)WeatherFog->SetFogDensity(WeatherMode==0?.009f:WeatherMode==1?.065f:.032f);
  if(Skylight)Skylight->SetIntensity(WeatherMode==0?1.5f:WeatherMode==1?.95f:1.2f);
  if(RainParticles)RainParticles->SetVisibility(WeatherMode==1);if(SnowParticles)SnowParticles->SetVisibility(WeatherMode==2);
  SetHour(Hour);
@@ -117,7 +117,7 @@ void ASpaceTestWorld::TickWeather(float Dt){
  FRandomStream Rand(19861);const float Speed=WeatherMode==1?1450.f:105.f;
  for(int32 i=0;i<C->GetInstanceCount();++i){const float X=Rand.FRandRange(-1700.f,1700.f),Y=Rand.FRandRange(-1700.f,1700.f),Z=FMath::Fmod(Rand.FRandRange(0,2800.f)+2800.f-FMath::Fmod(WeatherElapsed*Speed,2800.f),2800.f)-400.f;
   const FVector Pos(X+FMath::Sin(WeatherElapsed+i)*30,Y+Z*.14f,Z);
-  C->UpdateInstanceTransform(i,FTransform(FRotator(WeatherMode==1?7.f:0.f,0,0),Pos,FVector(1)),false,false,true);
+  C->UpdateInstanceTransform(i,FTransform(FRotator(WeatherMode==1?17.f:0.f,0,0),Pos,FVector(1)),false,false,true);
  }
  C->MarkRenderStateDirty();
 }
