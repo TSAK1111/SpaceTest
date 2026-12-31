@@ -219,3 +219,19 @@ test('lantern approach and summit arrival remain level and walkable',()=>{
   assert.ok(Math.abs(earthTerrainHeight(x,z)-start)<.12);
  }
 });
+
+test('stone road material frame has continuous route distance, signed lateral offset and unit tangent',async()=>{
+ const {EARTH_ROAD_ROUTES,earthRoadSample}=await import('./earthTerrain');
+ const route=EARTH_ROAD_ROUTES[1]; // isolated observatory approach, away from shared summit junction
+ const a=route.points[5],b=route.points[6],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+ const tx=dx/len,tz=dz/len,x=(a.x+b.x)*.5,z=(a.z+b.z)*.5;
+ const center=earthRoadSample(x,z),left=earthRoadSample(x-tz*1.2,z+tx*1.2),right=earthRoadSample(x+tz*1.2,z-tx*1.2);
+ assert.equal(center.route,1);assert.equal(left.route,1);assert.equal(right.route,1);
+ assert.ok(Math.abs(center.lateral)<.001);
+ assert.ok(Math.abs(left.lateral-1.2)<.05);assert.ok(Math.abs(right.lateral+1.2)<.05);
+ assert.ok(Math.abs(Math.hypot(center.tangentX,center.tangentZ)-1)<1e-6);
+ assert.ok(earthRoadSample(b.x,b.z).along>earthRoadSample(a.x,a.z).along);
+ const field=sampleEarthTerrain(x,z);
+ assert.equal(field.roadAlong,center.along);assert.equal(field.roadRoute,center.route);
+ for(const key of ['roadMoss','rockStrata','forestFloor','bankSediment','meadowVariation'] as const)assert.ok(field[key]>=0&&field[key]<=1);
+});

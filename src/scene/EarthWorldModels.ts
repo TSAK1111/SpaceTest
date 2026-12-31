@@ -1,8 +1,11 @@
 /** Original, terrain-anchored procedural alpine valley vegetation and habitat. */
 import * as THREE from 'three';
+import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { detailedPine,detailedDeciduous,fernGeometry,flowerClusterGeometry } from './EarthVegetationGeometry';
 import { EARTH_HABITAT_X,EARTH_HABITAT_Z } from './earthTerrain';
 import type { EarthDetail } from '../utils/earthGraphics';
+import {createArchitectureMaterials} from './EarthArchitectureMaterials';
 import {buildEarthStationModels, EARTH_STATIONS, isStationPreserve, roofWeather, type EarthStation} from './EarthStationModels';
 export { EARTH_STATIONS } from './EarthStationModels';
 
@@ -45,33 +48,71 @@ function shadedMaterial(color:number,roughness=.85,metalness=0){
 }
 function vertexMaterial(){return new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.88,metalness:0,vertexColors:true,transparent:true,depthWrite:true,depthTest:true});}
 
-function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:number},snow:{value:number}){
-  const mat=vertexMaterial();
+/** Compact repeatable procedural micro-detail map. Red = elongated bark
+ * grain; green = needle/leaf pigment; blue = fine roughness. The values are
+ * physical material data (not baked lighting) with filtered mipmaps. */
+function vegetationTexture(resources:Disposable[]){
+  const size=128,data=new Uint8Array(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const u=x/size,v=y/size;
+    const crack=Math.pow(Math.max(0,Math.sin(TAU*(u*13+Math.sin(v*TAU*2)*.22+Math.sin(v*TAU*5)*.07))),8.);
+    const fine=hash(x,y,73),grain=.5+.5*Math.sin(TAU*(u*32+v*3+Math.sin(v*TAU)*.31));
+    const row=Math.floor(v*13),column=Math.floor(u*17+row*.5);
+    const du=((u*17+row*.5)%1)-.5,dv=(v*13%1)-.5;
+    const leaf= Math.exp(-(du*du*10+dv*dv*4.3));
+    const cell=hash(column%17,row%13,97);
+    const needles=clamp(.27+leaf*.52+cell*.18);
+    let i=(y*size+x)*4;
+    data[i++]=Math.round(clamp(.72-.44*crack+.13*grain+.09*fine)*255);
+    data[i++]=Math.round(clamp(.40+needles*.30+fine*.29)*255);
+    data[i++]=Math.round(clamp(.45+.42*fine+.08*grain)*255);data[i]=255;
+  }
+  const tex=use(resources,new THREE.DataTexture(data,size,size,THREE.RGBAFormat));
+  tex.colorSpace=THREE.NoColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.generateMipmaps=true;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;
+  tex.anisotropy=2;tex.needsUpdate=true;return tex;
+}
+function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:number},snow:{value:number},texture:THREE.DataTexture){
+  const mat=vertexMaterial();mat.side=THREE.DoubleSide;mat.emissive.set(0x1b2817);mat.emissiveIntensity=.19;
   mat.onBeforeCompile=shader=>{
     shader.uniforms.uCanopyWind=wind;shader.uniforms.uCanopyTime=time;shader.uniforms.uCanopyWet=wet;shader.uniforms.uCanopySnow=snow;
-    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vAlpineFoliage; varying float vSnowUp;\nuniform float uCanopyWind; uniform float uCanopyTime;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAlpineFoliage=position; vSnowUp=normal.y;\nfloat phase=position.x*2.7+position.z*3.9;\n#ifdef USE_INSTANCING\nphase+=instanceMatrix[3].x*.17+instanceMatrix[3].z*.23;\n#endif\nfloat bending=pow(max(0.,position.y),2.)*(.012+.043*uCanopyWind);\ntransformed.x+=bending*(sin(uCanopyTime*1.6+phase)+.22*sin(uCanopyTime*3.4+phase));\ntransformed.z+=bending*.5*cos(uCanopyTime*1.2+phase);');
+    shader.uniforms.uBotanicalDetail={value:texture};
+    shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
+      attribute float aPlantSurface;
+      varying vec3 vAlpineFoliage;varying float vSnowUp;varying float vBotanicalType;
+      uniform float uCanopyWind;uniform float uCanopyTime;`).replace('#include <begin_vertex>',`#include <begin_vertex>
+      vAlpineFoliage=position;vSnowUp=normal.y;vBotanicalType=aPlantSurface;
+      float phase=position.x*2.7+position.z*3.9;
+      #ifdef USE_INSTANCING
+      phase+=instanceMatrix[3].x*.17+instanceMatrix[3].z*.23;
+      #endif
+      float foliage=step(.5,aPlantSurface);
+      float bending=pow(max(0.,position.y),2.)*(.008+.027*uCanopyWind);
+      float secondary=foliage*.0035*sin(uCanopyTime*3.9+phase*2.0);
+      transformed.x+=bending*(sin(uCanopyTime*1.6+phase)+.22*sin(uCanopyTime*3.4+phase))+secondary*position.y;
+      transformed.z+=bending*.5*cos(uCanopyTime*1.2+phase);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-      varying vec3 vAlpineFoliage; varying float vSnowUp;
-      uniform float uCanopyWet; uniform float uCanopySnow;
-      float alpineGrain(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
-      float alpineNoise(vec3 p){
-        vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
-        return mix(mix(mix(alpineGrain(i),alpineGrain(i+vec3(1,0,0)),f.x),mix(alpineGrain(i+vec3(0,1,0)),alpineGrain(i+vec3(1,1,0)),f.x),f.y),
-          mix(mix(alpineGrain(i+vec3(0,0,1)),alpineGrain(i+vec3(1,0,1)),f.x),mix(alpineGrain(i+vec3(0,1,1)),alpineGrain(i+vec3(1,1,1)),f.x),f.y),f.z);
-      }`).replace('#include <color_fragment>',`#include <color_fragment>
-      float footprint=max(length(dFdx(vAlpineFoliage)),length(dFdy(vAlpineFoliage)));
-      float leafGrain=alpineNoise(vAlpineFoliage*vec3(70.0,103.0,70.0));
-      float coarse=alpineNoise(vAlpineFoliage*vec3(31.0,39.0,31.0));
-      diffuseColor.rgb*=mix(1.0,.69+leafGrain*.42+coarse*.20,1.0-smoothstep(.016,.055,footprint));
-      diffuseColor.rgb*=mix(1.0,.79,uCanopyWet);
-      float snowMask=smoothstep(.15,.72,vSnowUp)*smoothstep(.12,.40,vAlpineFoliage.y)*smoothstep(.20,.88,uCanopySnow+coarse*.28)*smoothstep(.01,.20,uCanopySnow);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.88,.88),snowMask*.86);
-      `);
+      varying vec3 vAlpineFoliage;varying float vSnowUp;varying float vBotanicalType;
+      uniform float uCanopyWet;uniform float uCanopySnow;uniform sampler2D uBotanicalDetail;`).replace('#include <color_fragment>',`#include <color_fragment>
+      float bark=1.-step(.5,vBotanicalType);
+      float petal=smoothstep(1.5,1.8,vBotanicalType)*(1.-smoothstep(2.3,2.5,vBotanicalType));
+      vec2 barkUV=vec2((vAlpineFoliage.x+vAlpineFoliage.z*.83)*5.1,vAlpineFoliage.y*.86);
+      vec2 leafUV=vec2(vAlpineFoliage.x+vAlpineFoliage.z*.61,vAlpineFoliage.y+vAlpineFoliage.z*.42)*4.2;
+      vec3 grain=texture2D(uBotanicalDetail,mix(leafUV,barkUV,bark)).rgb;
+      float pigment=mix(.65+grain.g*.52,.52+grain.r*.64,bark);
+      pigment=mix(pigment,.88+grain.g*.18,petal);
+      diffuseColor.rgb*=pigment*mix(1.,.76,uCanopyWet*(1.-petal*.45));
+      float backlit=(1.-bark)*smoothstep(-.50,.85,vSnowUp);
+      diffuseColor.rgb*=1.+backlit*.095;
+      float snowMask=smoothstep(.15,.73,vSnowUp)*smoothstep(.12,.40,vAlpineFoliage.y)*smoothstep(.16,.82,uCanopySnow+grain.b*.28)*smoothstep(.01,.20,uCanopySnow);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.88,.91),snowMask*.88*(1.-petal*.25));`)
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor=clamp(roughnessFactor*(.84+grain.b*.20)-uCanopyWet*.18*(1.-bark*.70),.38,1.0);`);
   };
-  mat.customProgramCacheKey=()=> 'alpine-needle-grain-v3';return mat;
+  mat.customProgramCacheKey=()=> 'alpine-botanical-pbr-v4';return mat;
 }
 
-function tintGeo(geometry:THREE.BufferGeometry,dark:number,light:number,seed:number,vertical=.33){
+function tintGeo(geometry:THREE.BufferGeometry,dark:number,light:number,seed:number,vertical=.33,kind=1){
   const a=new THREE.Color(dark),b=new THREE.Color(light),p=geometry.getAttribute('position');
   const values=new Float32Array(p.count*3);
   geometry.computeBoundingBox();
@@ -82,7 +123,7 @@ function tintGeo(geometry:THREE.BufferGeometry,dark:number,light:number,seed:num
     const t=clamp(.26+variation*.39+(p.getY(i)-min)/d*vertical);
     values[i*3]=a.r+(b.r-a.r)*t;values[i*3+1]=a.g+(b.g-a.g)*t;values[i*3+2]=a.b+(b.b-a.b)*t;
   }
-  geometry.setAttribute('color',new THREE.BufferAttribute(values,3));return geometry;
+  geometry.setAttribute('color',new THREE.BufferAttribute(values,3));geometry.setAttribute('aPlantSurface',new THREE.Float32BufferAttribute(new Float32Array(p.count).fill(kind),1));return geometry;
 }
 function stripUV(g:THREE.BufferGeometry) {
   if(g.getAttribute('uv'))g.deleteAttribute('uv');return g.index?g.toNonIndexed():g;
@@ -100,7 +141,7 @@ function coloredRod(start:Tuple,end:Tuple,r0:number,r1:number,dark:number,light:
   const g=new THREE.CylinderGeometry(r1,r0,v.length(),segments,1);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize()));
   g.translate((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);
-  return tintGeo(g,dark,light,seed);
+  return tintGeo(g,dark,light,seed,.33,0);
 }
 
 /** Irregular skirt, shoulder and curved crown — pine bough tiers instead of flat cones. */
@@ -145,23 +186,7 @@ function branchlet(y:number,r:number,h:number,angle:number,seed:number){
 }
 
 export function createPineGeometry(seed=17,far=false,medium=false) {
-  const random=rng(seed),parts:THREE.BufferGeometry[]=[];
-  parts.push(coloredRod([0,0,0],[.012,.94,-.01],.032,.005,0x51412e,0x9b8460,seed,far?5:9));
-  const tiers=far?4:medium?6:8;
-  for(let i=0;i<tiers;i++){
-    const t=i/tiers;
-    const y=.19+t*.70,r=(.245*(1-t*.84))*(.88+random()*.21),h=.21+random()*.055;
-    const angle=random()*TAU;
-    parts.push(needleTier(y,r,h,angle,seed+i*13,far,medium));
-    if(!far&&i<6){
-      for(let k=0;k<(medium?2:4);k++){
-        const a=angle+k*TAU/(medium?2:4)+random()*.32;
-        parts.push(coloredRod([.008,y+.035,0],[Math.cos(a)*r*.81,y-.023,Math.sin(a)*r*.81],.008,.0018,0x594b37,0x8f7956,seed+i*7+k,5));
-        parts.push(branchlet(y,r*(.88+random()*.15),h,a,seed+i*8+k));
-      }
-    }
-  }
-  return mergeParts(parts);
+  return detailedPine(seed,far,medium);
 }
 
 /** Sculpted leaf cluster, not a perfect sphere; wind-facing irregular silhouette. */
@@ -178,20 +203,9 @@ function leafCluster(cx:number,y:number,cz:number,sx:number,sy:number,sz:number,
   return tintGeo(g,dark,light,seed,.44);
 }
 export function createDeciduousGeometry(seed=83,far=false,medium=false){
-  const random=rng(seed),parts:THREE.BufferGeometry[]=[];
-  parts.push(coloredRod([-.012,0,0],[.015,.69,.01],.045,.015,0x5c4d3e,0xa49478,seed,far?6:10));
-  const n=far?4:medium?5:7;
-  for(let i=0;i<n;i++){
-    const theta=i/n*TAU+random()*.53;
-    const r=.155+random()*.10, x=Math.cos(theta)*r,z=Math.sin(theta)*r,y=.63+random()*.17;
-    parts.push(coloredRod([.01,.32+i*.026,0],[x,y,z],.016,.005,0x5d5444,0x8f8067,seed+i,far?5:8));
-    if(!far&&!medium)parts.push(coloredRod([x*.65,y-.13,z*.65],[x*.97,y+.10,z*.97],.009,.002,0x635745,0x9a8968,seed+i+20,5));
-    parts.push(leafCluster(x,y+.055,z,.16+random()*.055,.185+random()*.055,.17+random()*.055,seed+i*9,far));
-    if(!far&&!medium)parts.push(leafCluster(x*1.28,y+.11,z*1.14,.10,.12,.12,seed+i*9+44,false));
-  }
-  parts.push(leafCluster(.01,.88,-.015,.22,.17,.22,seed+92,far));
-  return mergeParts(parts);
+  return detailedDeciduous(seed,far,medium);
 }
+
 export function createAlpineBoulderGeometry(seed=122){
   const g=new THREE.IcosahedronGeometry(1,1);
   const p=g.getAttribute('position');
@@ -213,22 +227,8 @@ function createShrubGeometry(seed:number){
   parts.push(leafCluster(0,.66,0,.24,.26,.24,seed+20,true,0x3e6942,0xa5b96e));
   return mergeParts(parts);
 }
-function createFlowerGeometry(seed:number,hue:number){
-  const parts:THREE.BufferGeometry[]=[];
-  const random=rng(seed);
-  for(let k=0;k<3;k++){
-    const x=(random()-.5)*.24,z=(random()-.5)*.22,h=.18+random()*.19;
-    parts.push(coloredRod([x,0,z],[x+.02,h,z-.02],.012,.007,0x315d34,0x73974d,seed+k,5));
-    for(let side of [-1,1])parts.push(leafCluster(x+side*.045,h*.43,z,.058,.022,.034,seed+k*5+side,true,0x356037,0x7f9b4d));
-    const center=new THREE.IcosahedronGeometry(.025,1);
-    center.translate(x+.02,h,z-.02);parts.push(tintGeo(center,0xd49837,0xffe492,seed+k));
-    for(let i=0;i<5;i++){
-      const theta=i*TAU/5,petal=new THREE.IcosahedronGeometry(1,0);
-      petal.scale(.048,.017,.028);petal.rotateY(-theta);petal.translate(x+.02+Math.cos(theta)*.043,h+.002,z-.02+Math.sin(theta)*.043);
-      parts.push(tintGeo(petal,hue,hue,seed+i));
-    }
-  }
-  return mergeParts(parts);
+function createFlowerGeometry(seed:number,hue:number,medium=false){
+  return flowerClusterGeometry(seed,hue,medium);
 }
 
 class StaticHardware {
@@ -251,7 +251,7 @@ class StaticHardware {
       const m=new THREE.InstancedMesh(this.geometry,mat,transforms.length);
       m.name=prefix+'-'+(mat.name||'material');
       transforms.forEach((t,i)=>m.setMatrixAt(i,t));m.instanceMatrix.needsUpdate=true;
-      m.computeBoundingSphere();m.renderOrder=8;this.parent.add(m);
+      m.computeBoundingSphere();m.renderOrder=8;m.castShadow=true;m.receiveShadow=true;this.parent.add(m);
     }
     this.groups.clear();
   }
@@ -259,6 +259,7 @@ class StaticHardware {
 function addMesh(parent:THREE.Group,name:string,geometry:THREE.BufferGeometry,material:THREE.Material,
   position:Tuple,rotation:Tuple=[0,0,0]){
   const m=new THREE.Mesh(geometry,material);m.name=name;m.position.set(...position);m.rotation.set(...rotation);m.renderOrder=8;
+  m.castShadow=material instanceof THREE.MeshStandardMaterial&&material.opacity>.98;m.receiveShadow=m.castShadow;
   parent.add(m);return m;
 }
 function labelTexture(resources:Disposable[],title:string,subtitle:string,accent='#efb66a'){
@@ -271,22 +272,6 @@ function labelTexture(resources:Disposable[],title:string,subtitle:string,accent
   ctx.fillText(title,24,65);ctx.fillStyle=accent;ctx.font='23px Arial,sans-serif';ctx.fillText(subtitle,24,110);
   const tex=use(resources,new THREE.CanvasTexture(c));tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;return tex;
 }
-function surfaceMap(resources:Disposable[],kind:'timber'|'cladding'|'glass'){
-  const w=128,h=128,data=new Uint8Array(w*h*4);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const u=x/w,v=y/h,noise=hash(x,y,28);
-    let value:number;
-    if(kind==='timber')value=.78+.10*Math.sin(u*85+Math.sin(v*9)*.7)+.036*Math.sin(u*271+v*11)+noise*.085;
-    else if(kind==='cladding')value=.88+noise*.095+.02*Math.sin(u*38+v*29);
-    else value=.62+.28*(1-v)+.10*Math.exp(-Math.pow((u-.16-v*.21)/.035,2));
-    const i=(y*w+x)*4,b=Math.round(clamp(value)*255);
-    data[i]=data[i+1]=data[i+2]=b;data[i+3]=255;
-  }
-  const t=use(resources,new THREE.DataTexture(data,w,h,THREE.RGBAFormat));
-  t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.needsUpdate=true;
-  return t;
-}
-
 const HABITAT_BODY_X=4.35,HABITAT_BODY_Z=2.85;
 const DECK_LEFT=-5.3,DECK_RIGHT=8.8, DECK_BACK=-3.80, DECK_FRONT=4.80;
 const DECK_HALF=(DECK_RIGHT-DECK_LEFT)/2,DECK_CENTER=(DECK_RIGHT+DECK_LEFT)/2;
@@ -303,6 +288,7 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   group.position.set(x,ground,z);
   const boxes=new StaticHardware(group,use(resources,new THREE.BoxGeometry(1,1,1)));
   const rods=new StaticHardware(group,use(resources,new THREE.CylinderGeometry(1,1,1,7,1)));
+  const soft=new StaticHardware(group,use(resources,options.softwareGl?new THREE.BoxGeometry(1,1,1):new RoundedBoxGeometry(1,1,1,1,.09)));
   const mat=(name:string,color:number,roughness=.85,metalness=0)=>{
     const m=use(resources,shadedMaterial(color,roughness,metalness));m.name=name;return m;
   };
@@ -318,7 +304,10 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   const accent=mat('coral-enamel',0xd77976,.75,.02);
   const glass=mat('solar-control-glazing',0x9cbeb7,.28,.02);
   glass.opacity=.19;glass.depthWrite=false;glass.side=THREE.DoubleSide;
-  timber.map=timberDark.map=surfaceMap(resources,'timber');walls.map=surfaceMap(resources,'cladding');
+  const surfaces=use(resources,createArchitectureMaterials(options.softwareGl));
+  surfaces.apply(timber,'timber');surfaces.apply(timberDark,'timber');surfaces.apply(walls,'plaster');
+  surfaces.apply(concrete,'masonry');surfaces.apply(slate,'slate');surfaces.apply(steel,'metal');
+  surfaces.apply(metal,'metal');surfaces.apply(blue,'solar');
   glass.emissive=new THREE.Color(0xf4ba8e);glass.emissiveIntensity=.03;
   const lamp=mat('amber-paper-lamps',0xffe4ad,.65);lamp.emissive=new THREE.Color(0xf8ad6c);lamp.emissiveIntensity=.8;
   const slateLight=mat('roof-fine-ribs',0x515562,.75,.03);
@@ -362,6 +351,15 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   for(let i=0;i<5;i++)boxes.box(steel,[4.35,deck+2.15,-2.8+i*1.4],[.11,4.30,.095]);
   boxes.box(steel,[4.35,deck+3.65,0],[.12,.115,5.7]);
   boxes.box(steel,[4.35,deck+.16,0],[.14,.15,5.7]);
+  // Framed glazing with copper pressure plates and substantial oak window seat.
+  for(let i=0;i<5;i++){
+    const zz=-2.8+i*1.4;
+    boxes.box(metal,[4.415,deck+2.15,zz],[.025,4.22,.035]);
+    for(const yy of [.40,1.80,3.54])boxes.box(rubber,[4.43,deck+yy,zz],[.025,.043,.055]);
+  }
+  boxes.box(timber,[4.16,deck+.19,0],[.35,.10,5.60]);
+  boxes.box(metal,[4.43,deck+3.65,0],[.025,.045,5.67]);
+  boxes.box(metal,[4.43,deck+.16,0],[.025,.045,5.67]);
   for(let i=0;i<2;i++){
     const xx=1.83+i*1.62;
     pane('panorama-south-glass',[xx,deck+1.62,2.85],[1.5,2.98,.045]);
@@ -402,11 +400,21 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
     const zz=-3.53+i*.54;
     boxes.box(slateLight,[-.028,roofMid+.115,zz],[roofSpan-.18,.025,.035],[0,0,slopeAngle]);
   }
+  // Copper gutter and drainage detail, flush with architecture.
+  for(const side of [-1,1]){
+    rods.rod(metal,[-5.31,roofMid-5.31*roofSlope-.15,side*3.88],[5.31,roofMid+5.31*roofSlope-.15,side*3.88],.066);
+    rods.rod(metal,[-4.38,deck+.13,side*2.86],[-4.38,roofY(-4.38)-.14,side*2.86],.046);
+    rods.rod(metal,[-4.38,roofY(-4.38)-.14,side*2.86],[-4.88,roofY(-4.38)-.05,side*3.72],.046);
+  }
+  for(let j=0;j<7;j++){
+    const zz=-2.70+j*.90;
+    boxes.box(timberDark,[0,roofMid-.31,zz],[8.55,.14,.14],[0,0,slopeAngle]);
+  }
   // Human-scale interior: paper pendants, wrap-around lounge, dining/work surface, bookcase.
   boxes.box(timberDark,[-1.0,deck+.035,-.5],[5.65,.07,4.2]);
   boxes.box(walls,[-3.42,deck+.45,-.50],[1.24,.42,3.22]);
   boxes.box(timber,[-3.95,deck+.81,-.50],[.22,.91,3.22]);
-  for(const zz of [-1.62,-.55,.52])boxes.box(accent,[-3.40,deck+.70,zz],[.98,.16,.95]);
+  for(const zz of [-1.62,-.55,.52])soft.box(accent,[-3.40,deck+.70,zz],[.98,.16,.95]);
   boxes.box(timber,[.05,deck+.77,-1.55],[2.24,.12,1.03]);
   for(const xx of [-.85,.95])for(const zz of [-1.91,-1.20])boxes.box(steel,[xx,deck+.37,zz],[.078,.74,.078]);
   boxes.box(walls,[-2.23,deck+1.12,-2.62],[2.8,2.18,.42]);
@@ -423,13 +431,24 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   // A lived-in galley and reading corner: original alpine stationery,
   // ceramic cups, enamel kettle, tactile woven floor and warm interior lights.
   const woven=mat('woven-sand-rug',0xc6ab85,.98),wovenDark=mat('woven-ink-stripe',0x5f6764,.98);
+  surfaces.apply(woven,'weave');surfaces.apply(wovenDark,'weave');
   boxes.box(woven,[.52,deck+.082,.50],[2.85,.018,2.35]);
   for(const zz of [-.58,-.39,1.38,1.57])boxes.box(wovenDark,[.52,deck+.094,zz],[2.76,.012,.052]);
   for(const xx of [-.76,1.8])boxes.box(wovenDark,[xx,deck+.094,.50],[.055,.012,2.24]);
+  const cushion=surfaces.apply(mat('upholstered-coral-linen',0xd58b82,.97),'weave');
+  for(const zz of [-1.62,-.55,.52]){
+    soft.box(cushion,[-3.52,deck+.91,zz],[.18,.45,.88],[0,0,-.12]);
+    boxes.box(woven,[-3.44,deck+.797,zz],[.85,.024,.045]);
+  }
   const kitchenX=2.82,kitchenZ=-2.49;
   boxes.box(timber,[kitchenX,deck+.47,kitchenZ],[2.25,.88,.62]);
   boxes.box(walls,[kitchenX,deck+.96,kitchenZ],[2.34,.10,.68]);
   for(let j=0;j<3;j++){const xx=kitchenX-.73+j*.73;boxes.box(timberDark,[xx,deck+.48,kitchenZ+.325],[.69,.78,.04]);boxes.box(metal,[xx,deck+.79,kitchenZ+.356],[.24,.036,.035]);}
+  for(let j=0;j<3;j++){
+    const xx=kitchenX-.73+j*.73;
+    for(const side of [-1,1])boxes.box(metal,[xx+side*.305,deck+.48,kitchenZ+.351],[.025,.73,.021]);
+    for(const yy of [.14,.82])boxes.box(timber,[xx,deck+yy,kitchenZ+.35],[.64,.035,.023]);
+  }
   boxes.box(rubber,[kitchenX-.65,deck+1.027,kitchenZ],[.55,.032,.47]);boxes.box(metal,[kitchenX+.48,deck+1.04,kitchenZ],[.45,.044,.35]);
   rods.rod(metal,[kitchenX+.48,deck+1.055,kitchenZ-.05],[kitchenX+.48,deck+1.24,kitchenZ-.05],.027);
   rods.rod(metal,[kitchenX+.48,deck+1.24,kitchenZ-.05],[kitchenX+.48,deck+1.24,kitchenZ+.13],.027);
@@ -453,8 +472,8 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   rods.rod(steel,[lampStemX,deck+.04,lampStemZ],[lampStemX,deck+1.47,lampStemZ],.024);
   addMesh(group,'summit-reading-lantern',use(resources,new THREE.ConeGeometry(.18,.23,10,1,true)),lamp,[lampStemX,deck+1.47,lampStemZ],[Math.PI,0,0]);
   // Cushions and outdoor low side table enrich the terrace without crowding it.
-  boxes.box(woven,[-3.42,deck+.94,-.91],[.35,.39,.16],[0,0,.22]);
-  boxes.box(wovenDark,[-3.41,deck+.94,.28],[.37,.39,.15],[0,0,-.18]);
+  soft.box(woven,[-3.42,deck+.94,-.91],[.35,.39,.16],[0,0,.22]);
+  soft.box(wovenDark,[-3.41,deck+.94,.28],[.37,.39,.15],[0,0,-.18]);
   boxes.box(timber,[7.31,deck+.46,.13],[.58,.09,.62]);
   for(const xx of [7.12,7.50])for(const zz of [-.07,.33])boxes.box(steel,[xx,deck+.22,zz],[.055,.44,.055]);
   addMesh(group,'terrace-lantern',use(resources,new THREE.CylinderGeometry(.11,.12,.25,10)),lamp,[7.31,deck+.65,.13]);
@@ -537,7 +556,7 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   const tx=7.5,tz=11.8,ty=options.sample(x+tx,z+tz).height-ground;
   rods.rod(metal,[tx,ty,tz],[tx,ty+1.05,tz],.034);
   boxes.box(accent,[tx,ty+.89,tz],[.28,.28,.045]);
-  boxes.flush('habitat-batched-hardware');rods.flush('habitat-batched-structure');
+  soft.flush('habitat-soft-furnishings');boxes.flush('habitat-batched-hardware');rods.flush('habitat-batched-structure');
   return {group,deckY,windows:glass,panes,snow,wet};
 }
 
@@ -652,21 +671,24 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const habitat=buildHabitat(options,hx,hz,resources);group.add(habitat.group);
   const stations=buildEarthStationModels(options,group);
   const canopyWind={value:0},canopyTime={value:0},canopyWet={value:0},canopySnow={value:0};
-  const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet,canopySnow));
+  const material=use(resources,vertexMaterial()),plantTexture=vegetationTexture(resources),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet,canopySnow,plantTexture));
   // Geometry detail only for the near field; silhouettes preserve distant forest
   // density without re-creating trees as individual objects.
-  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,false,software),foliageMaterial,software?220:390);
+  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,false,software),foliageMaterial,software?150:260);
   const pineFar=makePool(group,resources,'alpine-pine-distant-instanced',createPineGeometry(27,true),foliageMaterial,software?510:1180);
-  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,false,software),foliageMaterial,software?130:260);
+  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,false,software),foliageMaterial,software?90:170);
   const decidFar=makePool(group,resources,'alpine-deciduous-distant-instanced',createDeciduousGeometry(91,true),foliageMaterial,software?290:600);
   const rock=makePool(group,resources,'terrain-granite-boulders-instanced',createAlpineBoulderGeometry(221),material,software?175:390);
   const shrub=makePool(group,resources,'terrain-alpine-shrubs-instanced',createShrubGeometry(182),foliageMaterial,software?140:320);
-  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xf4ce56),material,software?100:220);
-  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xb87fce),material,software?100:220);
-  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xf9eecf),material,software?100:220);
+  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xf4ce56,software),foliageMaterial,software?100:220);
+  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xb87fce,software),foliageMaterial,software?100:220);
+  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xf9eecf,software),foliageMaterial,software?100:220);
   const pineHorizon=makePool(group,resources,'valley-pine-horizon-instanced',horizonTreeGeometry(true),material,software?640:1600);
   const decidHorizon=makePool(group,resources,'valley-deciduous-horizon-instanced',horizonTreeGeometry(false),material,software?420:1050);
-  const pools=[pineNear,pineFar,decidNear,decidFar,rock,shrub,flowerA,flowerB,flowerC,pineHorizon,decidHorizon];
+  const pineVariant=makePool(group,resources,'alpine-pine-spreading-variant',createPineGeometry(71,false,software),foliageMaterial,software?90:160);
+  const broadleafVariant=makePool(group,resources,'alpine-birch-pale-bark-variant',createDeciduousGeometry(122,false,software),foliageMaterial,software?55:105);
+  const ferns=makePool(group,resources,'meadow-fern-fronds-instanced',fernGeometry(182,software),foliageMaterial,software?92:180);
+  const pools=[pineNear,pineFar,decidNear,decidFar,rock,shrub,flowerA,flowerB,flowerC,pineHorizon,decidHorizon,pineVariant,broadleafVariant,ferns];
   const occlusion=createContactOcclusion(group,resources,software?180:420);
   const shadowDummy=new THREE.Object3D(),shadowNormal=new THREE.Vector3(),worldUp=new THREE.Vector3(0,1,0);
   let shadowCount=0;
@@ -676,7 +698,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const horizonRadius=software?380:520,horizonCell=software?14:12.5;
   const rockRadius=software?59:91,flowerRadius=software?24:38;
   // Bounded array of collider x,z,r triples; queries allocate no objects.
-  const colliders=new Float32Array((capacities.slice(0,5).reduce((a,b)=>a+b,0))*3);
+  const colliders=new Float32Array((capacities.slice(0,5).reduce((a,b)=>a+b,0)+capacities[11]+capacities[12])*3);
   let nCollider=0,snapX=NaN,snapZ=NaN,disposed=false;
   let vegetationDetail:EarthDetail='high',shadowsEnabled=true;
   const snapCell=13.5;
@@ -704,15 +726,15 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     const i=counts[idx];if(i>=capacities[idx])return false;
     dummy.position.set(x-snapX,y,z-snapZ);dummy.scale.set(sx,sy,sz);dummy.rotation.set(0,rotation,0);dummy.updateMatrix();
     const mesh=pools[idx];mesh.setMatrixAt(i,dummy.matrix);
-    if(idx<4)tint.setRGB(.80+variation*.18,.88+variation*.13,.79+variation*.13);
+    if(idx<4||idx===11||idx===12)tint.setRGB(.80+variation*.18,.88+variation*.13,.79+variation*.13);
     else tint.setRGB(.85+variation*.16,.89+variation*.12,.80+variation*.16);
     mesh.setColorAt(i,tint);counts[idx]++;
-    if(idx<4){
+    if(idx<4||idx===11||idx===12){
       // Dense base occlusion below trunk; wider, faint crown footprint.
       addShadow(x,z,Math.max(.48,sx*.22),Math.max(.42,sz*.19),.37);
-      if(idx===0||idx===2)addShadow(x,z,Math.max(.20,sx*.065),Math.max(.19,sz*.065),.34);
+      if(idx===0||idx===2||idx===11||idx===12)addShadow(x,z,Math.max(.20,sx*.065),Math.max(.19,sz*.065),.34);
     }else if(idx===4)addShadow(x,z,Math.max(.16,sx*.98),Math.max(.15,sz*.88),.45);
-    else if(idx===5)addShadow(x,z,sx*.57,sz*.50,.25);
+    else if(idx===5||idx===13)addShadow(x,z,sx*.57,sz*.50,.25);
     return true;
   }
   function rebuild(cx:number,cz:number){
@@ -743,7 +765,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
       const dist=Math.hypot(t.x-centerX,t.z-centerZ);
       const near=dist<nearRadius;
       if((pass===0)!==near||dist>farRadius)continue;
-      const idx=t.species===0?(near?0:1):(near?2:3),stretch=.92+t.color*.14;
+      const idx=t.species===0?(near?(t.color>.63?11:0):1):(near?(t.color>.62?12:2):3),stretch=.89+t.color*.20;
       if(put(idx,t.x,t.height,t.z,t.scale*stretch,t.scale,t.scale*(1.06-t.color*.15),t.rotation,t.color))
         addCollider(t.x,t.z,t.radius);
     }
@@ -775,7 +797,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
         if(put(4,x,s.height-.11*scale,z,scale,scale*(.66+hash(cx,cz,76)*.57),scale*(.78+hash(cx,cz,77)*.24),hash(cx,cz,78)*TAU,r)&&scale>.44)addCollider(x,z,scale*.72+.19);
       }else if(r>.66-s.forest*.25&&s.forest>.11&&s.snow<.40&&hash(cx,cz,83)<density){
         const scale=.65+hash(cx,cz,81)*.55;
-        put(5,x,s.height-.04,z,scale,scale,scale,hash(cx,cz,82)*TAU,r);
+        put(hash(cx,cz,84)>.48?13:5,x,s.height-.04,z,scale,scale,scale,hash(cx,cz,82)*TAU,r);
       }
     }
     // Small flowers only in clear, dry alpine meadow. Existing grass/particle

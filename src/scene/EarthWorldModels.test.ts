@@ -118,6 +118,6 @@ test('science access ramp is continuously walkable, visible, and excludes real e
   assert.equal(fx.isBlocked(station.x+.99,station.z+4.18),true);
   assert.ok(fx.group.getObjectByName('science-wind-banner'));
   const roof=fx.group.getObjectByName('science-architecture-science-roof') as THREE.InstancedMesh;
-  assert.equal((roof.material as THREE.Material).customProgramCacheKey(),'earth-roof-weather-v1');
+  assert.match((roof.material as THREE.Material).customProgramCacheKey(),/architecture-metric-v1.*earth-roof-weather-v1/);
   fx.dispose();
 });

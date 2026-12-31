@@ -1,6 +1,8 @@
 /** Terrain-anchored, walkable and batched architecture for the alpine expedition. */
 import * as THREE from 'three';
+import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {EARTH_HABITAT_X,EARTH_HABITAT_Z,EARTH_LANDMARKS} from './earthTerrain';
+import {createArchitectureMaterials} from './EarthArchitectureMaterials';
 import type {EarthWorldModelOptions} from './EarthWorldModels';
 
 export type EarthStationId='camp'|'lodge'|'science'|'ridge';
@@ -36,7 +38,9 @@ function material(r:D[],name:string,color:number,roughness=.86,metalness=0){
 /** Slope-aware weathering on original roof materials. Snow collects on
  * upward-facing surfaces; vertical fascia remains visible. No extra geometry. */
 export function roofWeather(mat:THREE.MeshStandardMaterial,snow:{value:number},wet:{value:number}){
-  mat.onBeforeCompile=shader=>{
+  const previous=mat.onBeforeCompile,previousKey=mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile=(shader,renderer)=>{
+    previous.call(mat,shader,renderer);
     shader.uniforms.uRoofSnow=snow;shader.uniforms.uRoofWet=wet;
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying float vRoofUp; varying vec3 vRoofLocal;')
       .replace('#include <begin_vertex>',`#include <begin_vertex>
@@ -52,17 +56,7 @@ export function roofWeather(mat:THREE.MeshStandardMaterial,snow:{value:number},w
         diffuseColor.rgb*=mix(1.0,.72,uRoofWet*(1.0-layer));
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.87,.86),layer*.88);`);
   };
-  mat.customProgramCacheKey=()=> 'earth-roof-weather-v1';return mat;
-}
-function texture(r:D[],kind:'wood'|'stone'|'metal'){
-  const side=128,p=new Uint8Array(side*side*4);
-  for(let y=0;y<side;y++)for(let x=0;x<side;x++){
-    const noise=((Math.imul(x+55,374761393)^Math.imul(y+8,668265263))>>>0)%171/171;
-    const v=kind==='wood'?.78+.10*Math.sin(x*.68+Math.sin(y*.12)*.9)+.06*Math.sin(x*2.61+y*.07)+noise*.09:
-      kind==='stone'?.77+noise*.18+.034*Math.sin(x*.19+y*.39):.88+noise*.075+.018*Math.sin(x*.15);
-    const i=(y*side+x)*4,c=Math.round(Math.max(0,Math.min(1,v))*255);p[i]=p[i+1]=p[i+2]=c;p[i+3]=255;
-  }
-  const t=use(r,new THREE.DataTexture(p,side,side,THREE.RGBAFormat));t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.needsUpdate=true;return t;
+  mat.customProgramCacheKey=()=> previousKey()+'-earth-roof-weather-v1';return mat;
 }
 class Batch {
   readonly map=new Map<THREE.Material,THREE.Matrix4[]>();
@@ -78,7 +72,7 @@ class Batch {
   }
   private put(m:THREE.Material){let a=this.map.get(m);if(!a)this.map.set(m,a=[]);a.push(this.o.matrix.clone());}
   flush(prefix:string){
-    for(const [mat,arr] of this.map){const m=new THREE.InstancedMesh(this.geo,mat,arr.length);m.name=prefix+'-'+mat.name;arr.forEach((x,i)=>m.setMatrixAt(i,x));m.instanceMatrix.needsUpdate=true;m.computeBoundingSphere();m.renderOrder=8;this.root.add(m);}
+    for(const [mat,arr] of this.map){const m=new THREE.InstancedMesh(this.geo,mat,arr.length);m.name=prefix+'-'+mat.name;arr.forEach((x,i)=>m.setMatrixAt(i,x));m.instanceMatrix.needsUpdate=true;m.computeBoundingSphere();m.renderOrder=8;m.castShadow=true;m.receiveShadow=true;this.root.add(m);}
   }
 }
 function sign(r:D[],title:string,sub:string,color:string){
@@ -91,7 +85,7 @@ function sign(r:D[],title:string,sub:string,color:string){
   const t=use(r,new THREE.CanvasTexture(c));t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 }
 function mesh(r:D[],root:THREE.Group,name:string,g:THREE.BufferGeometry,m:THREE.Material,p:V,rot:V=[0,0,0]){
-  const o=new THREE.Mesh(use(r,g),m);o.name=name;o.position.set(...p);o.rotation.set(...rot);o.renderOrder=8;root.add(o);return o;
+  const o=new THREE.Mesh(use(r,g),m);o.name=name;o.position.set(...p);o.rotation.set(...rot);o.renderOrder=8;o.castShadow=m instanceof THREE.MeshStandardMaterial&&m.opacity>.98;o.receiveShadow=o.castShadow;root.add(o);return o;
 }
 export interface StationModels {
   update(x:number,z:number,light:number,time?:number,wind?:number,snowCover?:number,wet?:number):void;isBlocked(x:number,z:number):boolean;
@@ -104,32 +98,35 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
   const resources:D[]=[],records:{station:EarthStation;root:THREE.Group;interior:THREE.Group;shape:Shape;ground:number;rects:Rect[];lamps:THREE.MeshStandardMaterial[];glass:THREE.MeshStandardMaterial;banner:THREE.Mesh;bannerTime:{value:number};bannerWind:{value:number};flame?:THREE.Group}[]=[];
   const boxGeo=use(resources,new THREE.BoxGeometry(1,1,1)),rodGeo=use(resources,new THREE.CylinderGeometry(1,1,1,8));
   const stationSnow={value:0},stationWet={value:0};
-  const woodMap=texture(resources,'wood'),stoneMap=texture(resources,'stone'),metalMap=texture(resources,'metal');
+  const surfaces=use(resources,createArchitectureMaterials(options.softwareGl));
   const black=material(resources,'matte-ink-hardware',0x37464b,.74,.12);
   const steel=material(resources,'weathered-steel',0xabb9ac,.62,.25);
   const white=material(resources,'ivory-plaster',0xe7d8b9,.95);
-  const stone=material(resources,'stone-foundation',0x9d9b87,.98);stone.map=stoneMap;
-  const blue=material(resources,'solar-cell-blue',0x426276,.48,.16);blue.map=metalMap;
-  const darkWood=material(resources,'warm-dark-timber',0x735446,.91);darkWood.map=woodMap;
-  const lightWood=material(resources,'oiled-deck-boards',0xc8a17b,.90);lightWood.map=woodMap;
-  const matCloth=material(resources,'textile-olive',0x697f72,.97);
+  const stone=surfaces.apply(material(resources,'stone-foundation',0xb9b6a6,.98),'masonry');
+  const blue=surfaces.apply(material(resources,'solar-cell-blue',0x426276,.60,.16),'solar');
+  const darkWood=surfaces.apply(material(resources,'warm-dark-timber',0x8b6650,.91),'timber');
+  const lightWood=surfaces.apply(material(resources,'oiled-deck-boards',0xd9b590,.90),'timber');
+  const matCloth=surfaces.apply(material(resources,'textile-olive',0x829987,.97),'weave');
+  surfaces.apply(white,'plaster');surfaces.apply(steel,'metal');surfaces.apply(black,'metal');
+  const metalTrim=material(resources,'brass-millwork',0xd6b988,.58,.3);
   const pottery=material(resources,'coral-ceramic',0xc9796f,.93);
   const foliage=material(resources,'planter-leaf-sage',0x56815f,.93),blossom=material(resources,'planter-alpine-blooms',0xd9968a,.95);
   const screen=material(resources,'instrument-screen',0x274b58,.45);screen.emissive=new THREE.Color(0x4fa1a2);screen.emissiveIntensity=.28;
   const leafGeo=use(resources,new THREE.IcosahedronGeometry(1,0));
+  const roundedGeo=use(resources,options.softwareGl?new THREE.BoxGeometry(1,1,1):new RoundedBoxGeometry(1,1,1,1,.09));
   const cube=new THREE.BoxGeometry(1,1,1);
   use(resources,cube);
   for(const station of EARTH_STATIONS.slice(1)){
     const id=station.id as keyof typeof LAYOUTS,l=LAYOUTS[id],ground=options.sample(station.x,station.z).height,y=l.lift;
     const root=new THREE.Group();root.name='earth-station-'+id;root.position.set(station.x,ground,station.z);parent.add(root);
     const interior=new THREE.Group();interior.name=id+'-interior';root.add(interior);
-    const b=new Batch(boxGeo,root),r=new Batch(rodGeo,root),ib=new Batch(boxGeo,interior),ir=new Batch(rodGeo,interior),plants=new Batch(leafGeo,root);
+    const b=new Batch(boxGeo,root),r=new Batch(rodGeo,root),ib=new Batch(boxGeo,interior),ir=new Batch(rodGeo,interior),plants=new Batch(leafGeo,root),soft=new Batch(roundedGeo,interior);
     const rects:Rect[]=[];
     const collision=(cx:number,cz:number,rx:number,rz:number)=>rects.push([cx,cz,rx+.075,rz+.075]);
     const wall=material(resources,id+'-wall-cladding',id==='lodge'?0xb18a63:id==='science'?0xd9d6bd:0xc9bba4,.9);
-    wall.map=id==='lodge'?woodMap:stoneMap;
+    surfaces.apply(wall,id==='lodge'?'timber':id==='science'?'plaster':'masonry');
     const roof=material(resources,id+'-roof',id==='lodge'?0x4c4b43:id==='science'?0x496d72:0x364352,.77,.08);
-    roof.map=metalMap;roofWeather(roof,stationSnow,stationWet);
+    surfaces.apply(roof,id==='lodge'?'slate':'metal');roofWeather(roof,stationSnow,stationWet);
     const accent=material(resources,id+'-enamel',id==='lodge'?0xc76c55:id==='science'?0x529d9d:0xa78d71,.72);
     const lamp=material(resources,id+'-warm-lanterns',0xffe8ad,.67);lamp.emissive=new THREE.Color(0xffbf79);lamp.emissiveIntensity=.48;
     const glass=material(resources,id+'-window-glass',0x9ec6be,.29,.07);glass.opacity=.19;glass.depthWrite=false;glass.side=THREE.DoubleSide;glass.emissive=new THREE.Color(0xffc38a);glass.emissiveIntensity=.025;
@@ -215,6 +212,30 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     b.box(matCloth,[0,y+.023,Z+.68],[1.42,.027,.64]);
     for(let j=0;j<6;j++)b.box(darkWood,[-.57+j*.228,y+.039,Z+.68],[.028,.010,.56]);
     b.box(black,[0,y+2.24,Z+.31],[.84,.082,.20]);b.box(lamp,[0,y+2.215,Z+.30],[.68,.038,.15]);
+    // Millwork: deep exterior sills, painted reveal strips and lintels.
+    // All are shallow wall attachments; the doorway and collision stay clear.
+    for(const side of [-1,1]){
+      b.box(darkWood,[side*(X+.08),y+sill-.035,0],[.24,.11,Z*2+.025]);
+      b.box(white,[side*(X+.075),y+sill+windowH+.06,0],[.22,.095,Z*2]);
+      b.box(darkWood,[side*(X+0.075),y+.13,0],[.11,.20,Z*2]);
+      const cx=side*(door+(X-door)*.5);
+      b.box(darkWood,[cx,y+sill-.035,Z+.11],[X-door-.12,.105,.24]);
+      b.box(white,[cx,y+sill+windowH+.06,Z+.08],[X-door-.08,.10,.21]);
+      for(const zz of [-Z+.09,Z-.09])b.box(accent,[side*(X+.04),y+H*.5,zz],[.15,H,.13]);
+      for(const h of [y+.22,y+H-.19])b.box(steel,[side*(X+.10),h,Z-.12],[.035,.12,.12]);
+      for(const edge of [side*(X-.14),side*(door+.14)]){
+        b.box(darkWood,[edge,y+1.46,Z-.08],[.075,1.34,.06]);
+        b.box(metalTrim,[edge,y+1.46,Z-.119],[.025,.90,.023]);
+      }
+      // Downspouts and elbow joinery stay flush to the front corners.
+      r.rod(steel,[side*(X+.18),y+.08,Z+.15],[side*(X+.18),y+H+.05,Z+.15],.038);
+      r.rod(steel,[side*(X+.18),y+H+.05,Z+.15],[side*(X+.18),y+H+.17,Z+.36],.043);
+    }
+    // Rafters beneath the overhang and visible timber ceiling ribs.
+    for(let j=0;j<7;j++){
+      const zz=-Z+j*Z/3;
+      ib.box(darkWood,[0,y+H-.06,zz],[X*2-.14,.14,.12]);
+    }
     // Roofs have distinct silhouettes and standing seams.
     if(id==='lodge'){
       for(const side of [-1,1])for(let j=1;j<5;j++){const yy=y+.14+j*.14;b.box(darkWood,[side*X,yy,0],[.025,.022,Z*2-.10]);b.box(darkWood,[side*(door+(X-door)/2),yy,Z+.091],[X-door-.10,.022,.022]);}
@@ -226,6 +247,13 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       const shape=new THREE.Shape();shape.moveTo(-X,0);shape.lineTo(X,0);shape.lineTo(0,rise);shape.closePath();
       wall.side=THREE.DoubleSide;
       for(const zz of [-Z,Z])mesh(resources,root,'lodge-gable',new THREE.ShapeGeometry(shape),wall,[0,y+H,zz]);
+      for(const zz of [-Z-.01,Z+.01]){
+        for(const side of [-1,1])r.rod(darkWood,[side*X,y+H+.015,zz],[0,y+H+rise,zz],.085);
+        r.rod(darkWood,[-X,y+H+.05,zz],[X,y+H+.05,zz],.074);
+        r.rod(darkWood,[0,y+H+.06,zz],[0,y+H+rise-.07,zz],.062);
+      }
+      r.rod(steel,[0,y+H+rise+.12,-Z-.65],[0,y+H+rise+.12,Z+.65],.075);
+      for(const side of [-1,1])r.rod(steel,[side*(X+.48),y+H-.04,-Z-.64],[side*(X+.48),y+H-.04,Z+.64],.074);
       // Masonry chimney with warm glowing firebox inside. Compact and not climbable.
       b.box(stone,[-2.95,y+H+1.0,-1.77],[.87,2.65,.94]);b.box(black,[-2.95,y+H+2.35,-1.77],[1.05,.13,1.12]);
     }else if(id==='science'){
@@ -256,6 +284,9 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     };
     if(id==='lodge'){
       ib.box(stone,[-2.95,y+.74,-2.42],[1.48,1.48,.66]);ib.box(black,[-2.95,y+.46,-2.05],[.92,.66,.06]);
+      ib.box(steel,[-2.95,y+.89,-2.015],[1.24,.085,.11]);
+      ib.box(lightWood,[-2.95,y+1.48,-2.31],[1.60,.11,.82]);
+      for(const xx of [-3.46,-2.44])ib.box(darkWood,[xx,y+.46,-2.005],[.065,.70,.08]);
       ib.box(lamp,[-2.95,y+.25,-2.00],[.61,.13,.055]);
       for(let k=0;k<4;k++)ib.box(darkWood,[-3.23+k*.18,y+.28,-1.97],[.26,.10,.12],[0,0,k*.23]);collision(-2.95,-2.38,.8,.41);
       table(.15,-1.65,2.12,.85);
@@ -269,7 +300,7 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       for(const zz of [-.08,1.32]){ib.box(accent,[-2.9,y+.68,zz],[.80,.10,.52]);ib.box(white,[-2.90,y+.76,zz-.06],[.65,.07,.35]);}
 
       for(const xx of [-2.90,2.88]){
-        ib.box(darkWood,[xx,y+.34,.55],[.82,.29,2.08]);ib.box(matCloth,[xx,y+.54,.55],[.82,.25,2.02]);ib.box(white,[xx,y+.70,-.15],[.69,.11,.42]);collision(xx,.55,.43,1.04);
+        ib.box(darkWood,[xx,y+.34,.55],[.82,.29,2.08]);soft.box(matCloth,[xx,y+.54,.55],[.82,.25,2.02]);soft.box(white,[xx,y+.70,-.15],[.69,.11,.42]);soft.box(accent,[xx,y+.686,.93],[.84,.10,1.06]);for(let j=0;j<5;j++)ib.box(matCloth,[xx,y+.741,.53+j*.19],[.78,.018,.058]);collision(xx,.55,.43,1.04);
       }
       shelf(2.5,-2.72,1.68,.44);
       // Porch woodpile and camp bench.
@@ -357,14 +388,15 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     }
     const captions={lodge:['CASA DO GUARDA','REFÚGIO • DESCANSO','#e9aa86'],science:['ESTAÇÃO DA LAGOA','PESQUISA • AMOSTRAS','#8ccbc3'],ridge:['OBSERVATÓRIO','CÉU • MIRANTE','#e5bc88']} as const;
     const [title,sub,tint]=captions[id],tex=sign(resources,title,sub,tint);
-    b.box(black,[0,y+2.47,Z+.12],[2.68,.47,.09]);
-    if(tex){const signMaterial=use(resources,new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:true,depthTest:true}));mesh(resources,root,id+'-entry-sign',new THREE.PlaneGeometry(2.64,.44),signMaterial,[0,y+2.47,Z+.172]);}
+    const signY=id==='lodge'?y+2.47:y+H+(id==='science'?.23:.10),signFront=id==='lodge'?Z+.12:Z+.63;
+    b.box(black,[0,signY,signFront],[2.68,.47,.09]);
+    if(tex){const signMaterial=use(resources,new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:true,depthTest:true}));mesh(resources,root,id+'-entry-sign',new THREE.PlaneGeometry(2.64,.44),signMaterial,[0,signY,signFront+.052]);}
     // Trailhead post stands beside the approach, never blocks the walking line.
     const signX=1.68,signZ=l.end+.14,sy=options.sample(station.x+signX,station.z+signZ).height-ground;
     r.rod(black,[signX,sy,signZ],[signX,sy+1.36,signZ],.046);b.box(roof,[signX,sy+1.17,signZ],[.94,.41,.09]);
     if(tex){const m=use(resources,new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:true}));mesh(resources,root,id+'-direction-marker',new THREE.PlaneGeometry(.91,.39),m,[signX,sy+1.17,signZ+.047]);}
     collision(signX,signZ,.08,.08);
-    plants.flush(id+'-planter-batches');b.flush(id+'-architecture');r.flush(id+'-metalwork');ib.flush(id+'-interior-furnishings');ir.flush(id+'-instruments');
+    soft.flush(id+'-soft-furnishings');plants.flush(id+'-planter-batches');b.flush(id+'-architecture');r.flush(id+'-metalwork');ib.flush(id+'-interior-furnishings');ir.flush(id+'-instruments');
     records.push({station,root,interior,shape:l,ground,rects,lamps:[lamp],glass,banner,bannerTime,bannerWind,flame});
   }
   return {

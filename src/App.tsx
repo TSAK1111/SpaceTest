@@ -3,7 +3,7 @@ import { createEarthScooterState,stepEarthScooter,canMountEarthScooter,findScoot
 import { EARTH_ITEMS, EARTH_INVENTORY_CAPACITY, readEarthInventory, saveEarthInventory, earthInventoryUsed, isEarthItemId, pickupEarthItem, useEarthItem, interactEarthStation, findEarthInteraction, type EarthActionResult, type EarthInteraction } from './scene/earthInventory';
 import { createEarthCollectables } from './scene/EarthCollectables';
 import { EARTH_STATIONS } from './scene/EarthStationModels';
-import { readEarthGraphics, saveEarthGraphics, withEarthGraphicsPreset, type EarthGraphicsSettings } from './utils/earthGraphics';
+import { readEarthGraphics, saveEarthGraphics, withEarthGraphicsPreset, getEarthRenderProfile, type EarthGraphicsSettings, type EarthRenderProfile } from './utils/earthGraphics';
 import { createEarthAvatar, type EarthAvatarState } from './scene/EarthAvatar';
 import { createEarthWeatherController, type EarthWeatherMode, type EarthWeatherPreset } from './scene/earthWeather';
 import { isEarthRainSheltered } from './scene/EarthWeatherFX';
@@ -26,6 +26,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -2102,6 +2103,10 @@ export default function App() {
     const glRendererStr = dbgExt ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL)) : '';
     const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(glRendererStr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Only Earth enables a bounded shadow map. Orbit, cinema and other worlds
+    // keep their existing lighting and GPU budget.
+    renderer.shadowMap.type=THREE.PCFShadowMap;
+    renderer.shadowMap.enabled=false;renderer.shadowMap.autoUpdate=true;
     renderer.setSize(window.innerWidth, window.innerHeight);
     let qualityScale = 1;
     let earthScale=1;
@@ -3217,6 +3222,7 @@ export default function App() {
     composer.addPass(gradingPass);
     const antialiasPass = new ShaderPass(FXAAShader);
     composer.addPass(antialiasPass);
+    let earthSmaaPass:SMAAPass|null=null;
     composerRef.current = composer;
     gradingPassRef.current = gradingPass;
 
@@ -3225,39 +3231,42 @@ export default function App() {
     const cinemaCaps=()=>({width:window.innerWidth,height:window.innerHeight,dpr:window.devicePixelRatio,software:isSoftwareGl,mobile:window.matchMedia('(pointer: coarse)').matches,maxTextureSize:renderer.capabilities.maxTextureSize,maxRenderbufferSize:Number(renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE))});
     cinemaSoftwareRef.current=isSoftwareGl;
     let lastCinemaActive=false,lastCinemaQuality=cinemaQualityRef.current;
-    let lastEarthActive=false,lastEarthQuality=earthGraphicsRef.current.quality,lastEarthAdaptive=earthGraphicsRef.current.adaptive;
+    let lastEarthActive=false,lastEarthQuality=earthGraphicsRef.current.quality,lastEarthAdaptive=earthGraphicsRef.current.adaptive,lastEarthShadows=earthGraphicsRef.current.shadows;
     const earthIsActive=()=>cameraModeRef.current==='SURFACE'&&selectedBodyIdRef.current==='earth'&&!cutsceneRef.current.active;
-    const effectiveEarthQuality=():GraphicsQuality=>{
-      const requested=earthGraphicsRef.current.quality;const mobile=window.matchMedia('(pointer: coarse)').matches;
-      return mobile&&requested==='ULTRA'?'HIGH':requested;
-    };
+    const halfFloatTargets=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
+    const getEarthCaps=()=>({...cinemaCaps(),memoryGB:(navigator as Navigator & {deviceMemory?:number}).deviceMemory,
+      maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),halfFloatTargets});
+    let earthRenderProfile:EarthRenderProfile=getEarthRenderProfile(earthGraphicsRef.current,getEarthCaps(),earthScale);
+    const effectiveEarthQuality=():GraphicsQuality=>earthRenderProfile.quality;
     const syncResolution = () => {
-      const w = Math.max(1, window.innerWidth);
-      const h = Math.max(1, window.innerHeight);
+      const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
       const cinema=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
       const profile=cinema?getCinematicQualityProfile(cinemaQualityRef.current,cinemaCaps(),cinemaScale):null;
       const earth=earthIsActive();
-      const quality=earth?effectiveEarthQuality():graphicsQualityRef.current;
-      let ratio=profile?.ratio??qualityPixelRatio(quality,window.devicePixelRatio,w,h,isSoftwareGl)*(earth?earthScale:qualityScale);
-      if(earth){
-        const mobile=window.matchMedia('(pointer: coarse)').matches;
-        const deviceBudget=isSoftwareGl?650000:mobile?2600000:8300000;
-        const maxSide=Math.min(renderer.capabilities.maxTextureSize,Number(renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE))||4096);
-        ratio=Math.min(ratio,Math.sqrt(deviceBudget/(w*h)),maxSide/Math.max(w,h));
-      }
-      const key=[w,h,ratio,cinema,earth,profile?.bloomSizeScale,quality].join(':');
-      if(key===lastResolutionKey)return;lastResolutionKey=key;
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(w, h);
-      composer.setPixelRatio(ratio);
-      composer.setSize(w, h);
-      gradingPass.uniforms.uResolution.value.set(canvas.width, canvas.height);
-      antialiasPass.uniforms.resolution.value.set(1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
-      antialiasPass.enabled = profile?profile.antialias:quality !== 'LOW' && !isSoftwareGl;
-      cinemaBloomBufferScaleRef.current=profile?.bloomSizeScale??1;
+      if(earth)earthRenderProfile=getEarthRenderProfile(earthGraphicsRef.current,getEarthCaps(),earthScale);
+      const quality=earth?earthRenderProfile.quality:graphicsQualityRef.current;
+      const ratio=earth?earthRenderProfile.ratio:profile?.ratio??qualityPixelRatio(quality,window.devicePixelRatio,w,h,isSoftwareGl)*qualityScale;
+      const shadowEnabled=earth&&earthRenderProfile.shadow.mapSize>0;
+      const wantSmaa=earth&&earthRenderProfile.antialias==='smaa';
+      const key=[w,h,ratio,cinema,earth,profile?.bloomSizeScale,quality,shadowEnabled,earth?earthRenderProfile.shadow.mapSize:0,wantSmaa].join(':');
+      if(key===lastResolutionKey)return;
+      lastResolutionKey=key;
+      renderer.shadowMap.enabled=shadowEnabled;
+      if(shadowEnabled)renderer.shadowMap.needsUpdate=true;
+      // SMAA processes linear HDR before the Earth grade, avoiding the blur
+      // of a single low-quality post-grade FXAA sample. Free its render
+      // targets when returning to the astronomical scene.
+      if(wantSmaa&&!earthSmaaPass){earthSmaaPass=new SMAAPass();composer.insertPass(earthSmaaPass,2);}
+      if(!wantSmaa&&earthSmaaPass){composer.removePass(earthSmaaPass);earthSmaaPass.dispose();earthSmaaPass=null;}
+      renderer.setPixelRatio(ratio);renderer.setSize(w,h);
+      composer.setPixelRatio(ratio);composer.setSize(w,h);
+      gradingPass.uniforms.uResolution.value.set(canvas.width,canvas.height);
+      antialiasPass.uniforms.resolution.value.set(1/Math.max(1,canvas.width),1/Math.max(1,canvas.height));
+      antialiasPass.enabled=earth?earthRenderProfile.antialias==='fxaa':profile?profile.antialias:quality!=='LOW'&&!isSoftwareGl;
+      const bloomScale=profile?.bloomSizeScale??(earth&&isSoftwareGl?.68:1);
+      cinemaBloomBufferScaleRef.current=bloomScale;
       if(profile&&cinemaTelemetryRef.current)cinemaTelemetryRef.current.textContent=`${canvas.width} × ${canvas.height}`;
-      if(profile)bloomPass.setSize(Math.max(1,Math.floor(canvas.width*profile.bloomSizeScale)),Math.max(1,Math.floor(canvas.height*profile.bloomSizeScale)));
-      else bloomPass.setSize(canvas.width,canvas.height);
+      bloomPass.setSize(Math.max(1,Math.floor(canvas.width*bloomScale)),Math.max(1,Math.floor(canvas.height*bloomScale)));
     };
     applyResolutionRef.current = () => { qualityScale = 1; syncResolution(); };
     const handleResize = () => {
@@ -3465,6 +3474,27 @@ export default function App() {
       }
     };
 
+    let earthGradeSnapshot:null|{
+      contrast:number;saturation:number;vignette:number;brightness:number;filterStrength:number;
+      filterColor:THREE.Vector3;bloomRadius:number;bloomThreshold:number
+    }=null;
+    let earthTextureStamp='';
+    const applyEarthTextureQuality=(root:THREE.Object3D)=>{
+      const seen=new Set<THREE.Texture>();const anisotropy=earthRenderProfile.anisotropy;
+      root.traverse(object=>{
+        const mesh=object as THREE.Mesh;
+        if(!mesh.isMesh)return;
+        const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+        for(const material of materials){
+          if(!(material instanceof THREE.MeshStandardMaterial))continue;
+          for(const texture of [material.map,material.normalMap,material.roughnessMap,material.bumpMap,material.metalnessMap,material.aoMap]){
+            if(!texture||seen.has(texture)||!texture.generateMipmaps)continue;
+            seen.add(texture);
+            if(texture.anisotropy!==anisotropy){texture.anisotropy=anisotropy;texture.needsUpdate=true;}
+          }
+        }
+      });
+    };
     const cataclysmPose = { x:0,y:0,z:0,fov:48 };
     const animate = () => {
       if (isDisposed) return;
@@ -3474,10 +3504,11 @@ export default function App() {
       const now = performance.now();
       const cinemaActive=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
       const earthActive=earthIsActive();
+      if(!earthActive)earthTextureStamp='';
       const simulationPaused=isPausedRef.current||(cinemaActive&&cinemaAutoPausedRef.current);
-      if(earthActive!==lastEarthActive||earthGraphicsRef.current.quality!==lastEarthQuality||earthGraphicsRef.current.adaptive!==lastEarthAdaptive){
+      if(earthActive!==lastEarthActive||earthGraphicsRef.current.quality!==lastEarthQuality||earthGraphicsRef.current.adaptive!==lastEarthAdaptive||earthGraphicsRef.current.shadows!==lastEarthShadows){
         if(earthGraphicsRef.current.quality!==lastEarthQuality||earthGraphicsRef.current.adaptive!==lastEarthAdaptive)earthScale=1;
-        lastEarthActive=earthActive;lastEarthQuality=earthGraphicsRef.current.quality;lastEarthAdaptive=earthGraphicsRef.current.adaptive;syncResolution();
+        lastEarthActive=earthActive;lastEarthQuality=earthGraphicsRef.current.quality;lastEarthAdaptive=earthGraphicsRef.current.adaptive;lastEarthShadows=earthGraphicsRef.current.shadows;syncResolution();
       }
       if(cinemaActive!==lastCinemaActive||cinemaQualityRef.current!==lastCinemaQuality){lastCinemaActive=cinemaActive;lastCinemaQuality=cinemaQualityRef.current;cinemaScale=1;syncResolution();}
       if (!document.hidden && lastFrameAt > 0 && now - lastFrameAt < 1000) {
@@ -3495,7 +3526,7 @@ export default function App() {
             if(profile.adaptive&&!document.hidden){const next=nextCinematicAdaptiveScale(cinemaScale,avg,profile.targetMs,profile.minScale);if(next!==cinemaScale){cinemaScale=next;syncResolution();}}
           } else if(earthActive){
             if(earthGraphicsRef.current.adaptive&&!isPhotoModeRef.current&&!isSoftwareGl&&!document.hidden){
-              const next=nextAdaptiveScale(earthScale,avg,1000/45);if(next!==earthScale){earthScale=next;syncResolution();}
+              const next=Math.max(earthRenderProfile.minScale,nextAdaptiveScale(earthScale,avg,earthRenderProfile.targetMs));if(next!==earthScale){earthScale=next;syncResolution();}
             }
           } else if (adaptiveResolutionRef.current && !isPhotoModeRef.current && !isSoftwareGl && !document.hidden) {
             const next = nextAdaptiveScale(qualityScale, avg, 1000 / 50);
@@ -3567,7 +3598,9 @@ export default function App() {
         targetAutoDim *=
           grade === 'NOIR' ? 0.90 : grade === 'SCIFI' ? 0.93 : grade === 'GOLDEN' ? 0.96 : 0.98;
       }
-      if (selectedBodyIdRef.current === 'sun') {
+      if(earthActive){
+        targetAutoDim=1;
+      }else if (selectedBodyIdRef.current === 'sun') {
         targetAutoDim *= 0.86;
       } else {
         camera.getWorldDirection(_scratchA);
@@ -3580,10 +3613,21 @@ export default function App() {
 
       // Dynamic post-processing film grain time, restrained anamorphic streak, cinema grade & beat-reactive chroma
       if (gradingPassRef.current) {
-        const gp = gradingPassRef.current.uniforms;
+        const gp=gradingPassRef.current.uniforms;
+        const earthGrade=earthActive&&!isPhotoModeRef.current;
+        if(earthGrade&&!earthGradeSnapshot){
+          earthGradeSnapshot={contrast:gp.uContrast.value,saturation:gp.uSaturation.value,vignette:gp.uVignette.value,
+            brightness:gp.uBrightness.value,filterStrength:gp.uFilterStrength.value,filterColor:gp.uFilterColor.value.clone(),
+            bloomRadius:bloomPass.radius,bloomThreshold:bloomPass.threshold};
+        }else if(!earthGrade&&earthGradeSnapshot){
+          const old=earthGradeSnapshot;earthGradeSnapshot=null;
+          gp.uContrast.value=old.contrast;gp.uSaturation.value=old.saturation;gp.uVignette.value=old.vignette;
+          gp.uBrightness.value=old.brightness;gp.uFilterStrength.value=old.filterStrength;gp.uFilterColor.value.copy(old.filterColor);
+          bloomPass.radius=old.bloomRadius;bloomPass.threshold=old.bloomThreshold;
+        }
         gp.uTime.value = elapsedReal;
         if(gp.uCinematicAmount)gp.uCinematicAmount.value=cinemaActive?1:0;
-        if(gp.uEarthPaper)gp.uEarthPaper.value=cameraModeRef.current==='SURFACE' && selectedBodyIdRef.current==='earth' && !cutsceneRef.current.active ? 1 : 0;
+        if(gp.uEarthPaper)gp.uEarthPaper.value=0;
         if(gp.uLensQuality)gp.uLensQuality.value=cinematicLensProfile(cinemaQualityRef.current==='FIDELITY'?'ULTRA':cinemaQualityRef.current==='STUDIO'?'HIGH':'MEDIUM',isSoftwareGl).lensQuality;
         if(gp.uReducedMotion)gp.uReducedMotion.value=prefersReducedMotion?1:0;
         if(gp.uCinemaAspect)gp.uCinemaAspect.value=cinemaActive?cinemaAspectValue(cinemaAspectRef.current):2.39;
@@ -3595,7 +3639,17 @@ export default function App() {
           gp.uGlowBoost.value =
             (anamorphicStreakRef.current + Math.min(0.24, mEnergy * 0.12 + mBeat * 0.10)) * streakTrim;
 
-          if (cinemaActive) {
+          if(earthGrade){
+            // Neutral terrestrial grade: retain the authored sun/sky and
+            // natural shadow detail, without astronomical lens streaks,
+            // chromatic fringes or a heavy decorative vignette.
+            gp.uBrightness.value=0;gp.uContrast.value=1.025;
+            gp.uExposure.value=THREE.MathUtils.clamp(exposureBaseRef.current,.86,1.08);
+            gp.uSaturation.value=1.055;gp.uVignette.value=.24;
+            gp.uFilterColor.value.set(1,1,1);gp.uFilterStrength.value=0;
+            gp.uGlowBoost.value=0;gp.uChroma.value=0;
+            bloomPass.radius=.40;bloomPass.threshold=.90;
+          }else if (cinemaActive) {
             const grade = cinemaGradeRef.current;
             let targetContrast = 1.14;
             let targetSat = 1.16;
@@ -3723,8 +3777,9 @@ export default function App() {
         }
         if (bloomPassRef.current) {
           const cinemaBloomScale = cinemaActive ? cinematicLensProfile(cinemaQualityRef.current==='FIDELITY'?'ULTRA':cinemaQualityRef.current==='STUDIO'?'HIGH':'MEDIUM',isSoftwareGl).bloomScale : 1.0;
-          bloomPassRef.current.strength =
-            (bloomBaseRef.current + Math.min(0.22, mBeat * 0.14 + mEnergy * 0.06)) * cinemaBloomScale * (0.7 + autoDim * 0.3);
+          bloomPassRef.current.strength=earthActive&&!isPhotoModeRef.current
+            ? (earthRenderProfile.quality==='ULTRA'?.24:earthRenderProfile.quality==='LOW'?.13:.19)
+            : (bloomBaseRef.current + Math.min(0.22, mBeat * 0.14 + mEnergy * 0.06)) * cinemaBloomScale * (0.7 + autoDim * 0.3);
         }
       }
 
@@ -4421,8 +4476,10 @@ export default function App() {
             surfacePanPausedRef.current,
             eyeOffset,
             isSoftwareGl || (isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='LOW'?'low':(isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='MEDIUM'?'medium':'high',
-            weather,isEarth?earthGraphicsRef.current:undefined,isEarth&&earthInventoryRef.current.lanternOn,isEarth?movementYaw:undefined
+            weather,isEarth?earthGraphicsRef.current:undefined,isEarth&&earthInventoryRef.current.lanternOn,isEarth?movementYaw:undefined,
+            isEarth?earthRenderProfile.shadow:undefined
           );
+          if(isEarth){const stamp=String(earthRenderProfile.anisotropy);if(stamp!==earthTextureStamp){earthTextureStamp=stamp;applyEarthTextureQuality(realSurfaceRef.current.group);}}
           if (elapsedReal - surfaceLastUiUpdateRef.current > 0.22) {
             surfaceLastUiUpdateRef.current = elapsedReal;
             if (surfacePhaseTextRef.current) {

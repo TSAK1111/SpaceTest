@@ -23,6 +23,17 @@ export interface EarthTerrainSample {
   roadWeight: number;
   roadShoulder: number;
   roadDrainage: number;
+  /** Nearest road centerline material frame, in local meters. */
+  roadAlong: number;
+  roadLateral: number;
+  roadTangentX: number;
+  roadTangentZ: number;
+  roadRoute: number;
+  roadMoss: number;
+  rockStrata: number;
+  forestFloor: number;
+  bankSediment: number;
+  meadowVariation: number;
 }
 export const EARTH_WATER_LEVEL = 0.8;
 export const EARTH_HABITAT_X = -215;
@@ -191,9 +202,13 @@ export interface EarthRoadRoute {id:string;points:readonly EarthTrailPoint[];wid
 export interface EarthRoadSample {
   distance:number;weight:number;shoulder:number;drainage:number;grade:number;
   height:number;gradeWeight:number;
+  /** Distance along the chosen route and signed lateral offset. (+ means
+   * left of its XZ tangent). Route is a stable index into EARTH_ROAD_ROUTES. */
+  along:number;lateral:number;tangentX:number;tangentZ:number;route:number;
 }
 const ROAD_GRADE_FEATHER=15.2;
-const roadScratch:EarthRoadSample={distance:Infinity,weight:0,shoulder:0,drainage:0,grade:0,height:0,gradeWeight:0};
+const makeRoadSample=():EarthRoadSample=>({distance:Infinity,weight:0,shoulder:0,drainage:0,grade:0,height:0,gradeWeight:0,along:0,lateral:0,tangentX:1,tangentZ:0,route:-1});
+const roadScratch=makeRoadSample();
 
 function roundedRoad(id:string,controls:readonly EarthTrailPoint[]):EarthRoadRoute {
   const points:EarthTrailPoint[]=[{...controls[0]}];
@@ -324,24 +339,30 @@ export const EARTH_ROAD_ROUTES:readonly EarthRoadRoute[]=[
     trailPoint(earthTrailCenter(-223),-223,11.1),trailPoint(-25,-221,9.2),trailPoint(-17,-227,7),
   ]),
 ];
-interface RoadSegment {a:EarthTrailPoint;b:EarthTrailPoint;dx:number;dz:number;ls:number;grade:number;}
+interface RoadSegment {a:EarthTrailPoint;b:EarthTrailPoint;dx:number;dz:number;ls:number;grade:number;length:number;along:number;route:number;tx:number;tz:number;}
 const ROAD_CELL=32;
 const roadBins=new Map<string,RoadSegment[]>();
-for(const route of EARTH_ROAD_ROUTES)for(let i=1;i<route.points.length;i++){
+for(let routeIndex=0;routeIndex<EARTH_ROAD_ROUTES.length;routeIndex++){
+ const route=EARTH_ROAD_ROUTES[routeIndex];let along=0;
+ for(let i=1;i<route.points.length;i++){
   const a=route.points[i-1],b=route.points[i],dx=b.x-a.x,dz=b.z-a.z,ls=dx*dx+dz*dz;
   if(ls<.0001)continue;
-  const seg={a,b,dx,dz,ls,grade:Math.abs(b.height-a.height)/Math.sqrt(ls)};
+  const length=Math.sqrt(ls);
+  const seg={a,b,dx,dz,ls,grade:Math.abs(b.height-a.height)/length,length,along,route:routeIndex,tx:dx/length,tz:dz/length};
+  along+=length;
   const minX=Math.floor((Math.min(a.x,b.x)-ROAD_GRADE_FEATHER)/ROAD_CELL),maxX=Math.floor((Math.max(a.x,b.x)+ROAD_GRADE_FEATHER)/ROAD_CELL);
   const minZ=Math.floor((Math.min(a.z,b.z)-ROAD_GRADE_FEATHER)/ROAD_CELL),maxZ=Math.floor((Math.max(a.z,b.z)+ROAD_GRADE_FEATHER)/ROAD_CELL);
   for(let cx=minX;cx<=maxX;cx++)for(let cz=minZ;cz<=maxZ;cz++){
     const key=cx+','+cz,list=roadBins.get(key);
     if(list)list.push(seg);else roadBins.set(key,[seg]);
   }
+ }
 }
 /** Nearest road geometry and traction masks. Use a reusable out object in
  * the frame loop; bins keep the terrain height/biome query cheap. */
-export function earthRoadSample(x:number,z:number,out:EarthRoadSample={distance:Infinity,weight:0,shoulder:0,drainage:0,grade:0,height:0,gradeWeight:0}):EarthRoadSample{
+export function earthRoadSample(x:number,z:number,out:EarthRoadSample=makeRoadSample()):EarthRoadSample{
   out.distance=Infinity;out.weight=out.shoulder=out.drainage=out.grade=out.height=out.gradeWeight=0;
+  out.along=out.lateral=out.tangentZ=0;out.tangentX=1;out.route=-1;
   const bin=roadBins.get(Math.floor(x/ROAD_CELL)+','+Math.floor(z/ROAD_CELL));
   if(!bin)return out;
   let best=ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER;
@@ -355,6 +376,8 @@ export function earthRoadSample(x:number,z:number,out:EarthRoadSample={distance:
     blendHeight+=segHeight*w;blendWeight+=w;
     if(sq>=best)continue;
     best=sq;out.height=segHeight;out.grade=seg.grade;
+    out.along=seg.along+t*seg.length;out.lateral=-seg.tz*qx+seg.tx*qz;
+    out.tangentX=seg.tx;out.tangentZ=seg.tz;out.route=seg.route;
   }
   if(best>=ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER)return out;
   const d=Math.sqrt(best),edge=EARTH_ROAD_HALF_WIDTH;
@@ -560,6 +583,16 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
   value.riverDistance=rd;value.trailWeight=trail;value.forest=forest;value.rockiness=rockiness;value.snow=snow;value.grassDensity=grassDensity;value.moisture=moisture;value.moss=moss;value.bareSoil=bareSoil;
   value.wetMeadow=wetMeadow;value.ridgeClearing=ridgeClearing;
   value.roadWeight=roadWeight;value.roadShoulder=roadShoulder;value.roadDrainage=roadScratch.drainage*smooth(3,8,rd);
+  value.roadAlong=roadScratch.along;value.roadLateral=roadScratch.lateral;
+  value.roadTangentX=roadScratch.tangentX;value.roadTangentZ=roadScratch.tangentZ;value.roadRoute=roadScratch.route;
+  // Mineral/organic material masks, never height or collision changes.
+  const edgeMoss=smooth(EARTH_ROAD_HALF_WIDTH*.40,EARTH_ROAD_HALF_WIDTH*.98,Math.abs(roadScratch.lateral));
+  const patchMoss=smooth(.46,.78,soilNoise*.58+grove*.42);
+  value.roadMoss=clamp01((roadWeight+roadShoulder*.9)*(.09+moisture*.48)*(.24+edgeMoss*.66+patchMoss*.25));
+  value.rockStrata=clamp01(rockiness*(.35+.65*Math.sin(height*.16+x*.014+z*.009+lithology*2.5)*.5+.325));
+  value.forestFloor=clamp01(forest*.76+forest*moss*.24);
+  value.bankSediment=(1-smooth(2,9,Math.max(0,rd)))*(.55+soilNoise*.45);
+  value.meadowVariation=clamp01((1-forest)*(1-rockiness)*(1-trail)*(.42+grove*.36+soilNoise*.22));
   value.biome=rd<0?'water':padScratch.paint>.60?'clearing':trail>.40?'trail':rd<5?'shore':
     snow>.50?'snow':rockiness>.73?'rock':ridgeClearing>.38?'ridge':wetMeadow>.50?'wet-meadow':forest>.46?'forest':height>155?'ridge':'meadow';
   return value;
@@ -575,26 +608,32 @@ export function earthTerrainPigment(field:EarthTerrainSample,detail:number,out:E
   let r=mix(.34,.43,t),g=mix(.59,.68,t),b=mix(.25,.32,t);
   const moist=field.moisture*.24;
   r=mix(r,.28,moist);g=mix(g,.56,moist);b=mix(b,.29,moist);
-  const moss=field.moss*.25;
+  const moss=field.moss*.31;
   r=mix(r,.31,moss);g=mix(g,.50,moss);b=mix(b,.25,moss);
-  const wooded=field.forest*.42;
+  const meadow=field.meadowVariation*.13;
+  r=mix(r,.42,meadow);g=mix(g,.66,meadow);b=mix(b,.30,meadow);
+  const wooded=field.forestFloor*.49;
   r=mix(r,.20,wooded);g=mix(g,.39,wooded);b=mix(b,.23,wooded);
   const riparian=field.wetMeadow*.20;
   r=mix(r,.36,riparian);g=mix(g,.64,riparian);b=mix(b,.28,riparian);
   const ridgeTint=field.ridgeClearing*.18;
   r=mix(r,.43,ridgeTint);g=mix(g,.60,ridgeTint);b=mix(b,.32,ridgeTint);
   const rock=clamp01(field.rockiness*1.08);
-  const lith=mix(.50,.64,t);
+  const lith=mix(.46,.64,t)*(.95+.08*field.rockStrata);
   r=mix(r,lith,rock);g=mix(g,lith+.01,rock);b=mix(b,lith+.025,rock);
   const soil=field.bareSoil*.88;
   r=mix(r,mix(.53,.63,t),soil);g=mix(g,mix(.43,.53,t),soil);b=mix(b,mix(.32,.41,t),soil);
   const road=field.roadWeight;
-  const gravel=mix(.63,.72,t);
-  r=mix(r,gravel,road*.97);g=mix(g,gravel*.88,road*.97);b=mix(b,gravel*.71,road*.97);
+  // Weathered warm-gray local sandstone setts with a mossy verge.
+  // Fine individual blocks/mortar are shaded using the road material frame.
+  const stone=mix(.58,.70,t);
+  r=mix(r,stone,road*.97);g=mix(g,stone*.94,road*.97);b=mix(b,stone*.83,road*.97);
   const shoulder=field.roadShoulder*.85;
   r=mix(r,.54,shoulder);g=mix(g,.48,shoulder);b=mix(b,.37,shoulder);
   r=mix(r,.39,field.roadDrainage*.5);g=mix(g,.37,field.roadDrainage*.5);b=mix(b,.29,field.roadDrainage*.5);
-  const bank=(1-smooth(0,5,field.riverDistance))*.84;
+  const roadMoss=field.roadMoss*.32;
+  r=mix(r,.38,roadMoss);g=mix(g,.48,roadMoss);b=mix(b,.31,roadMoss);
+  const bank=field.bankSediment*.84;
   r=mix(r,.63,bank);g=mix(g,.55,bank);b=mix(b,.42,bank);
   r=mix(r,.91,field.snow*.88);g=mix(g,.92,field.snow*.88);b=mix(b,.94,field.snow*.88);
   const wet=clamp01(field.waterDepth*.22);

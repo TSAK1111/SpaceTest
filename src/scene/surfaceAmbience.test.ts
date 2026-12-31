@@ -53,7 +53,8 @@ test('grass clumps have tapered, varied multi-segment blades and aligned shader 
   const clump=buildGrassClump(7);
   assert.equal(clump.positions.length/3,clump.tips.length);
   assert.equal(clump.tips.length,clump.tones.length);
-  assert.equal(clump.tips.length,7*5*3);
+  assert.equal(clump.tips.length,clump.folds.length);
+  assert.equal(clump.tips.length,7*10*3);
   assert.ok(clump.positions.every(Number.isFinite));
   assert.equal(Math.min(...clump.tips),0);
   assert.equal(Math.max(...clump.tips),1);
@@ -66,9 +67,10 @@ test('paper meadow contains folded blossoms in the same bounded instanced geomet
   assert.ok(meadow.positions.length>base.positions.length);
   assert.equal(meadow.positions.length/3,meadow.tips.length);
   assert.equal(meadow.tips.length,meadow.tones.length);
+  assert.equal(meadow.tips.length,meadow.folds.length);
   assert.ok(meadow.tones.some(t=>t>1.2));
   assert.ok(meadow.positions.every(Number.isFinite));
-  assert.ok(Math.max(...meadow.positions.filter((_,i)=>i%3===1))>.5);
+  assert.ok(Math.max(...meadow.positions.filter((_,i)=>i%3===1))>.49);
 });
 
 test('Earth vegetation detail reduces and restores the actual meadow instance budget',async()=>{

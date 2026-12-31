@@ -28,6 +28,8 @@ import { createSurfaceAmbience, surfaceStormPulse } from './surfaceAmbience';
 import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, earthTerrainPigment, type EarthTerrainSample } from './earthTerrain';
 import { createEarthWorldModels } from './EarthWorldModels';
 import { EARTH_TERRAIN_DETAIL_GLSL } from '../shaders/earthTerrainMaterial';
+import { createEarthTerrainTextureAtlas } from '../textures/EarthTerrainTextures';
+import { createEarthRoadDecor } from './EarthRoadDecor';
 import { createEarthAtmosphereFX } from './EarthAtmosphereFX';
 import { createEarthWeatherFX, isEarthRainSheltered } from './EarthWeatherFX';
 import { createEarthWeatherController, earthWeatherVisibility, type EarthWeatherState } from './earthWeather';
@@ -62,7 +64,7 @@ export interface RealSurfaceHorizonHandle {
     quality?:'low'|'medium'|'high',
     weather?:EarthWeatherState,
     graphics?:EarthGraphicsSettings,
-    lantern?:boolean,viewYaw?:number
+    lantern?:boolean,viewYaw?:number,shadowProfile?:{mapSize:number;range:number;bias:number;normalBias:number;radius:number}
   ) => RealSurfaceUpdateResult;
   dispose: () => void;
 }
@@ -474,7 +476,10 @@ export function createRealSurfaceHorizon(
   const localSunLight = new THREE.DirectionalLight(0xfff4e0, 0);
   const localHemiLight = new THREE.HemisphereLight(0x6699dd, 0x222633, 0);
   const localLanternLight=new THREE.PointLight(0xffbe73,0,9.5,2);
-  localLanternLight.visible=false;group.add(localSunLight, localHemiLight,localLanternLight);
+  localLanternLight.visible=false;
+  const localSunTarget=new THREE.Object3D();localSunTarget.name='earth-local-sun-target';
+  localSunLight.target=localSunTarget;
+  group.add(localSunLight,localSunTarget,localHemiLight,localLanternLight);
 
   const shadowTex = createContactShadowTex();
 
@@ -494,6 +499,7 @@ export function createRealSurfaceHorizon(
   let ridgeMats: THREE.ShaderMaterial[] = [];
   let surfaceAmbience: ReturnType<typeof createSurfaceAmbience> | null = null;
   let earthModels: ReturnType<typeof createEarthWorldModels> | null = null;
+  let earthRoadDecor: ReturnType<typeof createEarthRoadDecor> | null = null;
   let earthAtmosphere: ReturnType<typeof createEarthAtmosphereFX> | null = null;
   let earthWeatherFX: ReturnType<typeof createEarthWeatherFX> | null = null;
   const clearWeather=createEarthWeatherController('clear').state;
@@ -589,6 +595,7 @@ export function createRealSurfaceHorizon(
     const profileSeed = worldSeed(currentProfile.id);
     const col = terrainGeo.attributes.color as THREE.BufferAttribute;
     const biome = terrainGeo.attributes.biome as THREE.BufferAttribute;
+    const earthSurface = terrainGeo.attributes.earthSurface as THREE.BufferAttribute;
     const isEarth = currentProfile.id === 'earth';
 
     const baseCol = _tmpColor.setRGB(...currentProfile.groundColorDay);
@@ -615,6 +622,7 @@ export function createRealSurfaceHorizon(
           const pigment=earthTerrainPigment(field,detail,earthPigment);
           col.setXYZ(idx,pigment.r,pigment.g,pigment.b);
           biome.setXYZW(idx,field.grassDensity,field.rockiness,field.snow,field.trailWeight);
+          earthSurface.setXYZW(idx,field.roadWeight,field.roadShoulder,field.forestFloor,field.roadMoss);
           idx++;
           continue;
         }
@@ -641,12 +649,14 @@ export function createRealSurfaceHorizon(
         const shade = 0.84 + patchNoise * 0.32;
         col.setXYZ(idx, r * shade, g * shade, b * shade);
         biome.setXYZW(idx,0,0,0,0);
+        earthSurface.setXYZW(idx,0,0,0,0);
         idx++;
       }
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
     biome.needsUpdate = true;
+    earthSurface.needsUpdate=true;
     terrainGeo.computeVertexNormals();
     terrainGeo.computeBoundingSphere();
     rebuildWaterIndices();
@@ -753,13 +763,15 @@ export function createRealSurfaceHorizon(
 
   const clear = () => {
     earthModels?.dispose(); earthModels=null;
+    earthRoadDecor?.dispose(); earthRoadDecor=null;
+    localSunLight.castShadow=false;localSunLight.shadow.map?.dispose();localSunLight.shadow.map=null;
     earthAtmosphere?.dispose(); earthAtmosphere=null;
     earthWeatherFX?.dispose();earthWeatherFX=null;
     restoreEarthFog();
     earthWaterMesh=null; earthWaterIndex=null;
     surfaceAmbience?.dispose();
     surfaceAmbience=null;
-    const keepLights = new Set<THREE.Object3D>([localSunLight, localHemiLight,localLanternLight]);
+    const keepLights = new Set<THREE.Object3D>([localSunLight,localSunTarget,localHemiLight,localLanternLight]);
     for (let i = group.children.length - 1; i >= 0; i--) {
       if (!keepLights.has(group.children[i])) {
         group.remove(group.children[i]);
@@ -1125,10 +1137,21 @@ export function createRealSurfaceHorizon(
     (plane.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
     plane.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3).setUsage(THREE.DynamicDrawUsage));
     plane.setAttribute('biome', new THREE.BufferAttribute(new Float32Array(vertCount * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    plane.setAttribute('earthSurface',new THREE.BufferAttribute(new Float32Array(vertCount*4),4).setUsage(THREE.DynamicDrawUsage));
     terrainGeo = plane;
 
+    const earthAtlas=isEarth?createEarthTerrainTextureAtlas(options.softwareGl?256:512,options.softwareGl?2:8):null;
+    if(earthAtlas)disposables.push(earthAtlas);
     terrainMat = new THREE.ShaderMaterial({
+      defines:isEarth?{EARTH_TEXTURES:1}:{},
       uniforms: {
+        uPavingColor:{value:earthAtlas?.materials.paving.color??null},uPavingNR:{value:earthAtlas?.materials.paving.normalRoughness??null},
+        uMeadowColor:{value:earthAtlas?.materials.meadow.color??null},uMeadowNR:{value:earthAtlas?.materials.meadow.normalRoughness??null},
+        uForestColor:{value:earthAtlas?.materials.forest.color??null},uForestNR:{value:earthAtlas?.materials.forest.normalRoughness??null},
+        uGraniteColor:{value:earthAtlas?.materials.granite.color??null},uGraniteNR:{value:earthAtlas?.materials.granite.normalRoughness??null},
+        uEarthColor:{value:earthAtlas?.materials.earth.color??null},uEarthNR:{value:earthAtlas?.materials.earth.normalRoughness??null},
+        uLocalSunShadowMap:{value:null},uLocalSunShadowMatrix:{value:localSunLight.shadow.matrix},
+        uLocalSunShadowSize:{value:new THREE.Vector2(1,1)},
         uTime: { value: 0 },
         uSunDir: { value: new THREE.Vector3(0, 0.35, -1) },
         uFogColor: { value: dayHorizon.clone() },
@@ -1152,13 +1175,23 @@ export function createRealSurfaceHorizon(
       vertexShader: `
         attribute vec3 color;
         attribute vec4 biome;
+        attribute vec4 earthSurface;
         varying vec4 vBiome;
+        varying vec4 vEarthSurface;
+        #ifdef EARTH_NATIVE_SHADOW
+        uniform mat4 uLocalSunShadowMatrix;
+        varying vec4 vEarthShadow;
+        #endif
         varying vec3 vColor;
         varying vec3 vNormalLocal;
         varying vec3 vLocalPos;
         void main() {
           vColor = color;
           vBiome = biome;
+          vEarthSurface=earthSurface;
+          #ifdef EARTH_NATIVE_SHADOW
+          vEarthShadow=uLocalSunShadowMatrix*modelMatrix*vec4(position,1.);
+          #endif
           vNormalLocal = normalize(normal);
           vLocalPos = position;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -1191,6 +1224,22 @@ export function createRealSurfaceHorizon(
         uniform vec2 uWalkDelta;
         uniform float uCloudShadow;
         varying vec4 vBiome;
+        varying vec4 vEarthSurface;
+        #ifdef EARTH_NATIVE_SHADOW
+        uniform highp sampler2DShadow uLocalSunShadowMap;
+        uniform vec2 uLocalSunShadowSize;
+        varying vec4 vEarthShadow;
+        float localEarthShadow(){
+          vec3 p=vEarthShadow.xyz/max(.00001,vEarthShadow.w);
+          if(p.x<.001||p.x>.999||p.y<.001||p.y>.999||p.z<0.||p.z>1.)return 1.;
+          p.z-=.00045;
+          vec2 px=1./uLocalSunShadowSize;
+          return .25*(texture(uLocalSunShadowMap,vec3(p.xy+px*vec2(-.55,-.55),p.z))+
+                      texture(uLocalSunShadowMap,vec3(p.xy+px*vec2(.55,-.55),p.z))+
+                      texture(uLocalSunShadowMap,vec3(p.xy+px*vec2(-.55,.55),p.z))+
+                      texture(uLocalSunShadowMap,vec3(p.xy+px*vec2(.55,.55),p.z)));
+        }
+        #endif
         varying vec3 vColor;
         varying vec3 vNormalLocal;
         varying vec3 vLocalPos;
@@ -1265,7 +1314,7 @@ export function createRealSurfaceHorizon(
             terrainAlbedo+=vec3(.035,.029,.024)*max(0.0,grain*12.0)*vBiome.w;
             // Layered earth pigment and material relief. All detail is derived
             // from continuous world coordinates and filtered against pixel footprint.
-            EarthGroundDetail groundDetail=earthGroundDetail(wuv,terrainAlbedo,artN,vBiome,footprint,uEarthDetail,uEarthWet,uEarthSnowCover,uEarthRain,uTime);
+            EarthGroundDetail groundDetail=earthGroundDetail(wuv,terrainAlbedo,artN,vBiome,footprint,uEarthDetail,vEarthSurface,uEarthWet,uEarthSnowCover,uEarthRain,uTime);
             terrainAlbedo=groundDetail.albedo;
             artN=groundDetail.normal;
             sunFacing=max(0.0,dot(artN,sDir));
@@ -1274,6 +1323,9 @@ export function createRealSurfaceHorizon(
             float wet=uEarthWet*(.46+.54*(1.0-vBiome.x))*(1.-groundDetail.snowMask*.8);
             terrainAlbedo*=mix(1.0,.60,wet);
             terrainAlbedo*=1.-groundDetail.wetFilm*.23;
+            #ifdef EARTH_NATIVE_SHADOW
+            shade*=mix(.43,1.,localEarthShadow());
+            #endif
             vec3 pigment=terrainAlbedo*formLight*shade;
             float daylight=mix(.78,1.12,smoothstep(.04,.98,uLightFactor));
             col=pigment*daylight*mix(vec3(1.0),uEarthSunColor,.16)+vec3(.022,.031,.018)*(1.0-formLight);
@@ -1494,6 +1546,7 @@ export function createRealSurfaceHorizon(
         }
       });
       group.add(earthModels.group);
+      earthRoadDecor=createEarthRoadDecor({softwareGl:options.softwareGl});group.add(earthRoadDecor.group);
     } else {
     // 7. Instanced 3D Geological Props (rocks/boulders/ice spires/vents) pinned to world grid!
     propGroup = new THREE.Group();
@@ -1720,7 +1773,7 @@ export function createRealSurfaceHorizon(
       }
       return false;
     },
-    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality, weather, graphics, lantern, viewYaw) {
+    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality, weather, graphics, lantern, viewYaw, shadowProfile) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
       const motionAllowed = !paused && !reducedMotion?.matches;
       if (motionAllowed) elapsed += safeDt;
@@ -1759,6 +1812,37 @@ export function createRealSurfaceHorizon(
       localHemiLight.intensity = 0.25 + dayF * 0.65 + duskF * 0.32;
 
       const groundY = currentProfile.id==='earth' ? (earthModels?.walkableHeight(walkX,walkZ) ?? earthTerrainHeight(walkX,walkZ)) : terrainHeightAt(walkX,walkZ,currentProfile);
+      // Target the actual local ground, not a planet-relative origin. Native
+      // near-range shadows are enabled only by the independent Earth profile.
+      localSunTarget.position.set(0,groundY,0);
+      localSunLight.position.copy(localSunTarget.position).addScaledVector(_localSunDir,120);
+      const nativeShadows=currentProfile.id==='earth'&&!!shadowProfile&&shadowProfile.mapSize>0&&sunElevDeg>4;
+      localSunLight.castShadow=nativeShadows;
+      if(nativeShadows&&shadowProfile){
+        const shadow=localSunLight.shadow,cam=shadow.camera as THREE.OrthographicCamera;
+        if(shadow.mapSize.x!==shadowProfile.mapSize){
+          shadow.map?.dispose();shadow.map=null;shadow.mapSize.set(shadowProfile.mapSize,shadowProfile.mapSize);
+        }
+        const range=shadowProfile.range;
+        if(cam.left!==-range){cam.left=-range;cam.right=range;cam.top=range;cam.bottom=-range;cam.near=.5;cam.far=260;cam.updateProjectionMatrix();}
+        shadow.bias=shadowProfile.bias;shadow.normalBias=shadowProfile.normalBias;shadow.radius=shadowProfile.radius;
+      }
+      // A valid depth-comparison target only exists after the first native
+      // shadow pass. Keep the terrain GLSL variant sampler-free until then.
+      if(terrainMat&&currentProfile.id==='earth'){
+        const depth=localSunLight.shadow.map?.depthTexture;
+        const canSample=!!(nativeShadows&&depth?.compareFunction!=null);
+        const previous=!!terrainMat.defines.EARTH_NATIVE_SHADOW;
+        if(canSample!==previous){
+          if(canSample)terrainMat.defines.EARTH_NATIVE_SHADOW=1;
+          else delete terrainMat.defines.EARTH_NATIVE_SHADOW;
+          terrainMat.needsUpdate=true;
+        }
+        if(canSample){
+          terrainMat.uniforms.uLocalSunShadowMap.value=depth;
+          terrainMat.uniforms.uLocalSunShadowSize.value.copy(localSunLight.shadow.mapSize);
+        }
+      }
       const lanternActive=currentProfile.id==='earth'&&!!lantern;
       const lampHeight=Math.max(groundY+.95,(observerHeight??groundY+1.75)-.35);
       localLanternLight.position.set(0,lampHeight,0);
@@ -1824,6 +1908,7 @@ export function createRealSurfaceHorizon(
       const vegetation=capBudget(graphics?.vegetation??quality??'high');
       const localShadows=graphics?.shadows??true;
       earthModels?.update(walkX,walkZ,elapsed,Math.min(1,dayF+duskF*.58+.15),weatherWind,liveWeather.wet,vegetation,localShadows,liveWeather.snowCover??0);
+      earthRoadDecor?.update(walkX,walkZ,vegetation);
 
       // Shift instanced geological props & landing beacon smoothly opposite the walker
       if (propGroup) {
@@ -1976,7 +2061,7 @@ export function createRealSurfaceHorizon(
     dispose() {
       clear();
       shadowTex.dispose();
-      group.remove(localSunLight, localHemiLight,localLanternLight);
+      group.remove(localSunLight,localSunTarget,localHemiLight,localLanternLight);
       scene.remove(group);
     }
   };

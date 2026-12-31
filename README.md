@@ -393,3 +393,26 @@ vegetação e telhados e derrete com o retorno ao tempo claro. Chuva aumenta a
 umidade do solo, escurece materiais e cria reflexos e pequenas ondulações
 nas regiões molhadas. A densidade de partículas, distância dos detalhes e
 resolução continuam adaptativas para evitar desperdício de GPU.
+
+### Direção de arte — calçamento, materiais e construção
+
+O vale recebe uma biblioteca procedural original de materiais repetíveis,
+com albedo, microrelevo, normais e rugosidade. A estrada de serra usa pedras
+irregulares com musgo nas juntas, sem mudar a superfície física já testada.
+Granito, terra, gramado e solo de floresta usam texturas distintas em escala de
+metros; a chuva e a cobertura de neve modificam esses materiais. Marcos,
+pedras de beira e pequenas contenções são distribuídos por instâncias fora
+do espaço de condução.
+
+A cabana e as estações usam madeira com veios, alvenaria, telhas de ardósia,
+reboco, metal e tecido, com UVs em escala física. As fachadas ganham caixilhos,
+peitoris, vigas, calhas e ferragens; o mobiliário e os espaços de acesso
+continuam sujeitos às mesmas colisões e alturas jogáveis. Spruces, árvores
+de copa larga e bétulas possuem ramificações e folhas em camadas, variantes,
+casca texturizada, flores, samambaias e níveis de detalhe próximos e distantes.
+
+Os modos Alto e Ultra da Terra usam resolução interna superior, filtragem
+anisotrópica e, em hardware compatível, antialiasing SMAA e sombras direcionais
+PCF de alcance local. Os perfis móveis e por software conservam a resolução
+adaptativa, sombras de contato e antialiasing leve. O modo orbital e o estúdio
+cinematográfico continuam com suas próprias preferências.

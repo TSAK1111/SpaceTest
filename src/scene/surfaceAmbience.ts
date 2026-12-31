@@ -83,54 +83,83 @@ export interface SurfaceAmbienceOptions {
 /** Multi-segment tapered grass blades with consistent per-vertex tip coordinates.
  * The one clump is instanced; no per-frame mesh or texture work. */
 export function buildGrassClump(bladeCount = 6) {
-  const positions:number[] = [], tips:number[] = [], tones:number[] = [];
-  function push(p:number[],tip:number,tone:number) { positions.push(...p); tips.push(tip); tones.push(tone); }
+  const positions:number[] = [], tips:number[] = [], tones:number[] = [], folds:number[]=[];
+  function push(p:number[],tip:number,tone:number,fold:number) { positions.push(...p); tips.push(tip); tones.push(tone);folds.push(fold); }
   for (let i=0;i<bladeCount;i++) {
     const angle = (i*2.3999632297) % (Math.PI*2);
     const radialX = Math.cos(angle), radialZ = Math.sin(angle);
-    const baseX = radialX*(0.025+0.012*i), baseZ = radialZ*(0.025+0.012*i);
-    const height = 0.29 + ((i*17)%7)*0.036;
-    const width = 0.024 + ((i*13)%5)*0.004;
-    const lean = 0.10+((i*9)%5)*0.018;
+    const ring=.018+.019*Math.sqrt(i);
+    const baseX = radialX*ring, baseZ = radialZ*ring;
+    const height = .19 + ((i*17)%11)*.031;
+    const width = .016 + ((i*13)%7)*.0030;
+    const lean = .055+((i*9)%8)*.021;
     const tone = (i*9%11)/10;
     function vertex(t:number,side:number):number[] {
-      const taper = Math.max(0,1-t);
+      // The central crease lifts from each narrow side into a curved blade.
+      // Real blades taper at the tip, widen around their lower third, and
+      // bend increasingly under their own weight.
+      const taper = Math.max(0,(1-t)*(.62+.68*Math.sin(t*Math.PI)));
       const bend = t*t*lean;
-      return [baseX+radialX*bend-radialZ*side*width*taper, height*t, baseZ+radialZ*bend+radialX*side*width*taper];
+      const rib=(1-Math.abs(side))*.010*Math.sin(t*Math.PI);
+      return [baseX+radialX*(bend+rib)-radialZ*side*width*taper,height*t-.034*t*t*t,baseZ+radialZ*(bend+rib)+radialX*side*width*taper];
     }
-    // Two trapezoidal segments and a thin tapered tip.
     for(let seg=0;seg<3;seg++){
       const lo=seg/3, hi=(seg+1)/3;
-      push(vertex(lo,-1),lo,tone);push(vertex(lo,1),lo,tone);push(vertex(hi,-1),hi,tone);
-      if(seg<2){push(vertex(lo,1),lo,tone);push(vertex(hi,1),hi,tone);push(vertex(hi,-1),hi,tone);}
+      for(const side of [-1,1]){
+        const fold=side<0?.68:1;
+        push(vertex(lo,0),lo,tone,1);push(vertex(lo,side),lo,tone,fold);push(vertex(hi,0),hi,tone,1);
+        if(seg<2){push(vertex(lo,side),lo,tone,fold);push(vertex(hi,side),hi,tone,fold);push(vertex(hi,0),hi,tone,1);}
+      }
     }
   }
-  return {positions:new Float32Array(positions),tips:new Float32Array(tips),tones:new Float32Array(tones)};
+  return {positions:new Float32Array(positions),tips:new Float32Array(tips),tones:new Float32Array(tones),folds:new Float32Array(folds)};
 }
 
-/** Stems and folded triangular blossoms share the same instanced mesh as grass.
- * No sprite textures or extra draw calls, and each patch is deterministically sparse. */
+/** Leafy flowering stems, rounded cupped petals and seed heads share the
+ * same clump instance. A stable per-instance bloom mask keeps most clumps
+ * ordinary grass; no repeated giant paper triangles. */
 export function buildPaperMeadow(bladeCount=7) {
   const grass=buildGrassClump(bladeCount);
-  const positions=Array.from(grass.positions),tips=Array.from(grass.tips),tones=Array.from(grass.tones);
-  const push=(p:number[],tip:number,tone:number)=>{positions.push(...p);tips.push(tip);tones.push(tone);};
+  const positions=Array.from(grass.positions),tips=Array.from(grass.tips),tones=Array.from(grass.tones),folds=Array.from(grass.folds);
+  const push=(p:number[],tip:number,tone:number,fold=1)=>{positions.push(...p);tips.push(tip);tones.push(tone);folds.push(fold);};
+  const tri=(a:number[],b:number[],c:number[],tone:number,tip:number,fold=1)=>{push(a,tip,tone,fold);push(b,tip,tone,fold);push(c,tip,tone,fold);};
   for (let i=0;i<2;i++) {
-    const x=i===0?-.105:.125,z=i===0?.072:-.09,h=.39+i*.12;
-    const cx=x+.04*(i===0?1:-1),cz=z+.03;
-    const root=[x,0,z],left=[x-.012,0,z],top=[cx,h,cz],right=[cx+.012,h,cz];
-    push(left,0,1.1);push(root,0,1.1);push(top,1,1.1);
-    push(root,0,1.1);push(right,1,1.1);push(top,1,1.1);
-    const leafCenter=[cx,h,cz],radius=.086+i*.010;
-    for(let petal=0;petal<4;petal++){
-      const a=petal*Math.PI/2+.5*i,dx=Math.cos(a),dz=Math.sin(a);
-      const tip=[cx+dx*radius,h+.073,cz+dz*radius];
-      const shoulder=[cx+dx*radius*.35-dz*.053,h+.012,cz+dz*radius*.35+dx*.053];
-      const other=[cx+dx*radius*.35+dz*.053,h+.027,cz+dz*radius*.35-dx*.053];
-      push(leafCenter,1,1.4);push(shoulder,1,1.6);push(tip,1,1.8);
-      push(leafCenter,1,1.4);push(tip,1,1.8);push(other,1,1.5);
+    const x=i===0?-.09:.11,z=i===0?.065:-.09,h=.34+i*.14;
+    const cx=x+.025*(i===0?1:-1),cz=z+.028;
+    const root=[x,0,z],mid=[x+(cx-x)*.40,h*.55,z+(cz-z)*.40],top=[cx,h,cz];
+    // Crossed tapered stem strips give a narrow real silhouette.
+    for(const axis of [0,1]){
+      const side=axis===0?[.005,0,0]:[0,0,.005];
+      const at=(p:number[],s:number)=>p.map((v,j)=>v+side[j]*s);
+      tri(at(root,-1),at(root,1),mid,1.10,.25,.8);
+      tri(at(mid,-.72),at(mid,.72),top,1.10,.82,1);
+    }
+    for(const sign of [-1,1]){
+      const a=[mid[0],h*.42,mid[2]],tip=[a[0]+sign*.065,a[1]+.052,a[2]-sign*.033];
+      const l=[(a[0]+tip[0])*.5,a[1]+.017,(a[2]+tip[2])*.5+.025];
+      const r=[l[0],l[1],l[2]-.050],ridge=[l[0],l[1]+.018,l[2]-.025];
+      tri(a,l,ridge,1.11,.46,.74);tri(l,tip,ridge,1.11,.60,1);
+      tri(a,ridge,r,1.11,.46,.85);tri(ridge,tip,r,1.11,.60,.76);
+    }
+    const radius=.046+i*.006;
+    for(let petal=0;petal<5;petal++){
+      const a=petal*Math.PI*2/5+.5*i,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx;
+      const base=[cx+dx*radius*.12,h,cz+dz*radius*.12],m=[cx+dx*radius*.68,h+.014,cz+dz*radius*.68];
+      const w=radius*.34,l=[m[0]+sx*w,h+.011,m[2]+sz*w],r=[m[0]-sx*w,h+.011,m[2]-sz*w];
+      const outer=[cx+dx*radius*1.22,h+.027,cz+dz*radius*1.22];
+      const ol=[cx+dx*radius*1.04+sx*w*.55,h+.024,cz+dz*radius*1.04+sz*w*.55];
+      const or=[cx+dx*radius*1.04-sx*w*.55,h+.024,cz+dz*radius*1.04-sz*w*.55];
+      tri(base,l,m,1.43,1,.78);tri(base,m,r,1.55,1,1);
+      tri(l,ol,m,1.63,1,.86);tri(m,or,r,1.63,1,.93);
+      tri(m,ol,outer,1.83,1,1);tri(m,outer,or,1.83,1,.95);
+    }
+    // Golden pollen disc with subtle radial segments at the core.
+    for(let j=0;j<6;j++){
+      const a=j*Math.PI/3,b=(j+1)*Math.PI/3,r=radius*.27;
+      tri([cx,h+.026,cz],[cx+Math.cos(a)*r,h+.014,cz+Math.sin(a)*r],[cx+Math.cos(b)*r,h+.014,cz+Math.sin(b)*r],2.1,1,.94);
     }
   }
-  return {positions:new Float32Array(positions),tips:new Float32Array(tips),tones:new Float32Array(tones)};
+  return {positions:new Float32Array(positions),tips:new Float32Array(tips),tones:new Float32Array(tones),folds:new Float32Array(folds)};
 }
 
 export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:number,z:number)=>number, options:SurfaceAmbienceOptions = {}): SurfaceAmbienceHandle {
@@ -153,9 +182,9 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   const fauna=profile.id==='earth'?createEarthFauna(heightAt):null;
   if(fauna){group.add(fauna.group);resources.push(fauna);}
   const detail = THREE.MathUtils.clamp(options.detail ?? 0.8, 0, 1);
-  const grassCell = detail < .45 ? 1.8 : 1.25;
-  const grassRadius = detail < .45 ? 10 : 13;
-  const grassPerCell = detail < .45 ? 2 : 3;
+  const grassCell = detail < .45 ? 1.27 : .96;
+  const grassRadius = detail < .45 ? 11 : 16;
+  const grassPerCell = detail < .45 ? 2 : 4;
   const grassOriginUniform = { value:new THREE.Vector2() };
   const dummy = new THREE.Object3D();
   let science:THREE.Group|null=null;
@@ -247,25 +276,26 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   }
 
   if(preset.grass){
-    const clump=buildPaperMeadow(detail < .45 ? 4 : 7);
+    const clump=buildPaperMeadow(detail < .45 ? 5 : 8);
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.BufferAttribute(clump.positions,3));
     geo.setAttribute('aTip',new THREE.BufferAttribute(clump.tips,1));
     geo.setAttribute('aTone',new THREE.BufferAttribute(clump.tones,1));
+    geo.setAttribute('aFold',new THREE.BufferAttribute(clump.folds,1));
     const mat=new THREE.ShaderMaterial({
       uniforms:{uTime:timeUniform,uLight:lightUniform,uGust:gustUniform,uGrassOrigin:grassOriginUniform,uWet:wetUniform,uSnowCover:snowCoverUniform},
       vertexShader:`
         uniform float uTime;uniform float uGust;uniform float uSnowCover;uniform vec2 uGrassOrigin;
-        attribute float aTip;attribute float aTone;
-        varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;
+        attribute float aTip;attribute float aTone;attribute float aFold;
+        varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;varying float vFold;
         void main(){
           vec3 p=position;
           vec2 origin=instanceMatrix[3].xz+uGrassOrigin;
-          vTip=aTip;vTone=aTone;
+          vTip=aTip;vTone=aTone;vFold=aFold;
           vVariation=.5+.5*sin(origin.x*1.7+origin.y*3.1);
           vBloom=fract(sin(dot(origin,vec2(12.9898,78.233)))*43758.5453);
           float bend=sin(uTime*1.25+origin.x*.22-origin.y*.24)+.30*sin(uTime*2.8+origin.y*.71);
-          float sway=aTip*aTip*bend*(.075+.13*uGust);
+          float sway=aTip*aTip*bend*(.052+.14*uGust);
           p.x+=sway*.78;p.z+=sway*.42;
           p.y*=1.-uSnowCover*(.25+.26*vBloom);
           vec4 mv=modelViewMatrix*instanceMatrix*vec4(p,1.0);
@@ -273,19 +303,25 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
           gl_Position=projectionMatrix*mv;
         }`,
       fragmentShader:`
-        uniform float uLight;uniform float uWet;uniform float uSnowCover;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;
+        uniform float uLight;uniform float uWet;uniform float uSnowCover;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;varying float vFold;
         void main(){
-          vec3 ink=vec3(.08,.18,.09);
-          vec3 green=mix(ink,vec3(.38,.60,.24),pow(vTip,.65));
-          vec3 sage=mix(vec3(.11,.25,.15),vec3(.53,.67,.41),pow(vTip,.78));
+          vec3 ink=vec3(.09,.22,.11);
+          vec3 green=mix(ink,vec3(.40,.64,.25),pow(vTip,.65));
+          vec3 sage=mix(vec3(.11,.25,.15),vec3(.56,.72,.40),pow(vTip,.78));
           vec3 c=mix(green,sage,smoothstep(.59,.92,vTone)*.90);
           if(vTone>1.02){
-            if(vBloom>.21||uSnowCover>.66&&vBloom>.055) discard;
+            if(vBloom>.16||uSnowCover>.66&&vBloom>.035) discard;
             c=vTone<1.2 ? ink : mix(vec3(.59,.19,.31),vec3(.95,.70,.74),smoothstep(1.4,1.8,vTone));
             if(vBloom<.055 && vTone>1.2)c=mix(vec3(.73,.48,.12),vec3(1.,.91,.58),smoothstep(1.4,1.8,vTone));
             else if(vBloom<.105&&vTone>1.2)c=mix(vec3(.44,.36,.63),vec3(.86,.77,.97),smoothstep(1.4,1.8,vTone));
+            if(vTone>2.0)c=vec3(.90,.69,.24);
           }
-          c*=mix(.73,1.12,vVariation)*(.20+.80*uLight)*mix(1.,.73,uWet);
+          // Fold-defined light and delicate lengthwise tissue fibers read
+          // even at close range; distance filtering avoids thin aliasing.
+          float fiber=.5+.5*sin(vTip*48.+vVariation*5.);
+          c*=mix(.82,1.12,vVariation)*(.23+.77*uLight)*mix(1.,.73,uWet)*mix(.80,1.10,vFold);
+          c*=1.+fiber*.035*(1.-smoothstep(5.,15.,vDistance));
+          c+=vec3(.10,.13,.075)*pow(vTip,4.)*uLight*uWet*.17;
           float frost=smoothstep(.20,.88,uSnowCover*(.66+.55*vBloom))*smoothstep(.15,.95,vTip);
           c=mix(c,vec3(.76,.85,.88)*(.32+.68*uLight),frost*.93);
           vec3 distanceTint=mix(vec3(.23,.37,.24),vec3(.70,.78,.82),uSnowCover);
@@ -315,8 +351,8 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
         const x=(cx+hash(cx*2+j,cz+3,seed)*.85+.07)*grassCell;
         const z=(cz+hash(cx+5,cz*2+j,seed)*.85+.07)*grassCell;
         const cover=THREE.MathUtils.clamp(options.grassDensityAt?.(x,z) ?? 1, 0, 1);
-        if(Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z)<1.2||Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z)<5.5||hash(cx*3+j,cz+71,seed)>cover)continue;
-        const h=heightAt(x,z),scale=.55+hash(cx*3+j,cz+19,seed)*.85;
+        if(Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z)<.55||Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z)<5.5||hash(cx*3+j,cz+71,seed)>cover)continue;
+        const h=heightAt(x,z),scale=.72+hash(cx*3+j,cz+19,seed)*.64;
         if(!Number.isFinite(h))continue;
         dummy.position.set(x-sx*grassCell,h-.035,z-sz*grassCell);
         dummy.rotation.set(0,hash(cx+j,cz,seed)*Math.PI*2,0);
