@@ -176,6 +176,7 @@ uniform float uTime;
 uniform float uCoverage;
 uniform float uQuality;
 uniform vec4 uWeatherFactors; // cloud, rain, fog, lightning
+uniform vec3 uGroundFogTint; // exact CPU fog tint shared with terrain
 uniform vec2 uCloudDrift;
 uniform sampler3D uCloudVolume;
 uniform sampler2D uWeather;
@@ -201,41 +202,115 @@ vec3 solarRadiance(float sy) {
   return vec3(1.15,1.10,1.04)*exp(-vec3(.035,.090,.205)*max(0.,mass-1.)*.95);
 }
 
+// A separate local night-sky moon, unrelated to the orbital Moon entity.
+// Fixed direction preserves recognizability across terrain travel.
+const vec3 LOCAL_MOON=vec3(-.489,.367,-.815);
+float nightHash(vec3 p){
+  p=fract(p*.1031);
+  p+=dot(p,p.yzx+33.33);
+  return fract((p.x+p.y)*p.z);
+}
+float localStar(vec3 d,float scale,float threshold,float seed){
+  vec3 p=d*scale;
+  vec3 cell=floor(p);
+  float h=nightHash(cell+seed);
+  float pixelFootprint=length(fwidth(p));
+  if(h<threshold)return 0.;
+  vec3 offset=(vec3(nightHash(cell+seed+2.8),nightHash(cell+seed+7.9),nightHash(cell+seed+11.3))-.5)*.58;
+  float radius=length(fract(p)-.5-offset);
+  float aa=clamp(pixelFootprint*.28,.014,.16);
+  float core=1.-smoothstep(.06,.12+aa,radius);
+  float footprint=1.-smoothstep(.26,.64,pixelFootprint);
+  return core*footprint*mix(.28,1.,pow((h-threshold)/(1.-threshold),1.4));
+}
+float moonCrater(vec2 p,vec2 c,float radius){
+  float r=length(p-c)/radius;
+  float bowl=1.-smoothstep(.35,.90,r);
+  float rim=exp(-sq((r-.84)/.135));
+  return -.17*bowl+.08*rim;
+}
+vec3 localNightCelestial(vec3 d,float night){
+  vec3 moon=normalize(LOCAL_MOON);
+  float mu=clamp(dot(d,moon),-1.,1.);
+  float theta=sqrt(max(0.,2.*(1.-mu)));
+  // Moderately enlarged, elegant research-world moon. A fixed crater
+  // pattern/near-full gibbous face is anchored in celestial directions.
+  const float radius=.019;
+  float aa=max(.00045,fwidth(theta)*.72);
+  float disc=1.-smoothstep(radius-aa,radius+aa,theta);
+  float hideWeather=1.-smoothstep(.22,.87,uWeatherFactors.x);
+  hideWeather*=1.-smoothstep(.12,.85,uWeatherFactors.z);
+  float starTrans=night*night*hideWeather*smoothstep(.045,.30,d.y);
+  float stars=localStar(d,88.,.925,7.)*.85+localStar(d,146.,.955,13.)*.50;
+  float bright=localStar(d,48.,.976,77.)*1.08;
+  vec3 starColor=mix(vec3(.65,.78,1.),vec3(1.,.89,.78),nightHash(floor(d*88.)+8.));
+  vec3 result=starColor*(stars+bright)*starTrans*.97*(1.-disc)*(1.-exp(-theta*theta*180.));
+  if(disc>0.){
+    vec3 right=normalize(cross(vec3(0.,1.,0.),moon));
+    vec3 up=cross(moon,right);
+    vec2 p=vec2(dot(d,right),dot(d,up))/radius;
+    float z=sqrt(max(0.,1.-dot(p,p)));
+    vec3 normal=vec3(p,z);
+    float lit=smoothstep(-.07,.12,dot(normal,normalize(vec3(.35,.12,.94))));
+    float maria=texture(uCloudVolume,fract(vec3(p*.33+.41,.42))).r;
+    float dust=texture(uCloudVolume,fract(vec3(p*.80+.55,.69))).g;
+    float albedo=.88-(1.-smoothstep(.34,.54,maria))*.28+(dust-.5)*.12;
+    albedo+=moonCrater(p,vec2(-.35,.23),.19);
+    albedo+=moonCrater(p,vec2(.39,-.34),.13);
+    albedo+=moonCrater(p,vec2(.22,.42),.10);
+    albedo+=moonCrater(p,vec2(-.16,-.52),.08);
+    albedo+=moonCrater(p,vec2(.60,.07),.06);
+    vec3 milk=vec3(1.15,1.12,.99)*clamp(albedo,.44,1.);
+    result+=milk*(.10+.90*lit)*disc*night*hideWeather;
+  }
+  // Narrow lunar glow plus an extremely faint broad aerial halo; clouds
+  // composited later cover both the stars and Moon naturally.
+  result+=vec3(.36,.48,.78)*(exp(-theta*28.)*.10+exp(-theta*100.)*.19)*night*hideWeather;
+  return result;
+}
+
 vec3 atmosphere(vec3 d,vec3 sun,float day,float dusk,float night){
   float y=max(0.,d.y);
   float mu=clamp(dot(d,sun),-1.,1.);
   // Watercolour atmosphere: pigment washes layered from the paper-white
   // horizon through pale celadon to a cooler mint canopy. Real solar
   // elevation still drives the wash, disk, and long twilight transition.
-  float nearHorizon=exp(-y*5.5);
+  float nearHorizon=exp(-y*7.4);
   float altitude=smoothstep(30.,230.,uObserverHeight);
-  float wash=smoothstep(.05,.84,y);
+  float wash=smoothstep(.012,.39,y);
   float warm=pow(max(0.,mu),2.2);
-  vec3 cream=vec3(.91,.80,.66);
-  vec3 mint=vec3(.48,.72,.68);
-  vec3 lavender=vec3(.49,.53,.66);
-  vec3 coral=vec3(.83,.42,.36);
+  vec3 cream=vec3(.94,.87,.78);
+  vec3 mint=vec3(.39,.70,.79);
+  vec3 lavender=vec3(.44,.64,.80);
+  vec3 coral=vec3(.91,.34,.32);
   vec3 daylight=mix(cream,mint,wash);
-  daylight=mix(daylight,lavender,smoothstep(.45,.98,y)*.13);
-  daylight=mix(daylight,vec3(.96,.68,.51),warm*nearHorizon*.53);
+  daylight=mix(daylight,lavender,smoothstep(.38,.98,y)*.31);
+  daylight=mix(daylight,vec3(1.,.82,.65),warm*nearHorizon*.40);
+  // Opposite the Sun, a soft rose/lavender fringe remains just above the
+  // pale horizon. Most of the visible sky is cool, not one warm yellow wash.
+  float roseFringe=exp(-sq((y-.065)/.072))*(.45+.55*pow(max(0.,-mu),1.6));
+  daylight=mix(daylight,vec3(.86,.72,.79),roseFringe*.19);
   // A cooler thin layer gathers along the distant mountain silhouette at
   // altitude, while the warm illuminated layer above stays luminous.
-  float valleyVeil=exp(-sq((d.y+.025)/.098));
-  daylight=mix(daylight,vec3(.66,.69,.76),valleyVeil*(.14+.16*altitude)*(1.-warm*.6));
+  float valleyVeil=exp(-sq((d.y+.028)/.070));
+  daylight=mix(daylight,vec3(.61,.75,.82),valleyVeil*(.20+.24*altitude)*(1.-warm*.42));
 
-  vec3 upperDusk=vec3(.21,.32,.44);
-  vec3 rose=vec3(.68,.28,.39);
+  vec3 upperDusk=vec3(.22,.33,.53);
+  vec3 rose=vec3(.72,.31,.46);
   vec3 twi=mix(upperDusk,rose,nearHorizon);
-  float radiantBand=exp(-sq((d.y-.085)/.20))*warm;
+  float radiantBand=exp(-sq((d.y-.115)/.18))*warm;
   twi=mix(twi,coral,radiantBand*.74);
-  twi+=vec3(.20,.095,.035)*warm*nearHorizon;
+  twi+=vec3(.18,.045,.045)*warm*nearHorizon;
   twi=mix(twi,vec3(.43,.36,.53),valleyVeil*.3*(1.-warm));
   // Purple dusk remains in the anti-solar sky, rather than applying a
   // screen-wide red filter.
   float anti=pow(max(0.,-mu),2.);
-  twi=mix(twi,vec3(.55,.36,.53),exp(-sq((y-.22)/.15))*anti*.36);
+  twi=mix(twi,vec3(.56,.36,.60),exp(-sq((y-.22)/.15))*anti*.40);
 
-  vec3 darkSky=mix(vec3(.014,.021,.049),vec3(.075,.085,.16),nearHorizon);
+  vec3 darkSky=mix(vec3(.015,.024,.070),vec3(.075,.105,.195),nearHorizon);
+  float moonGlow=pow(max(0.,dot(d,normalize(LOCAL_MOON))),16.);
+  darkSky+=vec3(.017,.024,.064)*moonGlow;
+  darkSky=mix(darkSky,vec3(.087,.077,.156),exp(-sq((y-.11)/.073))*.18);
   vec3 sky=mix(darkSky,twi,clamp(dusk*(1.-night*.27),0.,1.));
   sky=mix(sky,daylight,day);
   // The ink-on-paper solar disk retains its astronomical angular diameter.
@@ -244,7 +319,7 @@ vec3 atmosphere(vec3 d,vec3 sun,float day,float dusk,float night){
   float disk=1.-smoothstep(max(0.,.00465-aa),.00465+aa,theta);
   float limb=1.-.17*sq(clamp(theta/.00465,0.,1.));
   float sunVisible=smoothstep(-.013,.005,sun.y)*(1.-smoothstep(.25,.83,uWeatherFactors.x))*(1.-uWeatherFactors.z*.82);
-  vec3 sunlight=mix(vec3(1.,.52,.30),vec3(1.,.91,.71),day);
+  vec3 sunlight=mix(vec3(1.,.55,.48),vec3(1.,.96,.86),day);
   float halo=exp(-theta*19.)*.16+exp(-theta*100.)*.25;
   sky+=sunlight*sunVisible*(halo+disk*limb*2.5);
   return sky;
@@ -272,14 +347,14 @@ float cloudDensity(vec3 p,float weather) {
   return clamp((shape-erode+detail)*vertical*column*topShape,0.,1.);
 }
 
-// One bounded slab march: low/medium/high use 8/14/22 density steps.
+// One bounded slab march: low/medium/high use 6/10/16 density steps.
 // One directional lighting tap for low/medium, two for high.
 vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
   if(d.y<.018) return vec4(0.);
   float t0=max(0.,(CLOUD_BOTTOM-uObserverHeight)/d.y);
   float t1=min(9500.,(CLOUD_TOP-uObserverHeight)/d.y);
   if(t1<=t0 || t0>9000.)return vec4(0.);
-  float steps=uQuality>1.5?22.:(uQuality>.5?14.:8.);
+  float steps=uQuality>1.5?16.:(uQuality>.5?10.:6.);
   float dt=(t1-t0)/steps;
   vec3 origin=vec3(uObserver.x,uObserverHeight,uObserver.y);
   vec2 midXZ=(origin+d*mix(t0,t1,.47)).xz;
@@ -297,7 +372,7 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
   // slicing and screen-space stipple/noise, including on low quality.
   float jitter=texture(uWeather,fract(d.xz*vec2(3.7,2.8)+d.y*.7)).r;
   float stepOffset=.5+(jitter-.5)*.32;
-  for(int i=0;i<22;i++){
+  for(int i=0;i<16;i++){
     if(float(i)>=steps||transmittance<.025)break;
     float t=t0+(float(i)+stepOffset)*dt;
     vec3 p=origin+d*t;
@@ -319,7 +394,9 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
     lighting+=vec3(.94,.36,.32)*sunsetLight*(.43+.29*(1.-day));
     // Very dark cloud silhouette at night with faint blue airglow, not flat
     // gray clouds lit by a hidden Sun.
-    lighting=mix(lighting,vec3(.033,.034,.079),night*.80);
+    float lunarFacing=pow(max(0.,dot(d,normalize(LOCAL_MOON))),8.);
+    vec3 moonCloud=mix(vec3(.020,.028,.070),vec3(.16,.20,.32),lunarFacing*visibility*.72);
+    lighting=mix(lighting,moonCloud,night*.93);
     float fade=exp(-t*.000075);
     lighting=mix(sky,lighting,fade);
     cloudLight+=lighting*(extinction*transmittance);
@@ -340,26 +417,43 @@ float cirrus(vec3 d,float day,float dusk){
 // A second cloud language: flat broad irregular pigment silhouettes at a
 // high altitude, with softened edge pooling and offset illuminated washes.
 // They bridge the sky into the illustrated terrain without ray-march bands.
-vec4 paintedClouds(vec3 d,vec3 sun,float day,float dusk,float night){
-  if(d.y<.04)return vec4(0.);
-  vec2 p=(uObserver+d.xz/max(.11,d.y)*1300.+uCloudDrift*.55)/4200.;
-  vec3 q=vec3(p.x*.78,.32,p.y*1.42);
-  float body=texture(uCloudVolume,fract(q)).r;
-  float fringe=texture(uCloudVolume,fract(q*1.71+vec3(.15,.4,.3))).r;
-  float field=body*.77+fringe*.23;
-  float coverage=clamp(uCoverage,.2,.85);
-  float threshold=.64-(coverage-.46)*.28;
-  float silhouette=smoothstep(threshold-.06,threshold+.065,field);
-  float edge=smoothstep(threshold-.035,threshold+.01,field)*(1.-smoothstep(threshold+.02,threshold+.095,field));
-  float crest=texture(uCloudVolume,fract(q+vec3(sun.x*.038,.025,sun.z*.06))).r;
-  float illumination=smoothstep(-.055,.05,field-crest);
-  vec3 shadow=mix(vec3(.60,.36,.48),vec3(.70,.64,.76),day);
-  vec3 highlight=mix(vec3(.92,.53,.44),vec3(.99,.91,.78),day);
-  vec3 cloud=mix(shadow,highlight,illumination*.65+.21);
-  cloud=mix(cloud,shadow,edge*.4);
-  cloud=mix(cloud,vec3(.029,.033,.073),night*.94);
-  float alpha=silhouette*smoothstep(.04,.22,d.y)*(.42+.15*day+.1*dusk)*(1.-night*.66);
+vec4 paintedCloudLayer(vec3 d,vec3 sun,float day,float dusk,float night,float altitude,float upper){
+  float horizFade=smoothstep(.065,.28+upper*.10,d.y);
+  vec2 p=(uObserver+d.xz/max(.13,d.y)*altitude+uCloudDrift*(.72+upper*.55))/4200.;
+  vec3 q=vec3(p.x*(.79-upper*.18)+upper*.37,.32+upper*.31,p.y*(1.15+upper*.80));
+  vec3 n=texture(uCloudVolume,fract(q)).rgb;
+  vec3 m=texture(uCloudVolume,fract(q*1.62+vec3(.15,.4,.3))).rgb;
+  // Two correlated billow scales produce scalloped edges and internal
+  // velvety cavities rather than repeated circles or a single gray layer.
+  float field=n.r*.76+m.r*.24+(m.b-.48)*.045;
+  float threshold=.545+upper*.035-(clamp(uCoverage,.2,.85)-.46)*.31;
+  float silhouette=smoothstep(threshold-.060,threshold+.060,field);
+  // Broad regional openings between cloud families. This prevents a
+  // repeating carpet of little silhouettes all the way to the horizon.
+  float regional=texture(uWeather,fract(p*.32+vec2(.08+upper*.3,.24))).r;
+  silhouette*=mix(.24,1.,smoothstep(.40,.62,regional));
+  float edge=smoothstep(threshold-.04,threshold+.015,field)*(1.-smoothstep(threshold+.03,threshold+.10,field));
+  float crest=texture(uCloudVolume,fract(q+vec3(sun.x*.050,.035,sun.z*.075))).r;
+  float illumination=smoothstep(-.045,.047,field-crest);
+  float body=smoothstep(threshold-.01,threshold+.14,field);
+  vec3 shadow=mix(vec3(.61,.35,.53),vec3(.68,.73,.84),day);
+  vec3 highlight=mix(vec3(.99,.60,.54),vec3(1.00,.96,.88),day);
+  vec3 cloud=mix(shadow,highlight,illumination*.59+.24+body*.13);
+  cloud=mix(cloud,shadow,edge*.16);
+  float lunarFacing=pow(max(0.,dot(d,normalize(LOCAL_MOON))),5.);
+  vec3 moonShade=mix(vec3(.024,.039,.092),vec3(.14,.19,.30),lunarFacing*illumination*.68);
+  cloud=mix(cloud,moonShade,night*.97);
+  float alpha=silhouette*horizFade*(.78-upper*.32)*(.55+.45*day+.10*dusk)*(1.-night*.20);
   return vec4(cloud,alpha);
+}
+
+vec4 paintedClouds(vec3 d,vec3 sun,float day,float dusk,float night){
+  if(d.y<.025)return vec4(0.);
+  vec4 highCloud=paintedCloudLayer(d,sun,day,dusk,night,2900.,1.);
+  vec4 lowCloud=paintedCloudLayer(d,sun,day,dusk,night,1250.,0.);
+  float alpha=lowCloud.a+highCloud.a*(1.-lowCloud.a);
+  vec3 rgb=lowCloud.rgb*lowCloud.a+highCloud.rgb*highCloud.a*(1.-lowCloud.a);
+  return vec4(rgb/max(alpha,.0001),alpha);
 }
 
 void main(){
@@ -370,12 +464,15 @@ void main(){
   float dusk=exp(-sq((sun.y-.015)/.15));
   float night=1.-smoothstep(-.20,.02,sun.y);
   vec3 sky=atmosphere(d,sun,day,dusk,night);
+  if(night>.002)sky+=localNightCelestial(d,night);
   // At noon stars/oversized distant planets disappear behind opaque air.
   // At astronomical night the original real-space sky is visible again.
   float horizon=exp(-max(0.,d.y)*6.);
-  float airAlpha=mix(.05+.35*horizon,.985,clamp(day+dusk*.80,0.,1.));
+  // The local night veil suppresses oversized orbital planets and creates
+  // a dedicated terrestrial celestial view rather than showing raw space.
+  float airAlpha=mix(.66+.27*horizon,.993,clamp(day+dusk*.80+night*.96,0.,1.));
   float thinCloud=cirrus(d,day,dusk)*(1.-night*.88);
-  vec3 cirrusColor=mix(vec3(.55,.32,.48),vec3(.93,.87,.77),day);
+  vec3 cirrusColor=mix(vec3(.60,.37,.52),vec3(.97,.94,.89),day);
   sky=mix(sky,cirrusColor,thinCloud);
   // Directional, seam-free dry-brush washes on the sky, not a floating
   // screen-space texture. Stretched samples evoke pigment advancing through
@@ -384,7 +481,7 @@ void main(){
   float brush=texture(uCloudVolume,fract(paperCoord*.17+vec3(.28,.1,.39))).r;
   float grain=texture(uCloudVolume,fract(paperCoord*.89+vec3(.7,.3,.2))).g;
   float inkBleed=smoothstep(.45,.67,brush)*(1.-smoothstep(.52,.81,brush));
-  float pigment=(brush-.48)*.05+(grain-.5)*.022;
+  float pigment=(brush-.48)*.026+(grain-.5)*.017;
   float pigmentLight=clamp(day+dusk*.75,0.,1.);
   sky*=1.+pigment*pigmentLight;
   sky=mix(sky,mix(vec3(.46,.31,.53),vec3(.70,.72,.75),day),inkBleed*pigmentLight*.045);
@@ -392,7 +489,7 @@ void main(){
   // strokes, counterbalanced by a separate higher cream-colored cloud wash.
   float mistWave=texture(uWeather,fract(vec2(d.x+d.z*.73,d.y*2.4)*vec2(.7,2.9)+vec2(uTime*.0018,.24))).r;
   float upperVeil=smoothstep(.43,.65,mistWave)*exp(-sq((d.y-.22)/.11));
-  sky=mix(sky,mix(vec3(.67,.35,.48),vec3(.98,.90,.75),day),upperVeil*pigmentLight*.11);
+  sky=mix(sky,mix(vec3(.74,.35,.47),vec3(.98,.95,.87),day),upperVeil*pigmentLight*.11);
 
   // Deep slate-lavender rain clouds with a separate low layered ceiling.
   // The fog layer follows the actual horizon and blends smoothly into the
@@ -419,7 +516,7 @@ void main(){
   vec4 washCloud=paintedClouds(d,sun,day,dusk,night);
   sky=mix(sky,washCloud.rgb,washCloud.a*(1.-overcast*.76)*(1.-fog*.8));
   vec4 cloud=marchClouds(d,sun,day,dusk,night,sky);
-  cloud*=.40*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
+  cloud*=.23*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
   // Front-to-back premultiplied cloud radiance over the atmosphere. Convert
   // back to straight-alpha for Three's NormalBlending exactly once.
   // Wet-edge pigment deposit: subtle violet rim where the body of a
@@ -429,7 +526,14 @@ void main(){
   float alpha=cloud.a+(1.-cloud.a)*airAlpha;
   vec3 premult=cloud.rgb+sky*airAlpha*(1.-cloud.a);
   float horizonMask=smoothstep(-.22,-.015,d.y);
-  gl_FragColor=vec4(premult/max(.0001,alpha),alpha*horizonMask);
+  // In very dense fog the air and distant terrain must meet at the same
+  // radiance: otherwise mountain outlines survive as flat gray cutouts.
+  // The upper sky retains depth above the mist, and clear/rain/night modes
+  // remain unchanged unless actual heavy fog is present.
+  float denseHaze=smoothstep(.57,.89,fog)*(1.-smoothstep(.36,.66,d.y));
+  vec3 radiance=mix(premult/max(.0001,alpha),uGroundFogTint,denseHaze);
+  float opacity=mix(alpha*horizonMask,smoothstep(-.22,-.11,d.y),denseHaze);
+  gl_FragColor=vec4(radiance,opacity);
 }
 `;
 
@@ -471,7 +575,7 @@ export function createEarthAtmosphereFX(
       uTime:{value:0},
       uCoverage:{value:coverage},
       uQuality:{value:qualityNumber(baseQuality)},
-      uWeatherFactors:{value:new THREE.Vector4()},uCloudDrift:{value:new THREE.Vector2()},
+      uWeatherFactors:{value:new THREE.Vector4()},uGroundFogTint:{value:new THREE.Color(.54,.72,.78)},uCloudDrift:{value:new THREE.Vector2()},
       uCloudVolume:{value:volume},
       uWeather:{value:weather}
     },
@@ -492,9 +596,9 @@ export function createEarthAtmosphereFX(
     sunIntensity:2.1,ambientIntensity:.86,cloudShadow:1
   };
   let time=0, lastInputTime=0, disposed=false,cloudX=0,cloudZ=0;
-  const dayFog=new THREE.Color(.66,.69,.76), duskFog=new THREE.Color(.53,.32,.43), nightFog=new THREE.Color(.038,.045,.09);
-  const daySky=new THREE.Color(.48,.72,.68), duskSky=new THREE.Color(.48,.30,.46), nightSky=new THREE.Color(.032,.045,.095);
-  const dayGround=new THREE.Color(.34,.30,.27), duskGround=new THREE.Color(.25,.14,.20), nightGround=new THREE.Color(.032,.035,.055);
+  const dayFog=new THREE.Color(.54,.72,.78), duskFog=new THREE.Color(.56,.39,.48), nightFog=new THREE.Color(.052,.064,.12);
+  const daySky=new THREE.Color(.43,.69,.80), duskSky=new THREE.Color(.51,.33,.51), nightSky=new THREE.Color(.046,.065,.135);
+  const dayGround=new THREE.Color(.29,.33,.28), duskGround=new THREE.Color(.25,.17,.23), nightGround=new THREE.Color(.038,.047,.070);
   const stormFog=new THREE.Color(),stormSky=new THREE.Color(),lightningTint=new THREE.Color(.17,.20,.28);
   return {
     mesh,lighting,
@@ -524,12 +628,12 @@ export function createEarthAtmosphereFX(
       const mass=1/Math.max(.14,Math.max(0,y)+.145*Math.exp(-Math.max(0,y)*8));
       lighting.sunColor.setRGB(
         clamp(Math.exp(-.035*Math.max(0,mass-1))*1.10),
-        clamp(Math.exp(-.090*Math.max(0,mass-1))*1.07),
-        clamp(Math.exp(-.13*Math.max(0,mass-1))*.92)
+        clamp(Math.exp(-.065*Math.max(0,mass-1))*1.04),
+        clamp(Math.exp(-.105*Math.max(0,mass-1))*.98)
       );
       lighting.cloudShadow=earthCloudShadowAt(frame.walkX,frame.walkZ,time,coverage);
       lighting.sunIntensity=(1.85*f.direct+.025)*lighting.cloudShadow;
-      lighting.ambientIntensity=.12+.78*f.daylight+.28*f.twilight;
+      lighting.ambientIntensity=.18+.72*f.daylight+.28*f.twilight;
       if(w){
         const overcast=smooth(.18,.84,w.cloud),storm=Math.max(overcast*.93,w.rain*.93),fog=w.fog;
         const lightning=frame.reducedMotion?0:w.lightning;
@@ -545,6 +649,7 @@ export function createEarthAtmosphereFX(
         lighting.sunIntensity*=1-Math.max(storm*.96,fog*.85);
         lighting.ambientIntensity=lighting.ambientIntensity*(1-storm*.58)+lightning*.25;
       }
+      u.uGroundFogTint.value.copy(lighting.fogColor);
     },
     dispose(){
       if(disposed)return;disposed=true;

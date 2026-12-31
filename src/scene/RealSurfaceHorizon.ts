@@ -507,7 +507,7 @@ export function createRealSurfaceHorizon(
   const earthSample = {} as EarthTerrainSample;
   const earthPigment = {r:0,g:0,b:0};
   const waterSky = new THREE.Color();
-  const waterDayColor = new THREE.Color(0.34,0.70,0.65);
+  const waterDayColor = new THREE.Color(0.48,0.73,0.74);
   const isMobileSurface=typeof window!=='undefined'&&window.matchMedia('(pointer: coarse)').matches;
   const capBudget=(budget:'low'|'medium'|'high')=>options.softwareGl?'low':isMobileSurface&&budget==='high'?'medium':budget;
   const reducedMotion = typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -1221,48 +1221,49 @@ export function createRealSurfaceHorizon(
           vec3 col = vColor * detail * diffuse + uAmbientTint * (0.45 + (1.0 - uLightFactor) * 0.65);
 
           if (uEarth > 0.5) {
-            // Green alpine material washes and physically recognizable
-            // lighting. Keep the paper-like detail but remove rose ground tint.
-            float coarse=noise(wuv*.032+19.0);
-            float wash=noise(wuv*.009+vLocalPos.y*.013)*.68+coarse*.32;
-            float paper=uEarthDetail>.4?noise(wuv*.83+8.3):mix(micro,regolith,.60);
-            float detailWeight=1.0-smoothstep(.12,.75,footprint);
-            float grain=(paper-.5)*.13*detailWeight;
+            // Smooth material gradients from the true terrain/biome mesh.
+            // Near grain measures centimetres, never the large repeating
+            // metre-scale value-noise blobs used by rocky alien regolith.
+            float coarse=noise(wuv*.018+19.0);
+            float detailWeight=1.0-smoothstep(.024,.13,footprint);
+            float grain=0.0;
+            if(detailWeight>.02){
+              float tiny=noise(wuv*(uEarthDetail>.4?19.0:11.0)+8.3);
+              grain=(tiny-.5)*.050*detailWeight;
+            }
+            vec3 smoothN=normalize(vNormalLocal);
             vec3 face=normalize(cross(dFdx(vLocalPos),dFdy(vLocalPos)));
-            if(dot(face,n)<0.0)face=-face;
-            vec3 artN=normalize(mix(n,face,.49*vBiome.y));
+            if(dot(face,smoothN)<0.0)face=-face;
+            vec3 artN=normalize(mix(smoothN,face,.20*vBiome.y));
             float sunFacing=max(0.0,dot(artN,sDir));
-            float formLight=.57+.43*sunFacing;
-            float shade=clamp(.71+.29*uCloudShadow,0.0,1.0);
-            vec3 terrainAlbedo=vColor*(.85+wash*.24+grain);
-            // Green turf has grain and tiny mottled leaf highlights; gravel
-            // trails expose warm mineral flecks. Reuse filtered noise already
-            // computed for every terrain material so low quality stays light.
+            // Soft outdoor bounce keeps the green meadow luminous without
+            // washing out the natural sunlit and shadowed slopes.
+            float formLight=.77+.23*sunFacing;
+            float shade=clamp(.84+.16*uCloudShadow,0.0,1.0);
+            vec3 terrainAlbedo=vColor*(.97+coarse*.055+grain);
+            // Exposed mineral on steep faces is neutral slate/granite,
+            // not fluorescent green or purple. Walking trails keep warm soil.
+            float exposed=smoothstep(.18,.62,1.0-artN.y)*vBiome.y*(1.0-vBiome.w);
+            vec3 granite=vec3(.55,.57,.59)*(1.0+grain*.6);
+            terrainAlbedo=mix(terrainAlbedo,granite,exposed*.55);
             float turf=vBiome.x*(1.0-vBiome.w);
-            float turfSpeck=smoothstep(.48,.80,regolith)*detailWeight;
-            terrainAlbedo*=1.0+(micro-.5)*.17+(regolith-.5)*.22*detailWeight;
-            terrainAlbedo+=vec3(.045,.074,.022)*turfSpeck*turf;
-            float crumb=(1.0-smoothstep(.13,.37,pebble))*vBiome.w*detailWeight;
-            terrainAlbedo*=1.0-.15*crumb;
-            terrainAlbedo+=vec3(.054,.043,.028)*smoothstep(.67,.88,pebble)*vBiome.w*detailWeight;
-            float strata=uEarthDetail>.4?noise(vec2(wuv.x*.021+wuv.y*.009,vLocalPos.y*.085)):coarse;
-            float band=smoothstep(.40,.49,strata)*(1.0-smoothstep(.49,.57,strata));
-            terrainAlbedo*=1.0-band*vBiome.y*.21;
-            float gravel=smoothstep(.65,.87,paper)*vBiome.w*detailWeight;
-            terrainAlbedo+=vec3(.07,.064,.052)*gravel;
-            // Rain-darkened soil and stone, less change on live foliage.
-            float wet=uEarthWet*(.31+.69*(1.0-vBiome.x));
-            terrainAlbedo*=mix(1.0,.58,wet);
+            terrainAlbedo+=vec3(.015,.027,.012)*max(0.0,grain*10.0)*turf;
+            // A very fine, filtered warm mineral fleck on compacted dirt.
+            terrainAlbedo+=vec3(.035,.029,.024)*max(0.0,grain*12.0)*vBiome.w;
+            // Rain-darkened soil and neutral soft wet reflection, restrained.
+            float wet=uEarthWet*(.30+.70*(1.0-vBiome.x));
+            terrainAlbedo*=mix(1.0,.70,wet);
             vec3 pigment=terrainAlbedo*formLight*shade;
-            float daylight=mix(.74,1.12,smoothstep(.05,.98,uLightFactor));
-            col=pigment*daylight*mix(vec3(1.0),uEarthSunColor,.22)+vec3(.015,.024,.019)*(1.0-formLight);
-            // Restrained wet sheen on flat compacted trails and exposed rocks.
+            float daylight=mix(.78,1.12,smoothstep(.04,.98,uLightFactor));
+            col=pigment*daylight*mix(vec3(1.0),uEarthSunColor,.16)+vec3(.022,.031,.018)*(1.0-formLight);
             vec2 localXZ=vLocalPos.xz+uWalkDelta;
-            vec3 eyeDir=normalize(vec3(-localXZ.x,uObserverHeight-vLocalPos.y,-localXZ.y));
-            float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),24.0)*smoothstep(.74,1.0,artN.y);
-            col+=vec3(.16,.18,.17)*wetSpec*wet*(.20+.80*vBiome.w);
+            if(wet>.005){
+              vec3 eyeDir=normalize(vec3(-localXZ.x,uObserverHeight-vLocalPos.y,-localXZ.y));
+              float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),28.0)*smoothstep(.76,1.0,artN.y);
+              col+=vec3(.15,.17,.17)*wetSpec*wet*(.20+.80*vBiome.w);
+            }
             // Moonlit ink-and-lavender, retaining enough contrast to navigate.
-            vec3 moonDir=normalize(vec3(-sDir.x*.5+.28,.64,-sDir.z*.5-.36));
+            vec3 moonDir=normalize(vec3(-.48,.36,-.80));
             float moonFacing=max(0.0,dot(artN,moonDir));
             vec3 nightCol=pigment*vec3(.21,.27,.42)*(.64+.36*moonFacing);
             nightCol+=vec3(.016,.023,.048)*(.70+.30*coarse);
@@ -1291,19 +1292,25 @@ export function createRealSurfaceHorizon(
           float fog = mix(smoothstep(95.0,580.0,dist),smoothstep(150.0,1250.0,dist),uEarth) * clamp(uFogStrength,0.02,0.98);
           // Fade far edge smoothly on airless worlds too so terrain ends organically
           if(uEarth>.5){
-            // Sage/blue-lavender aerial perspective belongs to distant
-            // atmosphere, never to the near grass and stone materials.
-            float rangeMist=smoothstep(200.0,1250.0,dist)*.54;
-            float valleyMist=(1.0-smoothstep(28.0,130.0,vLocalPos.y))*smoothstep(160.0,550.0,dist)*.16;
-            float ridgeLayer=smoothstep(95.0,340.0,vLocalPos.y);
-            vec3 sageMist=mix(vec3(.67,.78,.70),uFogColor,.55);
-            vec3 lilacMist=mix(vec3(.63,.66,.73),uFogColor,.39);
-            vec3 mist=mix(mix(sageMist,lilacMist,ridgeLayer*.60),uFogColor,uEarthNight);
-            col=mix(col,mist,clamp(1.0-(1.0-rangeMist)*(1.0-valleyMist),0.0,.86));
+            // Aerial perspective, not a gray screen. Low river/lake
+            // haze hugs the valley floor while elevated slopes remain clearer.
+            // Progressive sage, blue and violet layers reveal the mountain scale.
             float viewDist=length(vec3(vLocalPos.xz+uWalkDelta,vLocalPos.y-uObserverHeight));
+            float rangeMist=smoothstep(170.0,1390.0,viewDist)*.60;
+            float farWash=smoothstep(890.0,1470.0,viewDist)*.22;
+            float valleyDensity=exp(-max(0.0,vLocalPos.y-1.0)/72.0);
+            float eyeDensity=exp(-max(0.0,uObserverHeight-1.0)/72.0);
+            float valleyColumn=valleyDensity*.74+eyeDensity*.26;
+            float valleyMist=(1.0-exp(-viewDist/440.0))*valleyColumn*.27;
+            float farLayer=smoothstep(440.0,1180.0,viewDist);
+            vec3 sageMist=mix(vec3(.69,.79,.74),uFogColor,.40);
+            vec3 lilacMist=mix(vec3(.66,.71,.81),uFogColor,.43);
+            vec3 mist=mix(mix(sageMist,lilacMist,farLayer),uFogColor,uEarthNight);
+            float clearHaze=1.0-(1.0-rangeMist)*(1.0-valleyMist)*(1.0-farWash);
+            col=mix(col,mist,clamp(clearHaze,0.0,.95));
             float depth=viewDist*1.75/max(25.0,uEarthVisibility);
             float weatherFog=(1.0-exp(-depth*depth))*uEarthWeatherFog;
-            col=mix(col,uFogColor,clamp(weatherFog,0.0,.97));
+            col=mix(col,uFogColor,clamp(weatherFog,0.0,.998));
           } else {
             col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
           }
@@ -1397,13 +1404,13 @@ export function createRealSurfaceHorizon(
             float facing=abs(dot(n,viewDir));
             float fresnel=.07+.86*pow(1.0-clamp(facing,0.0,1.0),4.5);
             float depthMix=smoothstep(.12,4.0,vWaterDepth);
-            vec3 shallow=vec3(.43,.86,.72);
-            vec3 deep=vec3(.12,.54,.52);
-            vec3 transmission=mix(shallow,deep,depthMix)*(.23+.77*uDay);
+            vec3 shallow=vec3(.51,.77,.70);
+            vec3 deep=vec3(.21,.50,.57);
+            vec3 transmission=mix(shallow,deep,depthMix)*(.27+.73*uDay)*mix(1.0,.74,uWeatherFog);
             float horizonLight=clamp(1.0-facing,0.0,1.0);
-            vec3 reflection=mix(uSky,vec3(.66,.87,.76),uDay*.58)*(.78+.11*ripple1)+uFogColor*horizonLight*.07;
+            vec3 reflection=mix(uSky,vec3(.65,.78,.82),uDay*.27)*(.89+.045*ripple1)+uFogColor*horizonLight*.045;
             float brush=sin(world.x*.21+world.y*2.5-uTime*.62+ripple1*.7);
-            float glint=smoothstep(.86,.99,brush)*(1.0-smoothstep(.2,1.25,footprint));
+            float glint=smoothstep(.94,.995,brush)*(1.0-smoothstep(.13,.88,footprint));
             vec3 col=mix(transmission,reflection,fresnel);
             // Seeded raindrop rings in fixed world cells; anti-aliased and
             // filtered away beyond the useful detail distance.
@@ -1418,13 +1425,15 @@ export function createRealSurfaceHorizon(
             col+=vec3(.18,.23,.21)*ring*rippleFade*uRain*(.4+.6*uDay);
             }
             float spec=pow(max(0.0,dot(reflect(-normalize(uSunDir),n),viewDir)),72.0);
-            col+=vec3(.96,.94,.74)*(spec*.24+glint*.06)*uDay;
+            col+=vec3(.96,.95,.87)*(spec*.19+glint*.025)*uDay*(1.0-uWeatherFog*.85);
             float bankFoam=(1.0-smoothstep(.018,.26,vWaterDepth))*(.55+.45*sin(world.x*1.6+world.y*.34-uTime*.9));
-            col=mix(col,vec3(.93,.95,.79)*(.30+.70*uDay),bankFoam*.42);
-            float dist=length(walker);
-            col=mix(col,uFogColor,smoothstep(120.0,1200.0,dist)*.54);
+            col=mix(col,vec3(.93,.95,.88)*(.30+.70*uDay),bankFoam*.26);
+            float dist=length(vec3(walker,uObserverHeight-uLevel));
+            float clearHaze=smoothstep(170.0,1390.0,dist)*.60+
+              (1.0-exp(-dist/440.0))*.25;
+            col=mix(col,uFogColor,clamp(clearHaze,0.0,.90));
             float haze=dist*1.75/max(25.0,uVisibility);
-            col=mix(col,uFogColor,clamp((1.0-exp(-haze*haze))*uWeatherFog,0.0,.97));
+            col=mix(col,uFogColor,clamp((1.0-exp(-haze*haze))*uWeatherFog,0.0,.998));
             gl_FragColor=vec4(col,clamp(.73+depthMix*.20+fresnel*.12,0.72,.97));
           }
         `,transparent:true,depthTest:true,depthWrite:true,side:THREE.DoubleSide,fog:false
@@ -1710,7 +1719,7 @@ export function createRealSurfaceHorizon(
       const groundY = currentProfile.id==='earth' ? (earthModels?.walkableHeight(walkX,walkZ) ?? earthTerrainHeight(walkX,walkZ)) : terrainHeightAt(walkX,walkZ,currentProfile);
       const liveWeather=weather??clearWeather;
       const visibility=earthWeatherVisibility(liveWeather);
-      const weatherFog=Math.min(1,liveWeather.fog*1.08+liveWeather.rain*.65);
+      const weatherFog=Math.min(1,liveWeather.fog*1.16+liveWeather.rain*.67);
       if (earthAtmosphere) {
         const budget=capBudget(graphics?.weather??quality??'high');
         const eyeY=observerHeight??groundY+1.75;

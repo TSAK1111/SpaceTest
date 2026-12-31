@@ -99,30 +99,54 @@ function summitGrade(x:number):number {
   const eased=t*.88+t*t*(3-2*t)*.12;
   return mix(EARTH_SUMMIT_HEIGHT,5.3,eased);
 }
-// Hand-placed mountain silhouettes from broad, asymmetric triangular ridges.
-// The distant ranges rise beyond the gentle watercourse, not in the vista.
+// Three geographical layers: softly rounded foothills close to the river,
+// wider broken granite ranges behind them, and distant higher ridges. Peaks
+// are offset and differently oriented to avoid the repeated cone silhouette.
 const PEAKS=[
-  [245,-275,141,170,310],[322,-65,155,142,373],[361,146,156,181,335],
-  [515,-395,235,190,455],[590,28,204,252,430],[695,345,273,265,395],
-  [-385,-335,197,240,322],[-455,120,225,215,377],[-570,-160,260,240,405],
+  [226,-290,185,215,115,.24],[298,-25,195,215,136,-.32],[318,250,205,235,128,.19],
+  [465,-462,220,180,235,-.40],[523,-155,205,195,265,.33],[568,146,235,215,244,-.22],
+  [681,-365,185,205,391,.28],[780,-72,230,205,326,-.33],[846,246,250,205,340,.27],
+  [1070,-520,285,255,442,-.28],[1110,85,270,250,405,.40],[1030,520,280,250,375,-.17],
+  [-445,-295,175,230,127,-.30],[-470,167,190,235,141,.27],
+  [-700,-483,220,210,278,.36],[-766,-130,205,225,332,-.26],[-730,260,235,205,294,.22],
+  [-1030,-482,280,240,431,-.31],[-1045,92,250,255,391,.29],[-950,530,265,245,360,-.21],
+  [-255,-640,225,205,172,.31],[-168,610,220,210,174,-.32],
+  [75,-890,245,245,282,.24],[-12,880,265,255,291,-.20],
 ] as const;
 function valleyBase(x:number,z:number):number {
-  const localCenter=earthRiverCenter(z), side=x-localCenter,lateral=Math.abs(side);
-  const valley=4.15+noise(x*.015,z*.015,391)*1.65+fbm(x*.042,z*.042,623,2)*.95;
-  const shoulder=smooth(55,210,lateral);
-  const broad=fbm(x*.0027 + z*.0012,z*.0038,853,3);
-  const spur=1-Math.abs(fbm(x*.0064-z*.0024,z*.0068+x*.0014,1729,3)*2-1);
-  const crest=Math.pow(Math.max(0,spur),2.4);
-  const chain=side<0 ? 1.03 : .92;
-  const mountain=shoulder*chain*(45 + broad*87 + crest*92);
-  const escarpment=smooth(90,250,lateral)*noise(x*.024,z*.024,1129)*8;
-  let h=valley+mountain+escarpment;
-  for(const [cx,cz,sx,sz,height] of PEAKS){
+  const localCenter=earthRiverCenter(z),side=x-localCenter,lateral=Math.abs(side);
+  // Gradually rolling riparian meadow, not a flat strip between walls.
+  const valley=3.85+noise(x*.010,z*.010,391)*2.20+fbm(x*.028,z*.028,623,2)*1.25;
+  const outer=smooth(62,275,lateral);
+  const roll=fbm(x*.0037+z*.0015,z*.0042,853,3);
+  const folds=1-Math.abs(fbm(x*.0071-z*.0026,z*.007+x*.0017,1729,3)*2-1);
+  let h=valley+outer*(12+roll*36+folds*folds*28);
+  // The cabin sits on a broad, eroded summit shoulder rather than an isolated
+  // spike. Its exact level pad and path are imposed below.
+  const summitX=(x-(EARTH_HABITAT_X-13))/158, summitZ=(z-EARTH_HABITAT_Z)/135;
+  const summitRadius=Math.hypot(summitX+.16*summitZ,summitZ);
+  const summitHill=178*(1-smooth(.06,1.12,summitRadius));
+  h=Math.max(h,valley+summitHill);
+  // Smooth distinct mountain profiles: elliptic masses, a slanted crest
+  // and asymmetric spur. Compact support keeps the nearby valley clear.
+  for(const [cx,cz,sx,sz,height,skew] of PEAKS){
     const px=(x-cx)/sx,pz=(z-cz)/sz;
-    // Diamond-folded faces; a slight angular second ridge prevents cones.
-    const d=Math.abs(px+.23*pz)+Math.abs(pz-.18*px)*.84;
-    const ridge=Math.max(0,1-d*.82);
-    if(ridge>0)h=Math.max(h,valley+height*ridge+6*noise(x*.039,z*.039,1221));
+    if(Math.abs(px)>1.45||Math.abs(pz)>1.45)continue;
+    const u=px+skew*pz,v=pz-skew*.48*px;
+    const rough=fbm(x*.007+cx*.014,z*.008+cz*.013,1221,2);
+    const ridge=Math.hypot(u,v*(.82+.22*rough));
+    if(ridge>=1.22)continue;
+    const envelope=1-smooth(.09,1.20,ridge);
+    // Fluted erosion and small secondary shoulders sculpt the mass without
+    // a sharp apex, cliff stripe, or repetitive pyramid seam.
+    const rib=1-Math.abs(Math.sin((u*2.7+v*1.8+rough*.65)*Math.PI));
+    const facet=1-Math.abs(fbm(x*.013+z*.003,z*.012-x*.0018,3367,2)*2-1);
+    const irregular=(.78+.12*rough+.10*rib);
+    const rise=height*envelope*irregular+envelope*facet*height*.07;
+    // A small smooth maximum softens intersections of neighboring ridges.
+    const candidate=valley+rise;
+    const gap=Math.abs(h-candidate);
+    h=Math.max(h,candidate)+(gap<4?Math.pow(4-gap,2)/16:0);
   }
   // Sculpt a continuous eastern descent from the summit. The flatter
   // valley is exposed from the lip; adjacent cliffs curve out of the vista.
@@ -180,11 +204,13 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
   const width=earthRiverHalfWidth(z),rd=Math.abs(x-earthRiverCenter(z))-width;
   const trail=earthTrailWeight(x,z,rd);
   const height=computeHeight(x,z,rd,width,trail);
-  const snow=smooth(290,380,height + (noise(x*.014,z*.014,8801)-.5)*30);
+  const snow=smooth(335,445,height + (noise(x*.011,z*.011,8801)-.5)*35);
   // More rock at high elevations, but green shoulders on the foothills and the
   // walkable summit meadow. Coarse lithology varies continuously by location.
   const lithology=fbm(x*.019,z*.019,3361,2);
-  const rockiness=clamp01(smooth(87,238,height)*(.26+.74*lithology));
+  const summitShelter=1-smooth(25,68,Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z));
+  const exposed=smooth(82,225,height)*(.42+.58*lithology)+smooth(190,330,height)*.24;
+  const rockiness=clamp01(exposed*(1-.60*summitShelter));
   const landMask=smooth(0,9,rd);
   const moisture=landMask*clamp01(.30+.36*(1-smooth(6,125,rd))+.38*fbm(x*.009,z*.009,1969,2));
   const grove=fbm(x*.014,z*.014,2821,3);
@@ -206,8 +232,8 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
   const builtMask=smooth(.35,1.65,Math.min(deckDistance,stairDistance));
   const spawnMask=smooth(1.4,2.9,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z));
   const grassMask=builtMask*spawnMask;
-  const soilNoise=fbm(x*.055,z*.055,5441,2);
-  const bareSoil=clamp01(Math.max(trail,landMask*smooth(.68,.91,soilNoise)*(.46+rockiness*.42)));
+  const soilNoise=fbm(x*.031,z*.031,5441,2);
+  const bareSoil=clamp01(Math.max(trail,landMask*smooth(.72,.93,soilNoise)*(.30+rockiness*.34)));
   const moss=clamp01(landMask*(1-snow)*moisture*(.35+.65*noise(x*.086,z*.086,2903))*(1-trail));
   const baseGrass=smooth(1.5,8,rd)*(1-trail)*(1-snow)*(1-rockiness*.72)*grassMask*
     (.66+noise(x*.11,z*.11,871)*.34)*(1-bareSoil*.40)*(.83+moisture*.25);
@@ -224,24 +250,26 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
  * weathered dirt trails and subtle sunlit meadow/moss variation. */
 export interface EarthTerrainPigment {r:number;g:number;b:number;}
 export function earthTerrainPigment(field:EarthTerrainSample,detail:number,out:EarthTerrainPigment={r:0,g:0,b:0}):EarthTerrainPigment{
-  const t=smooth(.13,.86,detail);
-  let r=mix(.22,.42,t),g=mix(.47,.67,t),b=mix(.16,.31,t);
-  const moist=field.moisture*.4;
-  r=mix(r,.18,moist);g=mix(g,.49,moist);b=mix(b,.23,moist);
-  const moss=field.moss*.52;
-  r=mix(r,.24,moss);g=mix(g,.42,moss);b=mix(b,.19,moss);
-  const wooded=field.forest*.66;
-  r=mix(r,.10,wooded);g=mix(g,.29,wooded);b=mix(b,.17,wooded);
-  const rock=clamp01(field.rockiness*.88);
-  const lith=mix(.43,.63,t);
-  r=mix(r,lith,rock);g=mix(g,lith+.015,rock);b=mix(b,lith-.018,rock);
-  const soil=field.bareSoil*.78;
-  r=mix(r,mix(.42,.65,t),soil);g=mix(g,mix(.34,.53,t),soil);b=mix(b,mix(.23,.38,t),soil);
-  const bank=(1-smooth(0,5,field.riverDistance))*.88;
-  r=mix(r,.56,bank);g=mix(g,.49,bank);b=mix(b,.36,bank);
-  r=mix(r,.92,field.snow*.87);g=mix(g,.94,field.snow*.87);b=mix(b,.95,field.snow*.87);
-  const wet=clamp01(field.waterDepth*.25);
-  r=mix(r,.14,wet);g=mix(g,.35,wet);b=mix(b,.29,wet);
+  // Meadow color is broad and continuous. Tiny mineral/grassy detail is
+  // authored in the shader at physical centimetre scale, not chunky CPU patches.
+  const t=smooth(.12,.88,detail);
+  let r=mix(.34,.43,t),g=mix(.59,.68,t),b=mix(.25,.32,t);
+  const moist=field.moisture*.24;
+  r=mix(r,.28,moist);g=mix(g,.56,moist);b=mix(b,.29,moist);
+  const moss=field.moss*.25;
+  r=mix(r,.31,moss);g=mix(g,.50,moss);b=mix(b,.25,moss);
+  const wooded=field.forest*.42;
+  r=mix(r,.20,wooded);g=mix(g,.39,wooded);b=mix(b,.23,wooded);
+  const rock=clamp01(field.rockiness*1.08);
+  const lith=mix(.50,.64,t);
+  r=mix(r,lith,rock);g=mix(g,lith+.01,rock);b=mix(b,lith+.025,rock);
+  const soil=field.bareSoil*.88;
+  r=mix(r,mix(.53,.63,t),soil);g=mix(g,mix(.43,.53,t),soil);b=mix(b,mix(.32,.41,t),soil);
+  const bank=(1-smooth(0,5,field.riverDistance))*.84;
+  r=mix(r,.63,bank);g=mix(g,.55,bank);b=mix(b,.42,bank);
+  r=mix(r,.91,field.snow*.88);g=mix(g,.92,field.snow*.88);b=mix(b,.94,field.snow*.88);
+  const wet=clamp01(field.waterDepth*.22);
+  r=mix(r,.23,wet);g=mix(g,.44,wet);b=mix(b,.40,wet);
   out.r=r;out.g=g;out.b=b;return out;
 }
 const grassSample={} as EarthTerrainSample;

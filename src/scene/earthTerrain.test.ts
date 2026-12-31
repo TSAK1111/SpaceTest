@@ -93,3 +93,18 @@ test('lush green material palette and forest masks preserve the summit vista',as
  const shoreColor=earthTerrainPigment(wet,.45);
  assert.ok(shoreColor.g>shoreColor.r);
 });
+
+test('panoramic skyline keeps near ground low and places major mountains at a believable distance',()=>{
+ const eye=EARTH_SUMMIT_HEIGHT+1.75;
+ let tallestAngle=-Infinity;
+ for(let bearing=0;bearing<360;bearing+=5){
+   const yaw=bearing*Math.PI/180;
+   for(let d=30;d<1150;d+=8){
+     const height=earthTerrainHeight(EARTH_SPAWN_X+Math.sin(yaw)*d,EARTH_SPAWN_Z-Math.cos(yaw)*d);
+     const angle=Math.atan2(height-eye,d)*180/Math.PI;
+     tallestAngle=Math.max(tallestAngle,angle);
+     if(d<120)assert.ok(angle<9,`near mountain wall: ${bearing}° ${d}m`);
+   }
+ }
+ assert.ok(tallestAngle>7&&tallestAngle<23,`skyline angle ${tallestAngle}`);
+});

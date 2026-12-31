@@ -99,8 +99,8 @@ function coloredRod(start:Tuple,end:Tuple,r0:number,r1:number,dark:number,light:
 }
 
 /** Irregular skirt, shoulder and curved crown — pine bough tiers instead of flat cones. */
-function needleTier(y:number,r:number,h:number,angle:number,seed:number,far:boolean){
-  const random=rng(seed),n=far?10:22;
+function needleTier(y:number,r:number,h:number,angle:number,seed:number,far:boolean,medium=false){
+  const random=rng(seed),n=far?10:medium?15:22;
   const positions:number[]=[],indices:number[]=[];
   for(let ring=0;ring<4;ring++){
     const rad=[r*.68,r,r*.44,r*.035][ring],level=[-.08,0,.57,1][ring]*h;
@@ -118,7 +118,7 @@ function needleTier(y:number,r:number,h:number,angle:number,seed:number,far:bool
   for(let i=1;i<n-1;i++)indices.push(0,i,i+1);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x1c482d,0x78a05e,seed,.35);
+  return tintGeo(g,0x254b32,0x708e53,seed,.35);
 }
 /** Long curled terminal branchlets break the perfect concentric skirt silhouette. */
 function branchlet(y:number,r:number,h:number,angle:number,seed:number){
@@ -136,21 +136,21 @@ function branchlet(y:number,r:number,h:number,angle:number,seed:number){
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x2b6138,0xa3bc76,seed,.48);
+  return tintGeo(g,0x356044,0x90a96c,seed,.48);
 }
 
-export function createPineGeometry(seed=17,far=false) {
+export function createPineGeometry(seed=17,far=false,medium=false) {
   const random=rng(seed),parts:THREE.BufferGeometry[]=[];
   parts.push(coloredRod([0,0,0],[.012,.94,-.01],.032,.005,0x51412e,0x9b8460,seed,far?5:9));
-  const tiers=far?4:8;
+  const tiers=far?4:medium?6:8;
   for(let i=0;i<tiers;i++){
     const t=i/tiers;
     const y=.19+t*.70,r=(.245*(1-t*.84))*(.88+random()*.21),h=.21+random()*.055;
     const angle=random()*TAU;
-    parts.push(needleTier(y,r,h,angle,seed+i*13,far));
+    parts.push(needleTier(y,r,h,angle,seed+i*13,far,medium));
     if(!far&&i<6){
-      for(let k=0;k<4;k++){
-        const a=angle+k*TAU/4+random()*.32;
+      for(let k=0;k<(medium?2:4);k++){
+        const a=angle+k*TAU/(medium?2:4)+random()*.32;
         parts.push(coloredRod([.008,y+.035,0],[Math.cos(a)*r*.81,y-.023,Math.sin(a)*r*.81],.008,.0018,0x594b37,0x8f7956,seed+i*7+k,5));
         parts.push(branchlet(y,r*(.88+random()*.15),h,a,seed+i*8+k));
       }
@@ -161,7 +161,7 @@ export function createPineGeometry(seed=17,far=false) {
 
 /** Sculpted leaf cluster, not a perfect sphere; wind-facing irregular silhouette. */
 function leafCluster(cx:number,y:number,cz:number,sx:number,sy:number,sz:number,seed:number,far:boolean,
-  dark=0x28543a,light=0xa7ba6d){
+  dark=0x305b3b,light=0x8da760){
   const g=far?new THREE.IcosahedronGeometry(1,0):new THREE.IcosahedronGeometry(1,1);
   const p=g.getAttribute('position');
   for(let i=0;i<p.count;i++){
@@ -172,17 +172,17 @@ function leafCluster(cx:number,y:number,cz:number,sx:number,sy:number,sz:number,
   p.needsUpdate=true;g.computeVertexNormals();
   return tintGeo(g,dark,light,seed,.44);
 }
-export function createDeciduousGeometry(seed=83,far=false){
+export function createDeciduousGeometry(seed=83,far=false,medium=false){
   const random=rng(seed),parts:THREE.BufferGeometry[]=[];
   parts.push(coloredRod([-.012,0,0],[.015,.69,.01],.045,.015,0x5c4d3e,0xa49478,seed,far?6:10));
-  const n=far?4:7;
+  const n=far?4:medium?5:7;
   for(let i=0;i<n;i++){
     const theta=i/n*TAU+random()*.53;
     const r=.155+random()*.10, x=Math.cos(theta)*r,z=Math.sin(theta)*r,y=.63+random()*.17;
     parts.push(coloredRod([.01,.32+i*.026,0],[x,y,z],.016,.005,0x5d5444,0x8f8067,seed+i,far?5:8));
-    if(!far)parts.push(coloredRod([x*.65,y-.13,z*.65],[x*.97,y+.10,z*.97],.009,.002,0x635745,0x9a8968,seed+i+20,5));
+    if(!far&&!medium)parts.push(coloredRod([x*.65,y-.13,z*.65],[x*.97,y+.10,z*.97],.009,.002,0x635745,0x9a8968,seed+i+20,5));
     parts.push(leafCluster(x,y+.055,z,.16+random()*.055,.185+random()*.055,.17+random()*.055,seed+i*9,far));
-    if(!far)parts.push(leafCluster(x*1.28,y+.11,z*1.14,.10,.12,.12,seed+i*9+44,false));
+    if(!far&&!medium)parts.push(leafCluster(x*1.28,y+.11,z*1.14,.10,.12,.12,seed+i*9+44,false));
   }
   parts.push(leafCluster(.01,.88,-.015,.22,.17,.22,seed+92,far));
   return mergeParts(parts);
@@ -593,9 +593,9 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet));
   // Geometry detail only for the near field; silhouettes preserve distant forest
   // density without re-creating trees as individual objects.
-  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,software),foliageMaterial,software?220:390);
+  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,false,software),foliageMaterial,software?220:390);
   const pineFar=makePool(group,resources,'alpine-pine-distant-instanced',createPineGeometry(27,true),foliageMaterial,software?510:1180);
-  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,software),foliageMaterial,software?130:260);
+  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,false,software),foliageMaterial,software?130:260);
   const decidFar=makePool(group,resources,'alpine-deciduous-distant-instanced',createDeciduousGeometry(91,true),foliageMaterial,software?290:600);
   const rock=makePool(group,resources,'terrain-granite-boulders-instanced',createAlpineBoulderGeometry(221),material,software?175:390);
   const shrub=makePool(group,resources,'terrain-alpine-shrubs-instanced',createShrubGeometry(182),foliageMaterial,software?140:320);

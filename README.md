@@ -329,3 +329,14 @@ flores e florestas de horizonte. O refúgio Aurora continua no cume.
   de clima, sombras de contato e resolução adaptativa configuráveis.
   As preferências ficam no navegador e não alteram a exploração orbital
   ou o estúdio cinematográfico. O hardware mantém seus limites de segurança.
+
+## Novo horizonte terrestre
+
+A paisagem do cume possui colinas irregulares, cordilheiras mais distantes,
+margens de água azul-jade e vegetação com maior diversidade e níveis de
+detalhe. Pássaros e borboletas procedurais aparecem em condições favoráveis.
+O terreno usa variação suave de pigmentos e microdetalhe filtrado, enquanto
+a neblina se acumula no vale e dissolve o horizonte nas condições densas.
+A noite tem um céu próprio, estrelas discretas e uma lua artificial
+procedural com crateras, halo e iluminação local, sem alterar a órbita
+da Lua do observatório solar.

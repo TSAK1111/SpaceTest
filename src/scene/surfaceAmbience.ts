@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { SurfaceWorldProfile } from './surfaceProfiles';
 import type { EarthDetail } from '../utils/earthGraphics';
+import {createEarthFauna} from './EarthFauna';
 import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_SPAWN_X, EARTH_SPAWN_Z } from './earthTerrain';
 
 export type SurfaceAmbientKind = 'pollen' | 'dust' | 'sulfur' | 'cloud' | 'ice' | 'plasma' | 'vacuum';
@@ -27,7 +28,7 @@ export function surfaceAmbientPreset(profile: Pick<SurfaceWorldProfile,'id'|'atm
   if (profile.id === 'moon' || profile.id === 'mercury' || profile.atmoDensity < 0.06)
     return {kind:'vacuum', particles:0, wisps:0, radius:0, speed:0, height:0, scale:0, opacity:0, additive:false, grass:false, research:true};
   if (profile.id === 'earth')
-    return {kind:'pollen', particles:112, wisps:14, radius:45, speed:1.25, height:7.0, scale:0.26, opacity:0.62, additive:false, grass:true, research:false};
+    return {kind:'pollen', particles:96, wisps:12, radius:35, speed:1.1, height:2.8, scale:0.16, opacity:0.49, additive:false, grass:true, research:false};
   if (profile.id === 'mars')
     return {kind:'dust', particles:310, wisps:60, radius:74, speed:7.2, height:2.8, scale:0.32, opacity:0.46, additive:false, grass:false, research:false};
   if (profile.id === 'venus')
@@ -114,12 +115,12 @@ export function buildPaperMeadow(bladeCount=7) {
   const positions=Array.from(grass.positions),tips=Array.from(grass.tips),tones=Array.from(grass.tones);
   const push=(p:number[],tip:number,tone:number)=>{positions.push(...p);tips.push(tip);tones.push(tone);};
   for (let i=0;i<2;i++) {
-    const x=i===0?-.105:.125,z=i===0?.072:-.09,h=.54+i*.14;
+    const x=i===0?-.105:.125,z=i===0?.072:-.09,h=.39+i*.12;
     const cx=x+.04*(i===0?1:-1),cz=z+.03;
     const root=[x,0,z],left=[x-.012,0,z],top=[cx,h,cz],right=[cx+.012,h,cz];
     push(left,0,1.1);push(root,0,1.1);push(top,1,1.1);
     push(root,0,1.1);push(right,1,1.1);push(top,1,1.1);
-    const leafCenter=[cx,h,cz],radius=.112+i*.014;
+    const leafCenter=[cx,h,cz],radius=.086+i*.010;
     for(let petal=0;petal<4;petal++){
       const a=petal*Math.PI/2+.5*i,dx=Math.cos(a),dz=Math.sin(a);
       const tip=[cx+dx*radius,h+.073,cz+dz*radius];
@@ -147,6 +148,8 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   let vegetationDetail:EarthDetail='high';
   let grass: THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial> | null=null;
   let grassSnapX=Number.NaN, grassSnapZ=Number.NaN;
+  const fauna=profile.id==='earth'?createEarthFauna(heightAt):null;
+  if(fauna){group.add(fauna.group);resources.push(fauna);}
   const detail = THREE.MathUtils.clamp(options.detail ?? 0.8, 0, 1);
   const grassCell = detail < .45 ? 1.8 : 1.25;
   const grassRadius = detail < .45 ? 10 : 13;
@@ -270,12 +273,12 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
         uniform float uLight;uniform float uWet;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;
         void main(){
           vec3 ink=vec3(.08,.18,.09);
-          vec3 green=mix(ink,vec3(.45,.72,.23),pow(vTip,.65));
-          vec3 sage=mix(vec3(.11,.25,.15),vec3(.53,.74,.39),pow(vTip,.78));
+          vec3 green=mix(ink,vec3(.38,.60,.24),pow(vTip,.65));
+          vec3 sage=mix(vec3(.11,.25,.15),vec3(.53,.67,.41),pow(vTip,.78));
           vec3 c=mix(green,sage,smoothstep(.59,.92,vTone)*.90);
           if(vTone>1.02){
             if(vBloom>.21) discard;
-            c=vTone<1.2 ? ink : mix(vec3(.59,.19,.31),vec3(.99,.70,.73),smoothstep(1.4,1.8,vTone));
+            c=vTone<1.2 ? ink : mix(vec3(.59,.19,.31),vec3(.95,.70,.74),smoothstep(1.4,1.8,vTone));
             if(vBloom<.055 && vTone>1.2)c=mix(vec3(.73,.48,.12),vec3(1.,.91,.58),smoothstep(1.4,1.8,vTone));
             else if(vBloom<.105&&vTone>1.2)c=mix(vec3(.44,.36,.63),vec3(.86,.77,.97),smoothstep(1.4,1.8,vTone));
           }
@@ -366,6 +369,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
       wetUniform.value=THREE.MathUtils.clamp(wet,0,1);
       gustUniform.value=THREE.MathUtils.clamp(.3+.3*Math.sin(time*.42+seed*.001)+wind*.68,0,1);
       const changed=nextDetail!==vegetationDetail;vegetationDetail=nextDetail;
+      fauna?.update(time,walkX,walkZ,light,wind,wet,nextDetail);
       if(grass){
         const sx=Math.floor(walkX/grassCell),sz=Math.floor(walkZ/grassCell);
         if(sx!==grassSnapX||sz!==grassSnapZ||changed){grassSnapX=sx;grassSnapZ=sz;rebuildGrass(sx,sz);}

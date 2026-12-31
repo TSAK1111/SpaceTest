@@ -83,3 +83,22 @@ test('precipitation clouds attenuate sunlight and share weather uniforms without
   assert.ok(fx.lighting.sunIntensity>sunlight*.90);
   fx.dispose();
 });
+
+test('local night palette is cool and walkable, without daylight-strength illumination',()=>{
+  const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
+  const frame={time:0,sunDir:new THREE.Vector3(-.4,-.8,-.4),walkX:-215,walkZ:-120,observerHeight:184};
+  fx.update(frame);
+  assert.ok(fx.lighting.skyColor.b>fx.lighting.skyColor.g*1.5);
+  assert.ok(fx.lighting.fogColor.b>fx.lighting.fogColor.r*1.7);
+  assert.ok(fx.lighting.ambientIntensity>=.15&&fx.lighting.ambientIntensity<.28);
+  assert.ok(fx.lighting.sunIntensity<.03);
+  fx.dispose();
+});
+
+test('dense fog horizon uses exactly the same tint as world terrain fog',()=>{
+  const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
+  fx.update({time:0,sunDir:new THREE.Vector3(0,.8,-.6),walkX:0,walkZ:0,observerHeight:180,
+    weather:{mode:'fog',activeMode:'fog',rain:0,cloud:.5,fog:.94,wet:.24,windX:.35,windZ:.55,lightning:0}});
+  assert.ok(fx.mesh.material.uniforms.uGroundFogTint.value.equals(fx.lighting.fogColor));
+  fx.dispose();
+});

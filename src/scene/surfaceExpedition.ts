@@ -2,7 +2,7 @@ import { EARTH_WAYPOINTS, EARTH_SPAWN_X, EARTH_SPAWN_Z, type EarthTerrainSample 
 import { createSurfaceWalker } from './surfaceTraversal';
 
 /** The mountain arrival is a real walkable location, not a detached camera cutscene. */
-export const EARTH_PANORAMA_VIEW = Object.freeze({ yaw: 1.02, pitch: -.16, fov: 72 });
+export const EARTH_PANORAMA_VIEW = Object.freeze({ yaw: 1.02, pitch: -.24, fov: 72 });
 export function createEarthExpeditionWalker() {
   return createSurfaceWalker(EARTH_SPAWN_X, EARTH_SPAWN_Z);
 }
