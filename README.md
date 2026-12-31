@@ -416,3 +416,7 @@ anisotrópica e, em hardware compatível, antialiasing SMAA e sombras direcionai
 PCF de alcance local. Os perfis móveis e por software conservam a resolução
 adaptativa, sombras de contato e antialiasing leve. O modo orbital e o estúdio
 cinematográfico continuam com suas próprias preferências.
+
+## Edição nativa Android — SpaceTest: Aurora
+
+O diretório [native/](native/README.md) contém a primeira versão jogável na engine Godot 4: renderização 3D nativa, exploração orbital, expedições planetárias, Vale Aurora, inventário, pesquisa, lambreta e clima. Execute `node scripts/bake-native.mjs` para gerar os materiais a partir dos geradores do projeto. A edição web continua independente.
