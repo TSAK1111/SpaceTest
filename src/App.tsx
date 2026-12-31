@@ -1,3 +1,4 @@
+import { sampleMonumentalPose, sampleSystemPose, radialCameraStep, adaptiveFreeFlightSpeed, collisionSafeCameraStep, monumentalNearPlane, type MonumentalPose, type OrbitalShot, type MonumentalContext, type CameraObstacle } from './scene/monumentalCamera';
 import { createCinematicHeroDetail } from './scene/cinematicHeroDetail';
 import { cinematicLensProfile } from './shaders/cinematicLens';
 import { CINEMA_SHOTS, firstCinemaShotIndex, nextCinemaShotIndex, manualCinemaShot, cinemaShotDuration, cinemaAspectValue, sampleCinemaPose, type CinemaShot, type CinemaShotStyle, type CinemaAspect } from './cinematography/cinematicDirector';
@@ -31,11 +32,9 @@ import {
   VENUS_CLOUD_SUPER_ROTATION,
   getPlanetOblateness,
   getPlanetaryNutationAmplitude,
-  getPhysicalAxialSpinRate,
+  getAxialRate, getSiderealHours, astronomyDelta, orbitalDaysPerSecond, orbitalAngleStep, wrapAstronomyAngle, effectiveAxialStep, nextMoonLocalSpin, type AstronomyClockMode,
   isVisualSpinRetrograde,
-  computeSmoothAxialSpinStep,
   getPlanetCameraProfile,
-  computeSunlitCameraOffset,
   getBodySafeCameraRadius,
   clampCameraOutsideSphere
 } from './utils/astronomy';
@@ -61,6 +60,7 @@ import {
   AtmosphereShader,
   EarthAtmosphereShader,
   PlanetaryRingShader,
+  PlanetaryRingShadowShader,
   BlackHoleAccretionShader,
   FILTER_PRESETS
 } from './shaders/cinematicShaders';
@@ -69,7 +69,7 @@ import { PhenomenaNavigator, PHENOMENON_NAMES } from './components/PhenomenaNavi
 import type { PhenomenonKind } from './scene/environmentPhenomena';
 import { findPhenomenonVantage } from './scene/phenomenaFocus';
 import { qualityPixelRatio, nextAdaptiveScale, readRenderPreferences, saveRenderPreferences, QUALITY_POSTFX, type GraphicsQuality } from './utils/renderQuality';
-import { TextureGen, loadRealPlanetTexture } from './textures/proceduralTextures';
+import { TextureGen, loadRealPlanetTexture, createRockyPlanetTextures } from './textures/proceduralTextures';
 import { PlanetIcon } from './components/PlanetIcon';
 import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
@@ -81,7 +81,7 @@ import { ExpeditionHUD } from './components/ExpeditionHUD';
 import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
 import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
 import { CosmicEventHUD } from './components/CosmicEventHUD';
-import { orbitalFocusBlend, orbitalNearPlane, orbitalFocusTolerance } from './scene/orbitalFocus';
+import { orbitalFocusBlend, orbitalFocusTolerance } from './scene/orbitalFocus';
 import {
   LightingStudioPanel,
   STELLAR_COLOR_PRESETS,
@@ -168,6 +168,8 @@ export default function App() {
   const [showAxisGuides, setShowAxisGuides] = useState<boolean>(false);
   const [simulationSpeed, setSimulationSpeed] = useState<number>(1.0);
   const [speedSliderVal, setSpeedSliderVal] = useState<number>(20);
+  const [simulationDirection, setSimulationDirection] = useState<1|-1>(1);
+  const [astronomyClockMode,setAstronomyClockMode]=useState<AstronomyClockMode>('DISPLAY');
   const [nebulaBrightness, setNebulaBrightness] = useState<number>(1.0);
   const [trailLength, setTrailLength] = useState<number>(1.35);
   const [activeFilter, setActiveFilter] = useState<string>('default');
@@ -394,6 +396,7 @@ export default function App() {
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const sunUniformsRef = useRef<{
     time: { value: number };
+    uSolarShear: { value: number };
     sunTint: { value: THREE.Vector3 };
     uCoreColor: { value: THREE.Vector3 };
     uRimColor: { value: THREE.Vector3 };
@@ -437,6 +440,8 @@ export default function App() {
   const cameraTargetRef = useRef<THREE.Vector3>(new THREE.Vector3());
   const cameraOffsetRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 60, 160));
   const simTimeRef = useRef<number>(0);
+  const simulatedDaysRef=useRef(0);
+  const astronomyClockModeRef=useRef<AstronomyClockMode>('DISPLAY');
   const isPausedRef = useRef<boolean>(false);
   const pausedAxialPlanetsRef = useRef<Set<string>>(new Set());
   const axialSpinSpeedRef = useRef<number>(1.0);
@@ -450,8 +455,6 @@ export default function App() {
     attachedBodyId: string;
   } | null>(null);
   const sunSpinFactorRef = useRef<number>(1.0);
-  const moonSpinFactorRef = useRef<number>(1.0);
-  const moonLibrationPhaseRef = useRef<number>(0);
   const simSpeedRef = useRef<number>(1.0);
   const sunIntensityRef = useRef<number>(3.1);
   const ambientIntensityRef = useRef<number>(0.10);
@@ -496,6 +499,7 @@ export default function App() {
   const tourIndexRef = useRef<number>(3);
 
   // Free Fly State (100% untethered from any planet, inertial velocity damping)
+  const scaleTelemetryRef=useRef<HTMLSpanElement|null>(null);
   const freeFlyRef = useRef({
     position: new THREE.Vector3(0, 260, 850),
     velocity: new THREE.Vector3(0, 0, 0),
@@ -914,14 +918,11 @@ export default function App() {
     }
 
     // Reset Earth special perspective if selecting another planet
-    if (id !== 'earth' && earthPerspectiveRef.current !== 'DEFAULT') {
+    if (earthPerspectiveRef.current !== 'DEFAULT') {
       earthPerspectiveRef.current = 'DEFAULT';
       setEarthPerspective('DEFAULT');
     }
-    if (cameraRef.current) {
-      cameraRef.current.fov = 48;
-      cameraRef.current.updateProjectionMatrix();
-    }
+    if(cameraModeRef.current==='ORBITAL'&&controlsRef.current)controlsRef.current.enabled=true;
 
     // Highlight orbit line, volumetric light beam ribbon, and trail
     orbitLinesMapRef.current.forEach((line, pid) => {
@@ -935,7 +936,7 @@ export default function App() {
       }
     });
     if (controlsRef.current) {
-      controlsRef.current.minDistance = getBodySafeCameraRadius(id);
+      controlsRef.current.minDistance = cameraModeRef.current==='FREE'?.1:getBodySafeCameraRadius(id);
     }
 
     // Never yank camera if in untethered FREE mode
@@ -1000,13 +1001,12 @@ export default function App() {
       handleChangeCameraMode('ORBITAL');
     }
 
-    const activeId = selectedBodyIdRef.current;
-    if (pov === 'DEFAULT') {
-      focusOnSelected(activeId);
-    } else if (earthPerspectiveRef.current !== 'DEFAULT') {
-      earthPerspectiveRef.current = 'DEFAULT';
-      setEarthPerspective('DEFAULT');
+    const activeId=selectedBodyIdRef.current;
+    if(earthPerspectiveRef.current!=='DEFAULT'){
+      earthPerspectiveRef.current='DEFAULT';setEarthPerspective('DEFAULT');
     }
+    if(controlsRef.current)controlsRef.current.enabled=pov==='DEFAULT';
+    if(pov==='DEFAULT')focusOnSelected(activeId);else cameraOffsetRef.current.set(0,0,0);
 
     audioRef.current?.playWhoosh();
   };
@@ -1027,124 +1027,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPovAutoCycle, povSpeed]);
 
-  // Switch Earth Scale Perspectives
+  // Earth views use the same collision-safe target-relative director.
   const handleSetEarthPerspective = (persp: 'DEFAULT' | 'STRATOSPHERE' | 'EARTHRISE' | 'PALE_BLUE_DOT') => {
-    setEarthPerspective(persp);
-    earthPerspectiveRef.current = persp;
-    if (cameraModeRef.current !== 'ORBITAL') {
-      handleChangeCameraMode('ORBITAL');
-    }
-
-    const earthObj = planetsMapRef.current.get('earth');
-    const camera = cameraRef.current;
-    const controls = controlsRef.current;
-
-    if (camera && earthObj) {
-      const earthPos = new THREE.Vector3();
-      earthObj.mesh.getWorldPosition(earthPos);
-
-      if (persp === 'STRATOSPHERE') {
-        camera.fov = 38;
-        camera.updateProjectionMatrix();
-        // Position strictly outside Earth's R=6.0 sphere over the sunlit limb
-        const toSun = earthPos.clone().multiplyScalar(-1).normalize();
-        const side = new THREE.Vector3(-toSun.z, 0, toSun.x);
-        const camPos = earthPos
-          .clone()
-          .addScaledVector(toSun, 6.2)
-          .addScaledVector(side, 3.35)
-          .add(new THREE.Vector3(0, 1.35, 0));
-        const lookPos = earthPos
-          .clone()
-          .addScaledVector(side, -3.5)
-          .addScaledVector(toSun, -2.5)
-          .add(new THREE.Vector3(0, -0.35, 0));
-        camera.position.copy(camPos);
-        if (controls) {
-          controls.target.copy(lookPos);
-          controls.update();
-        }
-      } else if (persp === 'EARTHRISE') {
-        camera.fov = 38;
-        camera.updateProjectionMatrix();
-        const moonMesh = earthObj.mesh.getObjectByName('earth-moon') as THREE.Mesh;
-        if (moonMesh) {
-          const moonPos = new THREE.Vector3();
-          moonMesh.getWorldPosition(moonPos);
-          // Offset behind Moon (R=0.60) looking past the lunar horizon toward Earth
-          const awayFromEarth = moonPos.clone().sub(earthPos).normalize();
-          const camPos = moonPos
-            .clone()
-            .addScaledVector(awayFromEarth, 1.15)
-            .add(new THREE.Vector3(0, 0.58, 0));
-          camera.position.copy(camPos);
-          if (controls) {
-            controls.target.copy(earthPos);
-            controls.update();
-          }
-        }
-      } else if (persp === 'PALE_BLUE_DOT') {
-        camera.fov = 26;
-        camera.updateProjectionMatrix();
-        const camPos = earthPos.clone().add(new THREE.Vector3(120, 55, 140));
-        camera.position.copy(camPos);
-        if (controls) {
-          controls.target.copy(earthPos);
-          controls.update();
-        }
-      } else {
-        const profile = getPlanetCameraProfile('earth');
-        camera.fov = profile.fov;
-        camera.updateProjectionMatrix();
-        focusOnSelected('earth');
-      }
-    }
+    if(selectedBodyIdRef.current!=='earth')handleSelectPlanet('earth',false);
+    planetPOVRef.current='DEFAULT';setPlanetPOV('DEFAULT');
+    setIsPovAutoCycle(false);
+    earthPerspectiveRef.current=persp;setEarthPerspective(persp);
+    if(cameraModeRef.current!=='ORBITAL')handleChangeCameraMode('ORBITAL');
+    if(controlsRef.current)controlsRef.current.enabled=persp==='DEFAULT';
+    if(persp==='DEFAULT')focusOnSelected('earth');else cameraOffsetRef.current.set(0,0,0);
     audioRef.current?.playWhoosh();
   };
 
-  // Focus camera on selected object with calibrated per-planet sunlit framing
-  const focusOnSelected = (id = selectedBodyIdRef.current) => {
-    const obj = planetsMapRef.current.get(id);
-    if (!obj) return;
-    const pos = new THREE.Vector3();
-    if (id === 'sun') {
-      pos.set(0, 0, 0);
-    } else {
-      obj.mesh.getWorldPosition(pos);
-    }
-
-    const profile = getPlanetCameraProfile(id);
-    const offset = computeSunlitCameraOffset(profile, pos.x, pos.y, pos.z);
-    cameraTargetRef.current.copy(pos);
-    cameraOffsetRef.current.set(offset.x, offset.y, offset.z);
+  const getExplorationContext=(id:string,aspect:number):MonumentalContext|null=>{
+    const body=planetsMapRef.current.get(id);
+    if(!body)return null;
+    const center=body.mesh.getWorldPosition(new THREE.Vector3());
+    const axis=body.tiltGroup?new THREE.Vector3(0,1,0).applyQuaternion(body.tiltGroup.getWorldQuaternion(new THREE.Quaternion())):undefined;
+    return {id,center,axis,aspect,sun:planetsMapRef.current.get('sun')?.mesh.getWorldPosition(new THREE.Vector3()),moon:id==='earth'?planetsMapRef.current.get('moon')?.mesh.getWorldPosition(new THREE.Vector3()):undefined};
   };
-
-  // Calibrated offset for TOP (polar zenith map) and SIDE (edge-on terminator profile)
+  // Default framing occupies ~91% of the limiting viewport dimension
+  // while preserving the complete disk (or prominent rings) in portrait.
+  const focusOnSelected = (id = selectedBodyIdRef.current) => {
+    const context=getExplorationContext(id,cameraRef.current?.aspect??window.innerWidth/Math.max(1,window.innerHeight));
+    if(!context)return;
+    const pose=sampleMonumentalPose('DEFAULT',context);
+    cameraTargetRef.current.copy(context.center);
+    cameraOffsetRef.current.copy(pose.position).sub(context.center);
+  };
   const getTopOrSideOffset = (mode: 'TOP' | 'SIDE', id = selectedBodyIdRef.current) => {
-    const out = new THREE.Vector3();
-    if (id === 'sun') {
-      if (mode === 'TOP') {
-        return out.set(0, 960, 140); // Slight forward tilt adds dramatic orbital depth
-      }
-      return out.set(0, 56, 1260); // Full ecliptic edge-on slice across the Solar System
-    }
-    const obj = planetsMapRef.current.get(id);
-    const profile = getPlanetCameraProfile(id);
-    const pos = new THREE.Vector3();
-    if (obj) obj.mesh.getWorldPosition(pos);
-    const horizLen = Math.hypot(pos.x, pos.z) || 1;
-    const awayX = pos.x / horizLen;
-    const awayZ = pos.z / horizLen;
-    const sideX = -awayZ;
-    const sideZ = awayX;
-
-    if (mode === 'TOP') {
-      const dist = Math.max(profile.outerExtent * 2.55, profile.focusDistance * 1.38);
-      return out.set(-awayX * profile.visualRadius * 0.25, dist, -awayZ * profile.visualRadius * 0.25 + 0.01);
-    }
-    // SIDE: clean perpendicular view straight across the day/night terminator!
-    const sideDist = Math.max(profile.outerExtent * 1.75, profile.focusDistance * 1.04);
-    return out.set(sideX * sideDist, profile.visualRadius * 0.09, sideZ * sideDist);
+    const aspect=cameraRef.current?.aspect??window.innerWidth/Math.max(1,window.innerHeight);
+    if(id==='sun')return sampleSystemPose(aspect,mode==='TOP',0,true).position;
+    const context=getExplorationContext(id,aspect);
+    if(!context)return new THREE.Vector3(0,25,0);
+    return sampleMonumentalPose(mode,context).position.sub(context.center);
   };
 
   // Sync camera mode option refs
@@ -1228,15 +1144,18 @@ export default function App() {
     }
 
     if (mode === 'ORBITAL') {
-      controls.enabled = true;
+      if(prevMode==='ORBITAL'){
+        planetPOVRef.current='DEFAULT';setPlanetPOV('DEFAULT');earthPerspectiveRef.current='DEFAULT';setEarthPerspective('DEFAULT');
+      }
+      controls.enabled=planetPOVRef.current==='DEFAULT'&&earthPerspectiveRef.current==='DEFAULT';
       controls.enablePan = true;
-      camera.fov = getPlanetCameraProfile(selectedBodyIdRef.current).fov;
-      camera.updateProjectionMatrix();
-      focusOnSelected();
+      controls.minDistance=getBodySafeCameraRadius(selectedBodyIdRef.current);
+      if(controls.enabled)focusOnSelected();else cameraOffsetRef.current.set(0,0,0);
     } else if (mode === 'FREE') {
       // Untethered Free Camera with smooth inertial flight
       const forwardDir = new THREE.Vector3();
       camera.getWorldDirection(forwardDir);
+      camera.up.set(0,1,0);
       freeFlyRef.current.position.copy(camera.position);
       freeFlyRef.current.velocity.set(0, 0, 0);
       freeFlyRef.current.yaw = Math.atan2(-forwardDir.x, -forwardDir.z);
@@ -1245,6 +1164,7 @@ export default function App() {
       cameraOffsetRef.current.set(0, 0, 0);
       controls.enabled = true;
       controls.enablePan = true;
+      controls.minDistance=.10;
       controls.screenSpacePanning = true;
       controls.target.copy(camera.position).addScaledVector(forwardDir, 120);
       controls.update();
@@ -1290,7 +1210,7 @@ export default function App() {
       controls.enabled = false;
       cameraOffsetRef.current.set(0, 0, 0);
     } else if (mode === 'TOUR') {
-      controls.enabled = true;
+      controls.enabled = false;
       controls.enablePan = false;
       tourTimerRef.current = 0;
       setTourPaused(false);
@@ -1473,7 +1393,7 @@ export default function App() {
 
       ctx.font = `${Math.max(11, Math.round(w * 0.0085))}px "Share Tech Mono", monospace`;
       ctx.fillStyle = 'rgba(235, 247, 255, 0.72)';
-      const jdText = formatJulianDate(simTimeRef.current);
+      const jdText = formatJulianDate(simulatedDaysRef.current);
       const opticsText = `${jdText}  |  FOV ${photoFov}°  |  LUT: ${activeFilter.toUpperCase()}  |  CÂMERA: ${cameraMode}`;
       ctx.fillText(opticsText, padX, h - padY);
       ctx.restore();
@@ -2241,6 +2161,7 @@ export default function App() {
     sunProminenceOpacityRef.current = initialPreset.prominenceOpacity;
     const sunUniforms = {
       time: { value: 0 },
+      uSolarShear: { value: 0 },
       sunTint: { value: new THREE.Vector3(...initialPreset.tint) },
       uCoreColor: { value: new THREE.Vector3(...initialPreset.coreColor) },
       uRimColor: { value: new THREE.Vector3(...initialPreset.rimColor) },
@@ -2261,6 +2182,8 @@ export default function App() {
       })
     );
     sunMesh.name = 'sun-photosphere';
+    sunMesh.rotation.order='ZYX';
+    sunMesh.rotation.z=THREE.MathUtils.degToRad(sunData.axialTilt);
     scene.add(sunMesh);
     sunMeshRef.current = sunMesh;
 
@@ -2444,7 +2367,8 @@ export default function App() {
 
       let pMat: THREE.MeshStandardMaterial;
       if (p.id === 'mercury') {
-        pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createMercury(), roughness: 0.85 });
+        const rocky=createRockyPlanetTextures('mercury');
+        pMat = new THREE.MeshStandardMaterial({...rocky,bumpScale:p.radius*.0055,roughness:.88,metalness:0});
       } else if (p.id === 'venus') {
         pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createVenus(), roughness: 0.35 });
       } else if (p.id === 'earth') {
@@ -2457,7 +2381,8 @@ export default function App() {
           metalness: 0.12
         });
       } else if (p.id === 'mars') {
-        pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createMars(), roughness: 0.8 });
+        const rocky=createRockyPlanetTextures('mars');
+        pMat = new THREE.MeshStandardMaterial({...rocky,bumpScale:p.radius*.0055,roughness:.88,metalness:0});
       } else if (p.id === 'jupiter') {
         pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createJupiter(), roughness: 0.6 });
       } else if (p.id === 'saturn') {
@@ -2467,7 +2392,8 @@ export default function App() {
       } else if (p.id === 'neptune') {
         pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createNeptune(), roughness: 0.3 });
       } else if (p.id === 'pluto') {
-        pMat = new THREE.MeshStandardMaterial({ map: TextureGen.createPluto(), roughness: 0.85 });
+        const rocky=createRockyPlanetTextures('pluto');
+        pMat = new THREE.MeshStandardMaterial({...rocky,bumpScale:p.radius*.0055,roughness:.88,metalness:0});
       } else {
         pMat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.85 });
       }
@@ -2483,9 +2409,13 @@ export default function App() {
 
       // Stream in real photographic NASA texture maps asynchronously with max anisotropy
       const maxAniso = renderer.capabilities.getMaxAnisotropy();
+      if(pMat.map)pMat.map.anisotropy=maxAniso;
+      if(pMat.bumpMap)pMat.bumpMap.anisotropy=maxAniso;
+      if(pMat.roughnessMap)pMat.roughnessMap.anisotropy=maxAniso;
       loadRealPlanetTexture(p.id, ({ map, normal, specular, clouds, night }) => {
         map.anisotropy = maxAniso;
         pMat.map = map;
+        if(['mercury','mars','pluto'].includes(p.id))pMat.bumpScale=p.radius*.0025;
         if (normal) {
           normal.anisotropy = maxAniso;
           pMat.normalMap = normal;
@@ -2855,6 +2785,20 @@ export default function App() {
         ringMesh.rotation.x = Math.PI / 2;
         pTiltGroup.add(ringMesh);
 
+        // Rings cast their radial optical-depth pattern back onto the upper
+        // cloud deck. Exact same ring alpha texture; no added shadow map.
+        if(p.id==='saturn'||p.id==='uranus'||p.id==='neptune'){
+          const shadowMaterial=new THREE.ShaderMaterial({
+            uniforms:{uRingTexture:{value:ringTex},uSunPosition:{value:new THREE.Vector3()},uInnerRadius:{value:rIn},uOuterRadius:{value:rOut},
+              uShadowStrength:{value:p.id==='saturn'?.70:.26}},
+            vertexShader:PlanetaryRingShadowShader.vertexShader,fragmentShader:PlanetaryRingShadowShader.fragmentShader,
+            side:THREE.FrontSide,transparent:true,depthWrite:false,depthTest:true,toneMapped:false
+          });
+          const shadowReceiver=new THREE.Mesh(new THREE.SphereGeometry(p.radius*1.013,isSoftwareGl?48:80,isSoftwareGl?32:60),shadowMaterial);
+          shadowReceiver.scale.set(1,pOblate,1);shadowReceiver.name=p.id+'-ring-shadow';
+          shadowReceiver.renderOrder=1;ringMesh.renderOrder=2;pTiltGroup.add(shadowReceiver);
+        }
+
         // 3D shimmering ice-crystal micro-particle ring halo (Saturn, Uranus, Neptune)
         if (p.id === 'saturn' || p.id === 'uranus' || p.id === 'neptune') {
           const iceCount = p.id === 'saturn' ? (isSoftwareGl ? 650 : 1300) : (isSoftwareGl ? 240 : 480);
@@ -3117,8 +3061,11 @@ export default function App() {
     };
     applyResolutionRef.current = () => { qualityScale = 1; syncResolution(); };
     const handleResize = () => {
+      const previousAspect=camera.aspect;
       camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       camera.updateProjectionMatrix();
+      if(cameraModeRef.current==='ORBITAL'&&planetPOVRef.current==='DEFAULT'&&earthPerspectiveRef.current==='DEFAULT'&&!isPhotoModeRef.current&&Math.abs(camera.aspect-previousAspect)>.18)focusOnSelected();
+      if(cameraModeRef.current==='TOP'||cameraModeRef.current==='SIDE')camTransitionActiveRef.current=true;
       syncResolution();
     };
     syncResolution();
@@ -3351,8 +3298,14 @@ export default function App() {
         sampleStartedAt = now;
       }
 
-      if (!simulationPaused && !cutsceneRef.current.active) {
-        simTimeRef.current += delta * simSpeedRef.current;
+      const astroPaused=simulationPaused||cutsceneRef.current.active;
+      const astroDt=astronomyDelta(rawDelta,astroPaused,document.hidden);
+      const simSpeed=simSpeedRef.current;
+      const orbitDays=astroDt*simSpeed*orbitalDaysPerSecond(astronomyClockModeRef.current);
+      if(astroDt>0){
+        simulatedDaysRef.current+=orbitDays;
+        // Artistic shader/convection timing remains separate from the Julian orbital clock.
+        simTimeRef.current+=delta*simSpeed;
       }
 
       // Live Audio Sync Values
@@ -3387,7 +3340,7 @@ export default function App() {
 
       // Gentle asteroid & Kuiper belt orbital drift
       if (!simulationPaused && !cutsceneRef.current.active) {
-        const beltSpin = delta * 0.008 * simSpeedRef.current * (1 + mEnergy * 0.45);
+        const beltSpin = -astroDt * 0.008 * simSpeed * (astronomyClockModeRef.current==='LINKED'?.00625:1) * (1 + mEnergy * .45);
         if (asteroidBeltRef.current) asteroidBeltRef.current.rotation.y += beltSpin;
         if (asteroidRocksRef.current) asteroidRocksRef.current.rotation.y += beltSpin;
         if (kuiperBeltRef.current) kuiperBeltRef.current.rotation.y += beltSpin * 0.45;
@@ -3395,7 +3348,7 @@ export default function App() {
 
       // Animate spacecraft (JWST, Voyager 1, Cassini) & major moons (Galilean, Titan)
       if (!cutsceneRef.current.active) {
-        spacecraftPack.update(delta * Math.abs(simSpeedRef.current || 1), simulationPaused);
+        spacecraftPack.update(astroDt * simSpeed, simulationPaused);
       }
 
       // Smooth auto-exposure trim in CINEMATIC mode or when gazing straight into the Sun
@@ -3511,28 +3464,20 @@ export default function App() {
         sunHaloSpriteRef.current.scale.setScalar(CELESTIAL_DATA[0].radius * 5.2 * haloPulse);
         sunHaloSpriteRef.current.material.opacity = cutsceneRef.current.active ? 0.25 : 0.68;
       }
-      // Inertial angular-momentum damping on the axial speed slider multiplier
-      currentAxialSpeedRef.current = THREE.MathUtils.damp(
-        currentAxialSpeedRef.current,
-        axialSpinSpeedRef.current,
-        5.5,
-        delta
-      );
-      const smoothAxialMul = currentAxialSpeedRef.current;
-
-      const isSunAxialAllowed = shouldPlanetRotateAxially('sun', simulationPaused, pausedAxialPlanetsRef.current);
-      sunSpinFactorRef.current = THREE.MathUtils.damp(sunSpinFactorRef.current, isSunAxialAllowed ? 1.0 : 0.0, 6.5, delta);
-      if (sunMeshRef.current && sunSpinFactorRef.current > 1e-4) {
-        const sunSimScale = THREE.MathUtils.clamp(simSpeedRef.current, -3.0, 3.0);
-        sunMeshRef.current.rotation.y += computeSmoothAxialSpinStep(
-          0.002,
-          sunSimScale,
-          smoothAxialMul,
-          sunSpinFactorRef.current,
-          delta
-        );
-        if (Math.abs(sunMeshRef.current.rotation.y) > Math.PI * 20) {
-          sunMeshRef.current.rotation.y %= Math.PI * 2;
+      // Axial speed is proportional to the NASA sidereal periods, not frame increments.
+      // Brakes stop immediately; resuming accelerates gently from the same angle.
+      currentAxialSpeedRef.current=axialSpinSpeedRef.current===0?0:THREE.MathUtils.damp(
+        currentAxialSpeedRef.current,axialSpinSpeedRef.current,5.5,astroDt);
+      const smoothAxialMul=currentAxialSpeedRef.current;
+      const isSunAxialAllowed=shouldPlanetRotateAxially('sun',astroPaused,pausedAxialPlanetsRef.current);
+      sunSpinFactorRef.current=isSunAxialAllowed?THREE.MathUtils.damp(sunSpinFactorRef.current,1,6.5,astroDt):0;
+      if(sunMeshRef.current){
+        const step=effectiveAxialStep(getAxialRate('sun',CELESTIAL_DATA[0].axialTilt),simSpeed,
+          smoothAxialMul*sunSpinFactorRef.current,astroDt,isSunAxialAllowed);
+        if(step!==0){
+          sunMeshRef.current.rotation.y=wrapAstronomyAngle(sunMeshRef.current.rotation.y+step);
+          // Local prograde Y is negative; shear adds the latitude-dependent polar lag.
+          if(sunUniformsRef.current)sunUniformsRef.current.uSolarShear.value-=step*.30;
         }
       }
 
@@ -3747,10 +3692,7 @@ export default function App() {
           const item = planetsMapRef.current.get(p.id);
           if (!item) continue;
 
-          if (!simulationPaused && p.period > 0) {
-            const meanMotion = (Math.PI * 2) / (p.period * 0.15);
-            item.orbitAngle += meanMotion * delta * simSpeedRef.current;
-          }
+          if(orbitDays!==0&&p.period>0)item.orbitAngle=wrapAstronomyAngle(item.orbitAngle+orbitalAngleStep(p.period,orbitDays));
 
           const a = p.distance;
           const e = p.eccentricity;
@@ -3758,47 +3700,32 @@ export default function App() {
           const r = (a * (1 - e * e)) / (1 + e * Math.cos(theta));
 
           item.mesh.position.set(r * Math.cos(theta), 0, r * Math.sin(theta));
-          const isAxialAllowed = shouldPlanetRotateAxially(p.id, simulationPaused, pausedAxialPlanetsRef.current);
-          const nextSpinFactor = THREE.MathUtils.damp(
-            item.currentSpinFactor ?? 1.0,
-            isAxialAllowed ? 1.0 : 0.0,
-            6.5,
-            delta
-          );
-          item.currentSpinFactor = nextSpinFactor;
+          const isAxialAllowed=shouldPlanetRotateAxially(p.id,astroPaused,pausedAxialPlanetsRef.current);
+          const nextSpinFactor=isAxialAllowed?THREE.MathUtils.damp(item.currentSpinFactor??1,1,6.5,astroDt):0;
+          item.currentSpinFactor=nextSpinFactor;
+          const spinTarget=item.spinMesh||item.mesh;
+          const physRotRate=getAxialRate(p.id,p.axialTilt);
+          const axialStep=effectiveAxialStep(physRotRate,simSpeed,smoothAxialMul*nextSpinFactor,astroDt,isAxialAllowed);
+          if(axialStep!==0)spinTarget.rotation.y=wrapAstronomyAngle(spinTarget.rotation.y+axialStep);
 
-          const spinTarget = item.spinMesh || item.mesh;
-          const physRotRate = getPhysicalAxialSpinRate(p.axialTilt, p.rotSpeed);
-          const axialStep = computeSmoothAxialSpinStep(
-            physRotRate,
-            simSpeedRef.current,
-            smoothAxialMul,
-            nextSpinFactor,
-            delta
-          );
-          if (axialStep !== 0) {
-            spinTarget.rotation.y += axialStep;
-            if (Math.abs(spinTarget.rotation.y) > Math.PI * 20) {
-              spinTarget.rotation.y %= Math.PI * 2;
-            }
-          }
-
-          // Subtle gyroscopic micro-nutation for tilted worlds (keeps rings locked in tiltGroup)
-          const nutAmp = getPlanetaryNutationAmplitude(p.id);
-          if (item.tiltGroup && nutAmp > 0) {
-            item.tiltGroup.rotation.x = Math.sin(simTimeRef.current * 0.42 + i * 1.7) * nutAmp;
+          // Decorative nutation remains subtle and freezes with the selected body's spin.
+          const nutAmp=getPlanetaryNutationAmplitude(p.id);
+          if(item.tiltGroup&&nutAmp>0&&axialStep!==0){
+            const phase=(item.tiltGroup.userData.axialNutationPhase??i*1.7)+astroDt*simSpeed*smoothAxialMul*nextSpinFactor*.42;
+            item.tiltGroup.userData.axialNutationPhase=wrapAstronomyAngle(phase);
+            item.tiltGroup.rotation.x=Math.sin(phase)*nutAmp;
           }
 
           // Differential atmospheric super-rotation for Venus & gas giants
           if (p.id === 'venus') {
             const vClouds = item.mesh.getObjectByName('venus-super-clouds');
             if (vClouds && axialStep !== 0) {
-              vClouds.rotation.y += axialStep * VENUS_CLOUD_SUPER_ROTATION;
+              vClouds.rotation.y = wrapAstronomyAngle(vClouds.rotation.y + axialStep * VENUS_CLOUD_SUPER_ROTATION);
             }
           } else if (p.id === 'jupiter' || p.id === 'saturn' || p.id === 'neptune') {
             const jet = item.mesh.getObjectByName(`${p.id}-jetstream`);
             if (jet && axialStep !== 0) {
-              jet.rotation.y += axialStep * GAS_GIANT_BAND_DRIFT_RATIO;
+              jet.rotation.y = wrapAstronomyAngle(jet.rotation.y + axialStep * GAS_GIANT_BAND_DRIFT_RATIO);
             }
           }
 
@@ -3830,13 +3757,7 @@ export default function App() {
           // Update planetary ring shader planet center for real shadow casting (zero GC) + subtle icy drift & caustic time
           if (p.hasRings) {
             const ring = item.mesh.getObjectByName(`${p.id}-ring`) as THREE.Mesh;
-            const ringDrift = computeSmoothAxialSpinStep(
-              physRotRate < 0 ? -0.00045 : 0.00045,
-              simSpeedRef.current,
-              smoothAxialMul,
-              nextSpinFactor,
-              delta
-            );
+            const ringDrift=effectiveAxialStep(Math.sign(physRotRate)*.027,simSpeed,smoothAxialMul*nextSpinFactor,astroDt,isAxialAllowed);
             if (ring) {
               if (ringDrift !== 0) ring.rotation.z += ringDrift;
               if (ring.material instanceof THREE.ShaderMaterial) {
@@ -3857,14 +3778,7 @@ export default function App() {
             // Atmospheric super-rotation differential drift around Earth's tilted polar axis
             const clouds = item.mesh.getObjectByName('earth-clouds');
             if (clouds) {
-              const cloudStep = computeSmoothAxialSpinStep(
-                physRotRate * CLOUD_DRIFT_RATIO,
-                simSpeedRef.current,
-                smoothAxialMul,
-                nextSpinFactor,
-                delta
-              );
-              if (cloudStep !== 0) clouds.rotation.y += cloudStep;
+              if(axialStep!==0)clouds.rotation.y=wrapAstronomyAngle(clouds.rotation.y+axialStep*CLOUD_DRIFT_RATIO);
             }
 
             const outerAtmo = item.mesh.getObjectByName('earth-outer-atmosphere') as THREE.Mesh;
@@ -3880,29 +3794,20 @@ export default function App() {
               nightLights.material.uniforms.uSunPosition.value.set(0, 0, 0);
             }
 
-            // Moon orbit motion (decoupled from Earth's axial spin)
-            const moonPivot = item.mesh.getObjectByName('moon-pivot') as THREE.Group;
-            if (moonPivot && !simulationPaused) {
-              moonPivot.rotation.y += 0.0028 * simSpeedRef.current * (delta * 60);
-            }
-            // Synchronous lunar tidal locking with gentle optical libration
-            const isMoonAxialAllowed = shouldPlanetRotateAxially('moon', simulationPaused, pausedAxialPlanetsRef.current);
-            moonSpinFactorRef.current = THREE.MathUtils.damp(
-              moonSpinFactorRef.current,
-              isMoonAxialAllowed ? 1.0 : 0.0,
-              6.5,
-              delta
-            );
-            moonLibrationPhaseRef.current += delta * simSpeedRef.current * smoothAxialMul * moonSpinFactorRef.current * 0.45;
-            if (moonMeshRef.current) {
-              moonMeshRef.current.rotation.y = Math.PI / 4 + Math.sin(moonLibrationPhaseRef.current) * 0.06;
+            // Lunar orbit uses the axial clock in both modes, preserving the sidereal
+            // ratio and synchronous rotation. The parent tilt is independent of Earth spin.
+            const moonPivot=item.mesh.getObjectByName('moon-pivot') as THREE.Group;
+            const moonOrbitStep=effectiveAxialStep(getAxialRate('moon',MOON_DATA.axialTilt),simSpeed,1,astroDt);
+            if(moonPivot&&moonOrbitStep!==0)moonPivot.rotation.y=wrapAstronomyAngle(moonPivot.rotation.y+moonOrbitStep);
+            const isMoonAxialAllowed=shouldPlanetRotateAxially('moon',astroPaused,pausedAxialPlanetsRef.current)&&axialSpinSpeedRef.current>0&&simSpeed!==0;
+            if(moonMeshRef.current&&astroDt>0){
+              moonMeshRef.current.rotation.y=nextMoonLocalSpin(moonMeshRef.current.rotation.y,moonOrbitStep,smoothAxialMul,astroDt,isMoonAxialAllowed,
+                Math.abs(axialSpinSpeedRef.current-1)<.0001&&Math.abs(smoothAxialMul-1)<.01);
             }
 
-            // ISS orbit motion (rapid 92-minute orbit, decoupled from Earth's surface spin)
-            const issPivot = item.mesh.getObjectByName('iss-pivot') as THREE.Group;
-            if (issPivot && !simulationPaused) {
-              issPivot.rotation.y += 0.038 * simSpeedRef.current * (delta * 60);
-            }
+            // ISS keeps its visual orbit, synchronized with signed simulation speed.
+            const issPivot=item.mesh.getObjectByName('iss-pivot') as THREE.Group;
+            if(issPivot&&astroDt>0)issPivot.rotation.y=wrapAstronomyAngle(issPivot.rotation.y-effectiveAxialStep(2.28,simSpeed,1,astroDt));
           }
         }
 
@@ -3926,13 +3831,12 @@ export default function App() {
                 ag.lineMat.color.setHex(col);
                 ag.accentMat.color.setHex(col);
                 // Invert arc orientation when local spin is negative so arrowheads match spin direction
-                ag.arcGroup.scale.x = getPhysicalAxialSpinRate(selEntry.data.axialTilt, selEntry.data.rotSpeed) < 0 ? -1 : 1;
+                ag.arcGroup.scale.x = getAxialRate(selId,selEntry.data.axialTilt) < 0 ? -1 : 1;
               }
-              const spinRate = getPhysicalAxialSpinRate(selEntry.data.axialTilt, selEntry.data.rotSpeed);
-              const isSelAllowed = shouldPlanetRotateAxially(selId, simulationPaused, pausedAxialPlanetsRef.current);
-              if (isSelAllowed) {
-                ag.arcGroup.rotation.y += spinRate * simSpeedRef.current * smoothAxialMul * 0.55 * (delta * 60);
-              }
+              const spinRate = getAxialRate(selId,selEntry.data.axialTilt);
+              const isSelAllowed=shouldPlanetRotateAxially(selId,astroPaused,pausedAxialPlanetsRef.current);
+              const guideStep=effectiveAxialStep(spinRate,simSpeed,smoothAxialMul*.55,astroDt,isSelAllowed);
+              if(guideStep!==0)ag.arcGroup.rotation.y=wrapAstronomyAngle(ag.arcGroup.rotation.y+guideStep);
             }
           }
         }
@@ -3968,6 +3872,36 @@ export default function App() {
         }
       };
 
+      const cameraDt=document.hidden?0:Math.min(.40,Math.max(0,rawDelta));
+      const setExplorationOptics=(pose:MonumentalPose,rate:number)=>{
+        const alpha=prefersReducedMotion?1:orbitalFocusBlend(cameraDt,rate);
+        const nextFov=THREE.MathUtils.lerp(camera.fov,pose.fov,alpha);
+        if(Math.abs(nextFov-camera.fov)>.005||Math.abs(camera.near-pose.near)>.004){camera.fov=nextFov;camera.near=pose.near;camera.updateProjectionMatrix();}
+      };
+      const getPose=(style:OrbitalShot,body:PlanetRuntime,extras:Partial<MonumentalContext>={})=>{
+        const ctx=getExplorationContext(body.data.id,camera.aspect)!;
+        return {ctx,pose:sampleMonumentalPose(style,{...ctx,time:elapsedReal,reducedMotion:prefersReducedMotion,...extras})};
+      };
+      const applyExplorationPose=(pose:MonumentalPose,ctx:MonumentalContext,rate=3.5,moonAnchor=false)=>{
+        const alpha=prefersReducedMotion?1:orbitalFocusBlend(cameraDt,rate);
+        const center=ctx.center;
+        // Translate in the moving reference frame, then interpolate radial
+        // position, not a chord through the selected body.
+        if(_prevSelectedId===ctx.id){
+          const shift=_scratchD.subVectors(center,_prevSelectedPos);
+          if(shift.lengthSq()<2500){camera.position.add(shift);controls.target.add(shift);}
+        }
+        const anchor=moonAnchor&&ctx.moon?ctx.moon:center;
+        const safe=moonAnchor&&ctx.moon?getBodySafeCameraRadius('moon'):getBodySafeCameraRadius(ctx.id);
+        radialCameraStep(camera.position,pose.position,anchor,safe,alpha,_scratchA);
+        camera.position.copy(_scratchA);controls.target.lerp(pose.target,alpha);
+        camera.up.lerp(pose.up,alpha).normalize();
+        if(camera.up.lengthSq()<.01)camera.up.set(0,1,0);
+        camera.lookAt(controls.target);setExplorationOptics(pose,rate);
+        cameraRollRef.current=0;
+        _prevSelectedPos.copy(center);_prevSelectedId=ctx.id;
+      };
+
       // Restore opaque planet sphere & near plane whenever leaving real-scene 1st-person mode
       if (cMode !== 'SURFACE') {
         if (realSurfaceRef.current?.group.visible) {
@@ -3980,55 +3914,45 @@ export default function App() {
           hiddenSurfaceMeshesRef.current = [];
           hiddenSurfaceBodyIdRef.current = null;
         }
-        const orbitNear = cMode === 'ORBITAL' && selectedObj
-          ? orbitalNearPlane(getPlanetCameraProfile(selectedObj.data.id).visualRadius)
-          : 0.5;
-        if (cMode!=='CINEMATIC'&&Math.abs(camera.near - orbitNear) > 0.005) {
-          camera.near = orbitNear;
-          camera.up.set(0, 1, 0);
-          camera.updateProjectionMatrix();
-        }
         if (scene.fog instanceof THREE.FogExp2 && Math.abs(scene.fog.density - 0.000024) > 0.000002) {
           scene.fog.density = 0.000024;
         }
       }
 
       if (cMode === 'FREE') {
-        const f = freeFlyRef.current;
-        const isTurbo = Boolean(f.keys['ShiftLeft'] || f.keys['ShiftRight']);
-        const speedMul = isTurbo ? 3.2 : 1.0;
-        const moveSpeed = f.speed * speedMul * (delta * 60);
-
-        camera.getWorldDirection(_scratchA);
-        _scratchA.normalize();
-        _scratchB.crossVectors(_scratchA, camera.up).normalize();
-        _scratchC.set(0, 0, 0);
-
-        if (f.keys['KeyW'] || f.keys['ArrowUp']) _scratchC.addScaledVector(_scratchA, moveSpeed);
-        if (f.keys['KeyS'] || f.keys['ArrowDown']) _scratchC.addScaledVector(_scratchA, -moveSpeed);
-        if (f.keys['KeyA'] || f.keys['ArrowLeft']) _scratchC.addScaledVector(_scratchB, -moveSpeed);
-        if (f.keys['KeyD'] || f.keys['ArrowRight']) _scratchC.addScaledVector(_scratchB, moveSpeed);
-        if (f.keys['Space'] || f.keys['KeyE']) _scratchC.y += moveSpeed;
-        if (f.keys['KeyC'] || f.keys['KeyQ']) _scratchC.y -= moveSpeed;
-
-        // Smooth inertial velocity damping so flight glides and coasts naturally
-        const accelRate = _scratchC.lengthSq() > 0 ? 7.5 : 5.2;
-        f.velocity.lerp(_scratchC, damp(accelRate));
-        if (f.velocity.lengthSq() > 0.0001) {
-          camera.position.add(f.velocity);
-          controls.target.add(f.velocity);
+        const f=freeFlyRef.current;
+        const isTurbo=Boolean(f.keys['ShiftLeft']||f.keys['ShiftRight']);
+        const dt=document.hidden?0:Math.min(.15,Math.max(0,rawDelta));
+        const obstacles:CameraObstacle[]=[];
+        let clearance=Infinity;
+        planetsMapRef.current.forEach((body,id)=>{
+          const center=body.mesh.getWorldPosition(new THREE.Vector3()),radius=getBodySafeCameraRadius(id);
+          obstacles.push({center,radius});clearance=Math.min(clearance,camera.position.distanceTo(center)-radius);
+        });
+        const moveSpeed=adaptiveFreeFlightSpeed(f.speed,clearance,isTurbo);
+        camera.getWorldDirection(_scratchA).normalize();
+        _scratchB.crossVectors(_scratchA,camera.up).normalize();_scratchC.set(0,0,0);
+        if(f.keys['KeyW']||f.keys['ArrowUp'])_scratchC.add(_scratchA);
+        if(f.keys['KeyS']||f.keys['ArrowDown'])_scratchC.sub(_scratchA);
+        if(f.keys['KeyA']||f.keys['ArrowLeft'])_scratchC.sub(_scratchB);
+        if(f.keys['KeyD']||f.keys['ArrowRight'])_scratchC.add(_scratchB);
+        if(f.keys['Space']||f.keys['KeyE'])_scratchC.y++;
+        if(f.keys['KeyC']||f.keys['KeyQ'])_scratchC.y--;
+        if(_scratchC.lengthSq()>0)_scratchC.normalize().multiplyScalar(moveSpeed);
+        f.velocity.lerp(_scratchC,orbitalFocusBlend(dt,_scratchC.lengthSq()>0?7.5:5.2));
+        if(f.velocity.length()>moveSpeed)f.velocity.setLength(moveSpeed);
+        if(f.velocity.lengthSq()>.00001&&dt>0){
+          _scratchA.copy(camera.position).addScaledVector(f.velocity,dt);
+          collisionSafeCameraStep(camera.position,_scratchA,obstacles,_scratchB);
+          _scratchD.subVectors(_scratchB,camera.position);
+          if(_scratchD.length()<f.velocity.length()*dt*.5)f.velocity.set(0,0,0);
+          camera.position.copy(_scratchB);controls.target.add(_scratchD);
         }
-
-        // Tactile speed cue: gently widen FOV during Shift turbo flight
-        const targetFreeFov = isTurbo && f.velocity.lengthSq() > 1 ? 56 : 48;
-        smoothFov(targetFreeFov, 4.2);
-
-        controls.update();
-        f.position.copy(camera.position);
-
-        if (freeCoordsRef.current) {
-          freeCoordsRef.current.innerText = `${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
-        }
+        const fov=isTurbo&&f.velocity.length()>40?55:48;
+        const near=THREE.MathUtils.clamp(clearance*.14,.035,.5);
+        setExplorationOptics({position:camera.position,target:controls.target,up:camera.up,fov,near},4.2);
+        controls.minDistance=.1;controls.update();f.position.copy(camera.position);
+        if(freeCoordsRef.current)freeCoordsRef.current.innerText=`${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
       } else if (cMode === 'CINEMATIC' && !cutsceneRef.current.active) {
         const motionDt=document.hidden?0:Math.min(.40,Math.max(0,rawDelta));
         const pending=cinemaPendingRef.current;
@@ -4063,53 +3987,8 @@ export default function App() {
           controls.target.copy(pose.target);
         }
       } else if (cMode === 'CHASE' && selectedObj) {
-        // Wingman orbital pursuit camera: rides sunlit 3/4 escort angle with dynamic bank & FOV breathing
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const distPreset = chaseDistanceRef.current;
-        const distMul = distPreset === 'close' ? 0.82 : distPreset === 'wide' ? 1.52 : 1.12;
-        const sideSign = chaseSideRef.current;
-        const speedFovBoost = Math.min(4.5, Math.abs(simSpeedRef.current) * 0.65);
-        smoothFov(profile.fov + (distPreset === 'close' ? -4 : distPreset === 'wide' ? 4 : 0) + speedFovBoost * 0.6, 3.6);
-
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const rad = profile.visualRadius;
-
-        if (selectedObj.data.id === 'sun') {
-          const orbitAng = elapsedReal * 0.22 * sideSign;
-          const sunDist = Math.max(profile.outerExtent * 2.2, rad * 3.1) * distMul;
-          _scratchA.set(Math.cos(orbitAng) * sunDist, rad * 0.55 + Math.sin(elapsedReal * 0.35) * rad * 0.22, Math.sin(orbitAng) * sunDist);
-          camera.position.lerp(_scratchA, damp(3.4));
-          _scratchC.set(0, Math.sin(elapsedReal * 0.28) * rad * 0.08, 0);
-        } else {
-          // Radial vector away from Sun + orbital forward tangent
-          const hLen = Math.hypot(_scratchB.x, _scratchB.z) || 1;
-          const awayX = _scratchB.x / hLen;
-          const awayZ = _scratchB.z / hLen;
-          const tangX = -awayZ * sideSign;
-          const tangZ = awayX * sideSign;
-
-          // Sunlit 3/4 escort position slightly ahead of terminator so planet glows & background sweeps past
-          const chaseBack = Math.max(profile.outerExtent * 1.48, rad * profile.chaseFactor * 1.15) * distMul;
-          const bobY = Math.sin(elapsedReal * 0.52) * rad * 0.14;
-          _scratchA.set(
-            _scratchB.x - awayX * chaseBack * 0.54 + tangX * chaseBack * 0.88,
-            _scratchB.y + chaseBack * (profile.focusElevationRatio * 0.68 + 0.12) + bobY,
-            _scratchB.z - awayZ * chaseBack * 0.54 + tangZ * chaseBack * 0.88
-          );
-          camera.position.lerp(_scratchA, damp(4.2));
-          // Rule-of-thirds lead slightly forward along the orbital path
-          _scratchC.set(
-            _scratchB.x + tangX * rad * 0.24 - awayX * rad * 0.1,
-            _scratchB.y + rad * 0.05,
-            _scratchB.z + tangZ * rad * 0.24 - awayZ * rad * 0.1
-          );
-        }
-        const desiredBank = (0.048 + Math.sin(elapsedReal * 0.38) * 0.022) * sideSign;
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, desiredBank, 2.8, delta);
-        camera.up.set(Math.sin(cameraRollRef.current), Math.cos(cameraRollRef.current), 0);
-        camera.lookAt(_scratchC);
-        _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
+        const {ctx,pose}=getPose('CHASE',selectedObj,{distance:chaseDistanceRef.current,side:chaseSideRef.current});
+        applyExplorationPose(pose,ctx,4.0);
       } else if (cMode === 'SURFACE' && selectedObj) {
         // TRUE Walkable 1st-person planetary exploration inside the REAL Solar System!
         const activeId = selectedObj.data.id;
@@ -4155,7 +4034,7 @@ export default function App() {
               for (const child of selectedObj.tiltGroup.children) {
                 const nm = child.name || '';
                 if (
-                  nm.endsWith('-atmosphere') ||
+                  nm.endsWith('-atmosphere') || nm.endsWith('-ring-shadow') ||
                   nm === 'earth-clouds' ||
                   nm === 'earth-outer-atmosphere'
                 ) {
@@ -4385,319 +4264,79 @@ export default function App() {
         _prevSelectedPos.copy(_scratchB);
         _prevSelectedId = activeId;
       } else if (cMode === 'TOUR' && !cutsceneRef.current.active) {
-        const activeId = selectedBodyIdRef.current;
-        const activeProfile = getPlanetCameraProfile(activeId);
-        // Give iconic worlds (Earth, Saturn) a slightly longer showcase dwell
-        const dwellSec = activeId === 'earth' || activeId === 'saturn' ? 11.5 : 8.5;
-        if (!tourPausedRef.current) {
-          tourTimerRef.current += delta;
+        let activeId=selectedBodyIdRef.current;
+        let dwell=activeId==='earth'||activeId==='saturn'?12:9;
+        if(!tourPausedRef.current)tourTimerRef.current+=cameraDt;
+        if(!tourPausedRef.current&&tourTimerRef.current>=dwell){
+          tourTimerRef.current=0;tourIndexRef.current=(tourIndexRef.current+1)%CELESTIAL_DATA.length;
+          const next=CELESTIAL_DATA[tourIndexRef.current];setSelectedBody(next);selectedBodyIdRef.current=next.id;activeId=next.id;
+          dwell=activeId==='earth'||activeId==='saturn'?12:9;audioRef.current?.playWhoosh();
         }
-        const tourFrac = Math.min(1, tourTimerRef.current / dwellSec);
-        if (tourProgressBarRef.current) {
-          tourProgressBarRef.current.style.width = `${(tourFrac * 100).toFixed(1)}%`;
-        }
-        if (!tourPausedRef.current && tourTimerRef.current >= dwellSec) {
-          tourTimerRef.current = 0;
-          tourIndexRef.current = (tourIndexRef.current + 1) % CELESTIAL_DATA.length;
-          const nextBody = CELESTIAL_DATA[tourIndexRef.current];
-          setSelectedBody(nextBody);
-          selectedBodyIdRef.current = nextBody.id;
-          focusOnSelected(nextBody.id);
-          audioRef.current?.playWhoosh();
-        }
-        if (selectedObj) {
-          selectedObj.mesh.getWorldPosition(_scratchB);
-          // Smooth guided sunlit orbital arc with gentle zoom-in as the showcase progresses
-          const zoomMul = THREE.MathUtils.lerp(1.22, 0.90, tourFrac);
-          const az = activeProfile.focusAzimuthDeg - 32 + tourFrac * 68;
-          const elev = activeProfile.focusElevationRatio * (0.9 + Math.sin(tourFrac * Math.PI) * 0.35);
-          const arcOff = computeSunlitCameraOffset(activeProfile, _scratchB.x, _scratchB.y, _scratchB.z, zoomMul, az, elev);
-          _scratchA.set(_scratchB.x + arcOff.x, _scratchB.y + arcOff.y, _scratchB.z + arcOff.z);
-          smoothFov(THREE.MathUtils.lerp(activeProfile.fov + 4, activeProfile.fov - 3, tourFrac), 3.0);
-          controls.target.lerp(_scratchB, damp(3.8));
-          camera.position.lerp(_scratchA, damp(2.8));
-          controls.update();
-          _prevSelectedPos.copy(_scratchB);
-          _prevSelectedId = selectedObj.data.id;
-        }
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 4.5, delta);
-        camera.up.set(0, 1, 0);
+        const progress=Math.min(1,tourTimerRef.current/dwell);
+        if(tourProgressBarRef.current)tourProgressBarRef.current.style.width=`${(progress*100).toFixed(1)}%`;
+        const body=planetsMapRef.current.get(activeId);
+        if(body){const {ctx,pose}=getPose('TOUR',body,{progress});applyExplorationPose(pose,ctx,3.5);}
       } else if (cMode === 'ORBITAL' && selectedObj && !cutsceneRef.current.active) {
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 5.0, delta);
-        camera.up.set(0, 1, 0);
-        if (!isPhotoModeRef.current) {
-          selectedObj.mesh.getWorldPosition(_scratchB);
-          const profile = getPlanetCameraProfile(selectedObj.data.id);
-          const rad = profile.visualRadius;
-          const pov = planetPOVRef.current;
-          const povRate = prefersReducedMotion
-            ? 20
-            : POV_SPEED_CONFIG[povSpeedRef.current].dampRate;
-
-          if (pov === 'LOW_ORBIT') {
-            smoothFov(38, povRate);
-            const lowOff = computeSunlitCameraOffset(
-              profile,
-              _scratchB.x,
-              _scratchB.y,
-              _scratchB.z,
-              (rad * profile.lowOrbitFactor) / profile.focusDistance,
-              profile.focusAzimuthDeg + 22,
-              profile.lowOrbitElevation / Math.max(0.5, profile.lowOrbitFactor)
-            );
-            _scratchA.set(_scratchB.x + lowOff.x, _scratchB.y + lowOff.y, _scratchB.z + lowOff.z);
-            camera.position.lerp(_scratchA, damp(povRate));
-            // Look across the sunlit crescent horizon toward the planet edge
-            controls.target.lerp(_scratchB, damp(povRate));
-          } else if (pov === 'SURFACE_SKY') {
-            smoothFov(54, povRate);
-            if (selectedObj.data.id === 'sun') {
-              _scratchA.set(_scratchB.x + rad * 1.55, _scratchB.y + rad * 1.45, _scratchB.z + rad * 1.55);
-              _scratchC.set(rad * 3.0, rad * 4.5, rad * 3.0);
-            } else {
-              _scratchA.set(_scratchB.x, _scratchB.y + rad * profile.surfaceOffsetFactor, _scratchB.z);
-              _scratchC.set(_scratchB.x + rad * 2.2, _scratchB.y + rad * 3.4, _scratchB.z + rad * 2.2);
+        const rate=prefersReducedMotion?20:POV_SPEED_CONFIG[povSpeedRef.current].dampRate;
+        if(!isPhotoModeRef.current){
+          const pov=planetPOVRef.current;
+          const earthView=selectedObj.data.id==='earth'?earthPerspectiveRef.current:'DEFAULT';
+          const shot:OrbitalShot=pov!=='DEFAULT'?pov:earthView;
+          if(shot!=='DEFAULT'){
+            controls.enabled=false;
+            const {ctx,pose}=getPose(shot,selectedObj);
+            applyExplorationPose(pose,ctx,rate,shot==='EARTHRISE');
+          }else{
+            controls.enabled=true;cameraRollRef.current=0;camera.up.set(0,1,0);
+            selectedObj.mesh.getWorldPosition(_scratchB);
+            const id=selectedObj.data.id,r=getPlanetCameraProfile(id).visualRadius;
+            const alpha=orbitalFocusBlend(cameraDt,Math.max(rate,3.2));
+            controls.minDistance=getBodySafeCameraRadius(id);
+            if(_prevSelectedId===id){
+              _scratchD.subVectors(_scratchB,_prevSelectedPos);
+              if(_scratchD.lengthSq()<2500){camera.position.add(_scratchD);controls.target.add(_scratchD);}
             }
-            camera.position.lerp(_scratchA, damp(povRate));
-            controls.target.lerp(_scratchC, damp(povRate));
-          } else if (pov === 'LOOK_AT_SUN') {
-            smoothFov(profile.lookAtSunFov, povRate);
-            if (selectedObj.data.id === 'sun') {
-              // Pull well clear of the corona when looking at the Sun itself
-              _scratchA.set(rad * 3.1, rad * 0.72, rad * 3.1);
-              camera.position.lerp(_scratchA, damp(povRate));
-              controls.target.lerp(_scratchOrigin, damp(povRate));
-            } else {
-              // Stand behind the sunlit planet limb looking past it toward the Sun
-              const away = _scratchB.clone().normalize();
-              const sideX = -away.z;
-              const sideZ = away.x;
-              const backDist = Math.max(profile.outerExtent * 1.15, rad * 1.75);
-              _scratchA.set(
-                _scratchB.x + away.x * backDist + sideX * rad * 0.85,
-                _scratchB.y + rad * (selectedObj.data.id === 'saturn' ? 0.65 : 0.42),
-                _scratchB.z + away.z * backDist + sideZ * rad * 0.85
-              );
-              camera.position.lerp(_scratchA, damp(povRate));
-              controls.target.lerp(_scratchOrigin, damp(povRate));
-            }
-          } else if (selectedObj.data.id === 'earth' && earthPerspectiveRef.current === 'STRATOSPHERE') {
-            smoothFov(38);
-            const horizLen = Math.hypot(_scratchB.x, _scratchB.z) || 1;
-            const toSunX = -_scratchB.x / horizLen;
-            const toSunZ = -_scratchB.z / horizLen;
-            const sideX = -toSunZ;
-            const sideZ = toSunX;
-            _scratchA.set(
-              _scratchB.x + toSunX * 6.2 + sideX * 3.35,
-              _scratchB.y + 1.35,
-              _scratchB.z + toSunZ * 6.2 + sideZ * 3.35
-            );
-            _scratchC.set(
-              _scratchB.x - sideX * 3.5 - toSunX * 2.5,
-              _scratchB.y - 0.35,
-              _scratchB.z - sideZ * 3.5 - toSunZ * 2.5
-            );
-            camera.position.lerp(_scratchA, damp(5.2));
-            controls.target.lerp(_scratchC, damp(5.2));
-          } else if (selectedObj.data.id === 'earth' && earthPerspectiveRef.current === 'EARTHRISE') {
-            const moonMesh = selectedObj.mesh.getObjectByName('earth-moon') as THREE.Mesh;
-            if (moonMesh) {
-              moonMesh.getWorldPosition(_scratchA);
-              _scratchC.copy(_scratchA).sub(_scratchB).normalize();
-              _scratchA.addScaledVector(_scratchC, 1.15);
-              _scratchA.y += 0.58;
-              smoothFov(38);
-              camera.position.lerp(_scratchA, damp(5.0));
-              controls.target.lerp(_scratchB, damp(5.0));
-            }
-          } else if (selectedObj.data.id === 'earth' && earthPerspectiveRef.current === 'PALE_BLUE_DOT') {
-            smoothFov(26);
-            _scratchA.set(_scratchB.x + 120, _scratchB.y + 55, _scratchB.z + 140);
-            camera.position.lerp(_scratchA, damp(3.5));
-            controls.target.lerp(_scratchB, damp(3.5));
-          } else {
-            smoothFov(profile.fov, povRate);
-            controls.minDistance = getBodySafeCameraRadius(selectedObj.data.id);
-
-            // Co-moving orbital frame: when planet moves along its orbit, shift camera & target together
-            // so a moving planet can NEVER drift straight into a stationary camera!
-            if (_prevSelectedId === selectedObj.data.id) {
-              _scratchD.subVectors(_scratchB, _prevSelectedPos);
-              if (_scratchD.lengthSq() > 0 && _scratchD.lengthSq() < 2500) {
-                camera.position.add(_scratchD);
-                controls.target.add(_scratchD);
+            if(cameraOffsetRef.current.lengthSq()>0){
+              if(_prevSelectedId!==id){
+                const fresh=getPose('DEFAULT',selectedObj);
+                cameraOffsetRef.current.copy(fresh.pose.position).sub(fresh.ctx.center);
               }
-            }
-            if (cameraOffsetRef.current.lengthSq() > 0) {
-              // Keep the sunlit camera offset fixed until the target and camera
-              // reach their calibrated positions. Do not shrink it toward the
-              // center (which clipped the Moon and overshot other planets).
-              const alpha = orbitalFocusBlend(rawDelta, Math.max(povRate, 3.2));
-              controls.target.lerp(_scratchB, alpha);
               _scratchA.copy(_scratchB).add(cameraOffsetRef.current);
-              camera.position.lerp(_scratchA, alpha);
-              const tolerance = orbitalFocusTolerance(rad);
-              if (camera.position.distanceTo(_scratchA) < tolerance &&
-                  controls.target.distanceTo(_scratchB) < tolerance) {
-                controls.target.copy(_scratchB);
-                camera.position.copy(_scratchA);
-                cameraOffsetRef.current.set(0, 0, 0);
+              radialCameraStep(camera.position,_scratchA,_scratchB,controls.minDistance,alpha,_scratchC);
+              camera.position.copy(_scratchC);controls.target.lerp(_scratchB,alpha);
+              const tolerance=orbitalFocusTolerance(r);
+              if(camera.position.distanceTo(_scratchA)<tolerance&&controls.target.distanceTo(_scratchB)<tolerance){
+                camera.position.copy(_scratchA);controls.target.copy(_scratchB);cameraOffsetRef.current.set(0,0,0);
               }
-            } else {
-              controls.target.lerp(_scratchB, damp(Math.max(povRate, 3.2)));
-            }
+            }else controls.target.lerp(_scratchB,alpha);
+            setExplorationOptics({position:camera.position,target:controls.target,up:camera.up,fov:45,near:monumentalNearPlane(id,camera.position.distanceTo(_scratchB)-r)},rate);
+            _prevSelectedPos.copy(_scratchB);_prevSelectedId=id;
+            controls.update();
           }
-          _prevSelectedPos.copy(_scratchB);
-          _prevSelectedId = selectedObj.data.id;
-        }
-        controls.update();
-      } else if (cMode === 'ECLIPSE' && selectedObj && !cutsceneRef.current.active) {
-        // Dramatic backlit silhouette aligned directly with the Sun
-        smoothFov(36, 3.6);
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const rad = profile.visualRadius;
-        if (selectedObj.data.id === 'sun') {
-          const ang = elapsedReal * 0.16;
-          const dist = Math.max(profile.outerExtent * 2.1, rad * 3.0);
-          _scratchA.set(Math.cos(ang) * dist, rad * 0.12, Math.sin(ang) * dist);
-          _scratchC.set(0, 0, 0);
-        } else {
-          const hLen = Math.hypot(_scratchB.x, _scratchB.z) || 1;
-          const awayX = _scratchB.x / hLen;
-          const awayZ = _scratchB.z / hLen;
-          const sideX = -awayZ;
-          const sideZ = awayX;
-          const dist = Math.max(profile.outerExtent * 1.48, rad * 2.35);
-          const peek = eclipseOffsetRef.current * rad * 0.85 + Math.sin(elapsedReal * 0.35) * rad * 0.14;
-          _scratchA.set(
-            _scratchB.x + awayX * dist + sideX * peek,
-            _scratchB.y + rad * (0.06 + Math.cos(elapsedReal * 0.28) * 0.08),
-            _scratchB.z + awayZ * dist + sideZ * peek
-          );
-          _scratchC.copy(_scratchB).lerp(_scratchOrigin, 0.22);
-        }
-        camera.position.lerp(_scratchA, damp(3.5));
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 4.0, delta);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(_scratchC);
-        _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
-      } else if (cMode === 'POLE' && selectedObj && !cutsceneRef.current.active) {
-        // High-latitude polar flyover orbiting above North or South ice cap / vortex
-        smoothFov(44, 3.8);
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const rad = profile.visualRadius;
-        const hemi = poleHemisphereRef.current === 'north' ? 1 : -1;
-        const ang = elapsedReal * 0.26;
-        const ringR = Math.max(profile.outerExtent * 0.9, rad * 1.25);
-        const alt = Math.max(profile.outerExtent * 1.45, rad * 2.05) * hemi;
-        _scratchA.set(
-          _scratchB.x + Math.cos(ang) * ringR,
-          _scratchB.y + alt,
-          _scratchB.z + Math.sin(ang) * ringR
-        );
-        camera.position.lerp(_scratchA, damp(3.5));
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 4.0, delta);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(_scratchB);
-        _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
-      } else if (cMode === 'RINGS' && selectedObj && !cutsceneRef.current.active) {
-        // Low equatorial skim gliding right across ring particles & cloud belts
-        smoothFov(40, 3.8);
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const rad = profile.visualRadius;
-        const ang = elapsedReal * 0.24;
-        const isRinged = Boolean(selectedObj.data.hasRings);
-        const dist = isRinged
-          ? Math.max(profile.outerExtent * 1.24, rad * 2.65)
-          : Math.max(profile.outerExtent * 1.18, rad * 1.9);
-        const elev = isRinged
-          ? rad * (0.14 + Math.sin(elapsedReal * 0.42) * 0.12)
-          : rad * (0.04 + Math.sin(elapsedReal * 0.35) * 0.06);
-        _scratchA.set(
-          _scratchB.x + Math.cos(ang) * dist,
-          _scratchB.y + elev,
-          _scratchB.z + Math.sin(ang) * dist
-        );
-        camera.position.lerp(_scratchA, damp(3.6));
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, Math.sin(elapsedReal * 0.3) * 0.055, 3.0, delta);
-        camera.up.set(Math.sin(cameraRollRef.current), Math.cos(cameraRollRef.current), 0);
-        camera.lookAt(_scratchB);
-        _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
-      } else if (cMode === 'DRONE' && selectedObj && !cutsceneRef.current.active) {
-        // Autonomous Lissajous orbital filming drone with smooth banking
-        const paceMul = dronePaceRef.current === 'slow' ? 0.55 : dronePaceRef.current === 'agile' ? 1.55 : 1.0;
-        const t = elapsedReal * 0.42 * paceMul;
-        selectedObj.mesh.getWorldPosition(_scratchB);
-        const profile = getPlanetCameraProfile(selectedObj.data.id);
-        const rad = profile.visualRadius;
-        const baseDist = Math.max(profile.outerExtent * 1.55, profile.focusDistance * 0.92);
-        const rMod = baseDist * (0.94 + Math.sin(t * 0.85) * 0.24);
-        smoothFov(42 + Math.sin(t * 0.65) * 4.5, 3.2);
-        _scratchA.set(
-          _scratchB.x + Math.sin(t * 0.9) * rMod,
-          _scratchB.y + Math.sin(t * 1.4) * Math.max(rad * 0.95, baseDist * 0.36),
-          _scratchB.z + Math.cos(t * 0.62) * rMod
-        );
-        camera.position.lerp(_scratchA, damp(3.1));
-        const bank = Math.cos(t * 0.9) * 0.095;
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, bank, 2.8, delta);
-        camera.up.set(Math.sin(cameraRollRef.current), Math.cos(cameraRollRef.current), 0);
-        _scratchC.set(
-          _scratchB.x + Math.cos(t * 0.5) * rad * 0.14,
-          _scratchB.y + Math.sin(t * 0.7) * rad * 0.08,
-          _scratchB.z
-        );
-        camera.lookAt(_scratchC);
-        _prevSelectedPos.copy(_scratchB);
-        _prevSelectedId = selectedObj.data.id;
+        }else controls.update();
+      } else if (['ECLIPSE','POLE','RINGS','DRONE'].includes(cMode)&&selectedObj&&!cutsceneRef.current.active) {
+        const pace=dronePaceRef.current==='slow'?.55:dronePaceRef.current==='agile'?1.55:1;
+        const {ctx,pose}=getPose(cMode as OrbitalShot,selectedObj,{eclipseOffset:eclipseOffsetRef.current,hemisphere:poleHemisphereRef.current,time:elapsedReal*(cMode==='DRONE'?pace:1)});
+        applyExplorationPose(pose,ctx,3.9);
       } else if (cMode === 'SYSTEM' && !cutsceneRef.current.active) {
-        // Grand Solar System observatory vista framing all orbits, belts, and glowing Sun
-        smoothFov(46, 3.0);
-        const t = elapsedReal * 0.075;
-        const isFlat = systemAngleRef.current === 'flat';
-        const sysR = isFlat ? 1360 : 1240;
-        const sysY = isFlat ? 1120 : 420 + Math.sin(t * 1.3) * 110;
-        _scratchA.set(Math.cos(t) * sysR, sysY, Math.sin(t) * sysR);
-        camera.position.lerp(_scratchA, damp(2.2));
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 4.0, delta);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(_scratchOrigin);
-      } else if ((cMode === 'TOP' || cMode === 'SIDE') && !cutsceneRef.current.active) {
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, 0, 5.0, delta);
-        camera.up.set(0, 1, 0);
-        const targetFov = cMode === 'TOP' ? 44 : 42;
-        smoothFov(targetFov, 4.0);
-        if (selectedObj) {
-          selectedObj.mesh.getWorldPosition(_scratchB);
-          controls.minDistance = getBodySafeCameraRadius(selectedObj.data.id);
-
-          // Co-move with the planet along its orbit so TOP and SIDE never abandon the selected world
-          if (_prevSelectedId === selectedObj.data.id) {
-            _scratchD.subVectors(_scratchB, _prevSelectedPos);
-            if (_scratchD.lengthSq() > 0 && _scratchD.lengthSq() < 2500) {
-              camera.position.add(_scratchD);
-              controls.target.add(_scratchD);
-            }
-          }
-          if (camTransitionActiveRef.current) {
-            controls.target.lerp(_scratchB, damp(4.4));
-            _scratchA.copy(_scratchB).add(camTransitionOffsetRef.current);
-            camera.position.lerp(_scratchA, damp(3.6));
-            if (camera.position.distanceTo(_scratchA) < 0.8 && controls.target.distanceTo(_scratchB) < 0.8) {
-              camTransitionActiveRef.current = false;
-            }
-          }
-          _prevSelectedPos.copy(_scratchB);
-          _prevSelectedId = selectedObj.data.id;
+        const pose=sampleSystemPose(camera.aspect,systemAngleRef.current==='flat',elapsedReal,prefersReducedMotion);
+        const ctx:MonumentalContext={id:'sun',center:new THREE.Vector3(),aspect:camera.aspect};
+        applyExplorationPose(pose,ctx,2.8);
+      } else if ((cMode === 'TOP' || cMode === 'SIDE') && selectedObj&&!cutsceneRef.current.active) {
+        camera.up.set(0,1,0);cameraRollRef.current=0;
+        selectedObj.mesh.getWorldPosition(_scratchB);
+        const id=selectedObj.data.id,rad=getPlanetCameraProfile(id).visualRadius;
+        const alpha=orbitalFocusBlend(cameraDt,3.9);
+        controls.minDistance=getBodySafeCameraRadius(id);
+        if(_prevSelectedId===id){_scratchD.subVectors(_scratchB,_prevSelectedPos);if(_scratchD.lengthSq()<2500){camera.position.add(_scratchD);controls.target.add(_scratchD);}}
+        if(camTransitionActiveRef.current){
+          const pose=id==='sun'?sampleSystemPose(camera.aspect,cMode==='TOP',0,true):getPose(cMode,selectedObj).pose;
+          radialCameraStep(camera.position,pose.position,_scratchB,controls.minDistance,alpha,_scratchC);
+          camera.position.copy(_scratchC);controls.target.lerp(pose.target,alpha);
+          if(camera.position.distanceTo(pose.position)<orbitalFocusTolerance(rad)&&controls.target.distanceTo(pose.target)<orbitalFocusTolerance(rad))camTransitionActiveRef.current=false;
         }
-        controls.update();
+        setExplorationOptics({position:camera.position,target:controls.target,up:camera.up,fov:id==='sun'?52:46,near:monumentalNearPlane(id,camera.position.distanceTo(_scratchB)-rad)},4);
+        _prevSelectedPos.copy(_scratchB);_prevSelectedId=id;controls.update();
       }
 
       // Universal Anti-Clip Safety Guard: mathematically prevents entering ANY planet, Moon, or the Sun
@@ -4718,7 +4357,10 @@ export default function App() {
             safeMin
           );
           if (res.clamped) {
+            _scratchA.copy(camera.position);
             camera.position.set(res.x, res.y, res.z);
+            if(cMode==='FREE')controls.target.add(_scratchD.subVectors(camera.position,_scratchA));
+            else if(cMode!=='CINEMATIC'&&cMode!=='SURFACE')camera.lookAt(controls.target);
           }
         });
       }
@@ -4728,10 +4370,17 @@ export default function App() {
       const heroDistance=heroTarget?heroTarget.mesh.getWorldPosition(_scratchD).distanceTo(camera.position):undefined;
       cinemaHero.update(heroTarget?.data.id??null,cinemaActive,isSoftwareGl?.35:cinemaQualityRef.current==='FIDELITY'?1:cinemaQualityRef.current==='STUDIO'?.85:.65,heroDistance,elapsedReal);
 
+      if(scaleTelemetryRef.current&&selectedObj&&cMode!=='SYSTEM'){
+        const r=getPlanetCameraProfile(selectedObj.data.id).visualRadius;
+        const d=selectedObj.mesh.getWorldPosition(_scratchD).distanceTo(camera.position);
+        if(d>r){const angular=THREE.MathUtils.radToDeg(2*Math.asin(Math.min(1,r/d)));
+          scaleTelemetryRef.current.textContent=`disco ${angular.toFixed(0)}° · câmera ${(d/r).toFixed(1).replace('.',',')} R`;}
+      }
+
       // Update Julian Date telemetry text without React re-render
       if (julianDateRef.current && elapsedReal - lastTelemetryAt >= 0.2) {
         lastTelemetryAt = elapsedReal;
-        julianDateRef.current.textContent = formatJulianDate(simTimeRef.current);
+        julianDateRef.current.textContent = formatJulianDate(simulatedDaysRef.current);
       }
 
       // Subtle music beat micro-impulse on camera in ORBITAL/CINEMATIC modes
@@ -5182,7 +4831,7 @@ export default function App() {
             )}
           </div>
 
-          <ExplorationHUD target={cameraMode === 'FREE' && selectedPhenomenon ? PHENOMENON_NAMES[selectedPhenomenon] : selectedBody.name} mode={cameraMode} simulationSpeed={simulationSpeed} paused={isPaused} quality={graphicsQuality} adaptive={adaptiveResolution} />
+          <ExplorationHUD target={cameraMode === 'FREE' && selectedPhenomenon ? PHENOMENON_NAMES[selectedPhenomenon] : selectedBody.name} mode={cameraMode} simulationSpeed={simulationSpeed} paused={isPaused} quality={graphicsQuality} adaptive={adaptiveResolution} bodyDiameter={cameraMode==='FREE'&&selectedPhenomenon?undefined:selectedBody.diameter} scaleTelemetryRef={(cameraMode==='FREE'&&selectedPhenomenon)||cameraMode==='SYSTEM'?undefined:scaleTelemetryRef} />
 
           <div className="flex items-center gap-1">
             <button id="btn-quick-cataclysm" onClick={startSupernovaCutscene}
@@ -5627,7 +5276,7 @@ export default function App() {
 
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[9px]">
-                        <span className="text-slate-400">Órbita</span>
+                        <span className="text-slate-400">Tempo da simulação</span>
                         <span className="text-slate-200 tabular-nums">{simulationSpeed.toFixed(1)}x</span>
                       </div>
                       <input
@@ -5639,10 +5288,10 @@ export default function App() {
                         onChange={e => {
                           const raw = parseFloat(e.target.value);
                           setSpeedSliderVal(raw);
-                          setSimulationSpeed(raw / 20);
+                          setSimulationSpeed(simulationDirection*raw/20);
                         }}
                         className="w-full cursor-pointer"
-                        aria-label="Velocidade orbital"
+                        aria-label="Velocidade do tempo da simulação"
                       />
                       <div className="grid grid-cols-3 gap-1 pt-0.5">
                         <button
@@ -5662,16 +5311,19 @@ export default function App() {
                         <button
                           id="btn-reverse"
                           onClick={() => {
-                            setSimulationSpeed(prev => -prev);
+                            const direction=simulationDirection===1?-1:1;
+                            setSimulationDirection(direction);
+                            setSimulationSpeed(direction*speedSliderVal/20);
                             audioRef.current?.playHoloClick();
                           }}
                           className="py-1 text-[9px] rounded-md bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                         >
-                          Inverter
+                          {simulationDirection===1?'Inverter':'Reverso'}
                         </button>
                         <button
                           id="btn-speed-reset"
                           onClick={() => {
+                            setSimulationDirection(1);
                             setSimulationSpeed(1.0);
                             setSpeedSliderVal(20);
                             setIsPaused(false);
@@ -5682,6 +5334,19 @@ export default function App() {
                           1.0x
                         </button>
                       </div>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-white/8 pt-2">
+                      <div className="flex items-center justify-between text-[9px] text-slate-400">
+                        <span>Relógio astronômico</span><span className="text-slate-300">{astronomyClockMode==='LINKED'?'Tempo único':'Exibição'}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['DISPLAY','LINKED'] as const).map(mode=><button key={mode} type="button" aria-pressed={astronomyClockMode===mode}
+                          onClick={()=>{astronomyClockModeRef.current=mode;setAstronomyClockMode(mode);audioRef.current?.playHoloClick();}}
+                          className={`py-1 text-[9px] rounded-md transition-colors cursor-pointer ${astronomyClockMode===mode?'bg-white text-[#090e18] font-medium':'bg-white/[0.04] text-slate-300 hover:bg-white/10'}`}>
+                          {mode==='DISPLAY'?'Exibição':'Tempo único'}</button>)}
+                      </div>
+                      <p className="text-[8.5px] leading-relaxed text-slate-400">{astronomyClockMode==='LINKED'?'1 hora simulada por segundo (1×). Órbitas planetárias e rotações compartilham o relógio a 1× axial; posições iniciais ilustrativas.':'Órbitas planetárias aceleradas (6,67 dias/s em 1×); rotações e Lua proporcionais aos períodos siderais, a 1 h/s. JD acompanha a órbita.'}</p>
                     </div>
 
                     {/* Axial Rotation Controls */}
@@ -5713,6 +5378,7 @@ export default function App() {
                           {isVisualSpinRetrograde(selectedBody.axialTilt, selectedBody.rotSpeed) ? 'Retrógrada' : 'Prógrada'}
                         </span>
                       </div>
+                      <p className="text-[8.5px] leading-relaxed text-slate-400">Período sideral: {selectedBody.rotationStr}{selectedBody.id==='sun'?' · rotação diferencial':selectedBody.id==='moon'?' · síncrona em 1×':''}. Na escala padrão, {Math.abs(getSiderealHours(selectedBody.id)).toLocaleString('pt-BR',{maximumFractionDigits:1})} s por volta.</p>
                       <div className="flex items-center gap-1.5">
                         <input
                           type="range"

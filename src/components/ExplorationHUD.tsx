@@ -1,5 +1,5 @@
-import { memo } from 'react';
-import { Compass, Crosshair, Orbit, Signal } from 'lucide-react';
+import { memo, type Ref } from 'react';
+import { Compass, Crosshair, Orbit, Ruler, Signal } from 'lucide-react';
 import type { GraphicsQuality } from '../utils/renderQuality';
 
 export interface ExplorationHUDProps {
@@ -14,6 +14,11 @@ export interface ExplorationHUDProps {
   site?: string;
   touch?: boolean;
   explorationMode?: 'walk' | 'hover' | 'observatory';
+  /** Physical diameter supplied by the astronomical body dataset, not the scene mesh scale. */
+  bodyDiameter?: string;
+  /** Optional measured scene framing as display-ready text. This is not a real astronomical distance. */
+  scaleTelemetry?: string;
+  scaleTelemetryRef?: Ref<HTMLSpanElement>;
 }
 
 const QUALITY_LABELS: Record<GraphicsQuality, string> = {
@@ -21,6 +26,20 @@ const QUALITY_LABELS: Record<GraphicsQuality, string> = {
   MEDIUM: 'Média',
   HIGH: 'Alta',
   ULTRA: 'Ultra'
+};
+
+const CAMERA_MODE_LABELS: Record<string, string> = {
+  ORBITAL: 'Órbita',
+  FREE: 'Voo livre',
+  CHASE: 'Acompanhamento',
+  TOP: 'Vista superior',
+  SIDE: 'Vista lateral',
+  ECLIPSE: 'Eclipse',
+  POLE: 'Vista polar',
+  RINGS: 'Anéis',
+  DRONE: 'Voo rasante',
+  SYSTEM: 'Sistema',
+  TOUR: 'Tour'
 };
 
 const CAMERA_HINTS: Record<string, [string, string]> = {
@@ -55,7 +74,8 @@ function QualityReadout({ quality, adaptive }: Pick<ExplorationHUDProps, 'qualit
  * No frame callbacks, layout measurements or timers are introduced here.
  */
 export const ExplorationHUD = memo(function ExplorationHUD({
-  variant = 'orbit', target, mode, simulationSpeed, paused = false, quality, adaptive, site, touch = false, explorationMode = 'walk'
+  variant = 'orbit', target, mode, simulationSpeed, paused = false, quality, adaptive, site, touch = false, explorationMode = 'walk',
+  bodyDiameter, scaleTelemetry, scaleTelemetryRef
 }: ExplorationHUDProps) {
   if (variant === 'surface') {
 
@@ -90,14 +110,17 @@ export const ExplorationHUD = memo(function ExplorationHUD({
   const speed = simulationSpeed === undefined || !Number.isFinite(simulationSpeed) ? 1 : simulationSpeed;
   const frozen = paused || speed === 0;
   const rate = frozen ? 'Pausa' : `${speed < 0 ? '−' : ''}${Math.abs(speed).toFixed(1)}×`;
+  const modeLabel = CAMERA_MODE_LABELS[mode] ?? 'Observatório';
+  const diameter = bodyDiameter?.trim();
+  const hasVisualScale = !!(scaleTelemetryRef || scaleTelemetry?.trim());
 
   return (
     <div className="mission-hud mission-hud--orbit" role="group" aria-label="Estado da missão">
       <div className="mission-hud__headline">
         <Orbit size={17} strokeWidth={1.5} aria-hidden="true" className="mission-hud__orbit-icon" />
         <div className="mission-hud__identity">
-          <span className="mission-hud__kicker">SpaceTest / Observatório</span>
-          <span className="mission-hud__target" title={`Alvo: ${target}`}><Crosshair size={12} strokeWidth={1.6} aria-hidden="true" />{target}</span>
+          <span className="mission-hud__kicker">SpaceTest / <span className="mission-hud__mode" title="Modo de câmera atual">{modeLabel}</span></span>
+          <span className="mission-hud__target" title={`Alvo: ${target}`}><Crosshair size={12} strokeWidth={1.6} aria-hidden="true" /><span className="mission-hud__target-name">{target}</span></span>
         </div>
         <span className="mission-hud__separator" aria-hidden="true" />
         <span className="mission-hud__rate" data-paused={frozen} title={frozen ? 'Tempo orbital pausado' : 'Velocidade orbital'}>
@@ -105,6 +128,22 @@ export const ExplorationHUD = memo(function ExplorationHUD({
         </span>
         <QualityReadout quality={quality} adaptive={adaptive} />
       </div>
+      {(diameter || hasVisualScale) && (
+        <div className="mission-hud__scale" role="group" aria-label="Escala do alvo selecionado">
+          {diameter && (
+            <span className="mission-hud__diameter" title="Diâmetro físico de referência do astro; não o tamanho da malha 3D" aria-label={`Diâmetro físico: ${diameter}`}>
+              <Ruler size={12} strokeWidth={1.6} aria-hidden="true"/>
+              <span>Ø físico</span><strong>{diameter}</strong>
+            </span>
+          )}
+          {hasVisualScale && (
+            <span className="mission-hud__visual-scale" title="Medida de enquadramento da cena simulada; não distância astronômica física">
+              <span className="mission-hud__visual-scale-label">Visual</span>
+              <span ref={scaleTelemetryRef} className="mission-hud__visual-scale-value">{scaleTelemetry?.trim() || undefined}</span>
+            </span>
+          )}
+        </div>
+      )}
       <div className="mission-hud__interaction" aria-label="Comandos da câmera">
         <span className="mission-hud__desktop-hint">{desktopHint}</span>
         <span className="mission-hud__touch-hint">{touchHint}</span>

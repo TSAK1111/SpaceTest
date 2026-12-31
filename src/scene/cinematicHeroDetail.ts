@@ -256,9 +256,13 @@ const HERO_RING_FRAGMENT=`
     float opticalDepth=tex.a;
     float dense=(1.0-exp(-opticalDepth*3.0/max(.22,ndl+.20)));
     float light=max(.045,mix(.22,1.24,ndl)*shadow)+(glint+sparkle)*shadow*tex.a;
-    vec3 color=tex.rgb*uRingTint*mix(vec3(1.0,.96,.88),vec3(.88,.97,1.03),smoothstep(.50,1.0,u));
+    float icy=smoothstep(.84,.96,uRingOpacity);
+    float luma=dot(tex.rgb,vec3(.2126,.7152,.0722));
+    vec3 iceTint=mix(uRingTint,vec3(1.,.985,.95),icy*.66);
+    vec3 iceColor=mix(tex.rgb,vec3(luma)*vec3(1.04,1.,.96),icy*.35);
+    vec3 color=iceColor*iceTint*mix(vec3(1.,.975,.93),vec3(.91,.98,1.04),smoothstep(.50,1.0,u));
     color*=light*wake;
-    color+=vec3(1.0,.49,.19)*penumbra*.15*tex.a;
+    color+=vec3(1.,.66,.42)*penumbra*.14*tex.a;
     float opacity=clamp(tex.a*uRingOpacity*(.87+.13*dense)*wake,0.0,.98);
     gl_FragColor=vec4(color,opacity);
   }

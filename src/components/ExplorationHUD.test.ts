@@ -45,3 +45,23 @@ test('gas and solar modes communicate virtual exploration without solid surfaces
   assert.match(solar, /Observatório solar virtual/);
   assert.match(solar, /Subir \/ Descer/);
 });
+
+test('selected body diameter is explicitly physical and comes from supplied data', () => {
+  const html = render({mode:'ORBITAL', bodyDiameter:'116.460 km'});
+  assert.match(html, /116\.460 km/);
+  assert.match(html, /Diâmetro físico/);
+  assert.match(html, /Órbita/);
+  assert.doesNotMatch(render({target:'Nebulosa',mode:'FREE'}), /Diâmetro físico|Ø físico/);
+  assert.match(render({target:'Lua',mode:'FREE',bodyDiameter:'3.474 km'}), /Voo livre/);
+});
+
+test('virtual scene framing is separate from reference size and appears only when supplied', () => {
+  const html = render({
+    mode:'FREE', bodyDiameter:'12.742 km', scaleTelemetry:'Disco 62° · 1,9 R do centro'
+  });
+  assert.match(html, /12\.742 km/);
+  assert.match(html, /Disco 62° · 1,9 R do centro/);
+  assert.match(html, /Medida de enquadramento da cena simulada/);
+  assert.doesNotMatch(render({bodyDiameter:'12.742 km'}), /mission-hud__visual-scale/);
+  assert.doesNotMatch(render({variant:'surface',bodyDiameter:'12.742 km',scaleTelemetry:'Disco 62°'}), /mission-hud__scale/);
+});

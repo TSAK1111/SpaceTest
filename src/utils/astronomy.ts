@@ -1,3 +1,61 @@
+/** NASA NSSDC Planetary Fact Sheet, sidereal rotation hours (negative = retrograde).
+ * https://nssdc.gsfc.nasa.gov/planetary/factsheet/
+ * Reference solar period 609.1 h, not a rigid rotation (equator ~25 d, poles ~36 d).
+ * https://nssdc.gsfc.nasa.gov/planetary/factsheet/ves.html
+ * Earth sidereal rate uses the more precise 23.9345 h from the Mercury comparison.
+ * https://nssdc.gsfc.nasa.gov/planetary/factsheet/mercuryfact.html
+ */
+export const SIDEREAL_HOURS = Object.freeze({
+  sun: 609.1, mercury: 1407.6, venus: -5832.5, earth: 23.9345,
+  moon: 655.7, mars: 24.6, jupiter: 9.9, saturn: 10.7,
+  uranus: -17.2, neptune: 16.1, pluto: -153.3,
+});
+export type AstronomyClockMode = 'DISPLAY' | 'LINKED';
+/** One simulated hour per unscaled real second gives a readable ~24-second Earth day. */
+export const AXIAL_HOURS_PER_SECOND = 1;
+export const ORBITAL_DISPLAY_DAYS_PER_SECOND = 1 / .15;
+export const LINKED_DAYS_PER_SECOND = AXIAL_HOURS_PER_SECOND / 24;
+const TAU=2*Math.PI;
+
+export function getSiderealHours(id:string):number {
+  return SIDEREAL_HOURS[id as keyof typeof SIDEREAL_HOURS] ?? SIDEREAL_HOURS.earth;
+}
+/** Legacy nominal 60-Hz increment, derived from the reference display clock. */
+function nominalSpin(id:string):number { return TAU*AXIAL_HOURS_PER_SECOND/getSiderealHours(id)/60; }
+/** Positive orbital polar angle advances +X toward +Z; Three's positive Y rotation is opposite.
+ * Tilt >90° already reverses the projection, so never double-invert retrograde worlds.
+ */
+export function getAxialRate(id:string,tiltDeg:number):number {
+  return -getPhysicalAxialSpinRate(tiltDeg,TAU*AXIAL_HOURS_PER_SECOND/getSiderealHours(id));
+}
+export function orbitalDaysPerSecond(mode:AstronomyClockMode):number {
+  return mode==='LINKED'?LINKED_DAYS_PER_SECOND:ORBITAL_DISPLAY_DAYS_PER_SECOND;
+}
+/** Independent from visual easing; regular software frames remain time-accurate,
+ * while hidden tabs and long stalls do not skip entire rotations on return. */
+export function astronomyDelta(raw:number,paused:boolean,hidden=false):number {
+  return paused||hidden||!Number.isFinite(raw)?0:Math.max(0,Math.min(.5,raw));
+}
+export function orbitalAngleStep(periodDays:number,simulatedDays:number):number {
+  return periodDays>0 && Number.isFinite(simulatedDays)?TAU*simulatedDays/periodDays:0;
+}
+export function wrapAstronomyAngle(angle:number):number {
+  return Number.isFinite(angle)?angle%TAU:0;
+}
+export function effectiveAxialStep(rateRadPerSecond:number,simSpeed:number,multiplier:number,dt:number,allowed=true):number {
+  if(!allowed||!Number.isFinite(rateRadPerSecond)||!Number.isFinite(simSpeed)||!Number.isFinite(multiplier)||!Number.isFinite(dt))return 0;
+  return rateRadPerSecond*simSpeed*Math.max(0,multiplier)*Math.max(0,Math.min(.5,dt));
+}
+/** Parent orbital rotation contributes to the Moon's world spin. Compensation
+ * freezes the physical Moon orientation even while its orbital position advances.
+ * Upon returning to synchronous rotation, recover the lock gradually without a jump. */
+export function nextMoonLocalSpin(local:number,orbitStep:number,multiplier:number,dt:number,allowed:boolean,normalSpeed:boolean):number {
+  if(!allowed)return wrapAstronomyAngle(local-orbitStep);
+  if(!normalSpeed)return wrapAstronomyAngle(local+orbitStep*(multiplier-1));
+  const reference=Math.PI/4;
+  const diff=Math.atan2(Math.sin(reference-local),Math.cos(reference-local));
+  return wrapAstronomyAngle(local+diff*(1-Math.exp(-Math.max(0,dt)*2.4)));
+}
 export interface CelestialBody {
   id: string;
   name: string;
@@ -38,7 +96,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0,
     inclination: 0,
     period: 0,
-    rotSpeed: 0.002,
+    rotSpeed: nominalSpin('sun'),
     axialTilt: 7.25,
     diameter: '1.392.700 km',
     mass: '1.989×10³⁰ kg',
@@ -63,7 +121,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.2056,
     inclination: 7.0,
     period: 88.0,
-    rotSpeed: 0.005,
+    rotSpeed: nominalSpin('mercury'),
     axialTilt: 0.03,
     diameter: '4.879 km',
     mass: '3.301×10²³ kg',
@@ -88,7 +146,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0067,
     inclination: 3.39,
     period: 224.7,
-    rotSpeed: -0.002,
+    rotSpeed: nominalSpin('venus'),
     axialTilt: 177.3,
     diameter: '12.104 km',
     mass: '4.867×10²⁴ kg',
@@ -113,7 +171,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0167,
     inclination: 0.0,
     period: 365.25,
-    rotSpeed: 0.015,
+    rotSpeed: nominalSpin('earth'),
     axialTilt: 23.44,
     diameter: '12.742 km',
     mass: '5.972×10²⁴ kg',
@@ -138,7 +196,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0934,
     inclination: 1.85,
     period: 687.0,
-    rotSpeed: 0.014,
+    rotSpeed: nominalSpin('mars'),
     axialTilt: 25.19,
     diameter: '6.779 km',
     mass: '6.417×10²³ kg',
@@ -163,7 +221,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0485,
     inclination: 1.30,
     period: 4332.6,
-    rotSpeed: 0.035,
+    rotSpeed: nominalSpin('jupiter'),
     axialTilt: 3.13,
     hasRings: true,
     diameter: '139.820 km',
@@ -189,7 +247,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0555,
     inclination: 2.49,
     period: 10759.2,
-    rotSpeed: 0.030,
+    rotSpeed: nominalSpin('saturn'),
     axialTilt: 26.73,
     hasRings: true,
     diameter: '116.460 km',
@@ -197,7 +255,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     gravity: '10.44 m/s²',
     temp: '-140 °C',
     periodStr: '29.45 anos',
-    rotationStr: '10h 33m',
+    rotationStr: '≈10h 42m',
     inclinationStr: '2.49°',
     moons: 146,
     vsEarthRatio: 9.45,
@@ -215,7 +273,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0463,
     inclination: 0.77,
     period: 30685.4,
-    rotSpeed: -0.02,
+    rotSpeed: nominalSpin('uranus'),
     axialTilt: 97.77,
     hasRings: true,
     diameter: '50.724 km',
@@ -223,7 +281,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     gravity: '8.69 m/s²',
     temp: '-195 °C',
     periodStr: '84 anos',
-    rotationStr: '17h 14m',
+    rotationStr: '≈17h 12m (ret.)',
     inclinationStr: '0.77°',
     moons: 28,
     vsEarthRatio: 4.0,
@@ -241,7 +299,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.0095,
     inclination: 1.77,
     period: 60189.0,
-    rotSpeed: 0.022,
+    rotSpeed: nominalSpin('neptune'),
     axialTilt: 28.32,
     hasRings: true,
     diameter: '49.244 km',
@@ -267,7 +325,7 @@ export const CELESTIAL_DATA: CelestialBody[] = [
     eccentricity: 0.2488,
     inclination: 17.16,
     period: 90560.0,
-    rotSpeed: -0.004,
+    rotSpeed: nominalSpin('pluto'),
     axialTilt: 122.5,
     diameter: '2.376 km',
     mass: '1.31×10²² kg',
@@ -294,7 +352,7 @@ export const MOON_DATA: CelestialBody = {
   eccentricity: 0.0549,
   inclination: 5.14,
   period: 27.32,
-  rotSpeed: 0.005,
+  rotSpeed: nominalSpin('moon'),
   axialTilt: 6.68,
   diameter: '3.474 km',
   mass: '7.342×10²² kg',
@@ -357,8 +415,8 @@ export function calculateEarthComparisonPct(ratio: number): number {
 /**
  * Generates formatted Julian Date string based on simulation time.
  */
-export function formatJulianDate(simTime: number): string {
-  return `JD ${(2480575.62 + simTime * 12.5).toFixed(2)}`;
+export function formatJulianDate(simDays: number): string {
+  return `JD ${(2480575.62 + simDays).toFixed(2)}`;
 }
 
 /**
@@ -425,7 +483,8 @@ export const CLOUD_DRIFT_RATIO = 1.18;
 export const GAS_GIANT_BAND_DRIFT_RATIO = 1.16;
 
 /** Venusian upper cloud deck super-rotates much faster than its 243-day solid core */
-export const VENUS_CLOUD_SUPER_ROTATION = 6.5;
+// NASA's Galileo images indicate a roughly four-day upper cloud circulation.
+export const VENUS_CLOUD_SUPER_ROTATION = Math.abs(SIDEREAL_HOURS.venus) / (4 * 24);
 
 /** Real polar flattening ratios (polarRadius / equatorialRadius) */
 export const PLANET_OBLATENESS: Record<string, number> = {

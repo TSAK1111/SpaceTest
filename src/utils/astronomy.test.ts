@@ -210,3 +210,66 @@ test('getPlanetOblateness, getPhysicalAxialSpinRate and isVisualSpinRetrograde m
   assert.ok(getPlanetaryNutationAmplitude('earth') > 0);
   assert.equal(getPlanetaryNutationAmplitude('mercury'), 0);
 });
+
+test('NASA sidereal periods drive all planets at the same independently scaled clock',async()=>{
+ const {SIDEREAL_HOURS,getAxialRate,getSiderealHours}=await import('./astronomy');
+ const earth=getAxialRate('earth',23.44);
+ assert.ok(Math.abs(earth*SIDEREAL_HOURS.earth+Math.PI*2)<1e-10);
+ for(const body of CELESTIAL_DATA){
+   const rate=getAxialRate(body.id,body.axialTilt);
+   assert.ok(Math.abs(Math.abs(rate/earth)-SIDEREAL_HOURS.earth/Math.abs(getSiderealHours(body.id)))<1e-9);
+   // Positive actual orbital angle advances +X toward +Z; Three negative local Y does too.
+   const projectedSign=Math.sign(rate*Math.cos(body.axialTilt*Math.PI/180));
+   assert.equal(projectedSign, getSiderealHours(body.id)<0?1:-1);
+ }
+ assert.ok(Math.abs(getAxialRate('mercury',.03)/earth)<.02);
+ assert.ok(Math.abs(getAxialRate('venus',177.3)/earth)<.005);
+});
+
+test('clock and spin steps agree at 60, 30 and slow software frame rates, with exact pause and reverse',async()=>{
+ const {astronomyDelta,orbitalDaysPerSecond,orbitalAngleStep,getAxialRate,effectiveAxialStep,formatJulianDate}=await import('./astronomy');
+ const rate=getAxialRate('earth',23.44),total=4;
+ const integrate=(fps:number,mode:'DISPLAY'|'LINKED',speed:number)=>{
+   let days=0,spin=0,orbit=0;
+   for(let n=0;n<fps*total;n++){
+     const dt=astronomyDelta(1/fps,false);
+     const d=dt*speed*orbitalDaysPerSecond(mode);days+=d;orbit+=orbitalAngleStep(365.25,d);
+     spin+=effectiveAxialStep(rate,speed,1,dt);
+   }
+   return {days,spin,orbit};
+ };
+ for(const mode of ['DISPLAY','LINKED'] as const){
+   const a=integrate(60,mode,1);
+   for(const fps of [30,5,2]){
+     const b=integrate(fps,mode,1);
+     assert.ok(Math.abs(a.days-b.days)<1e-9);
+     assert.ok(Math.abs(a.spin-b.spin)<1e-9);
+     assert.ok(Math.abs(a.orbit-b.orbit)<1e-9);
+   }
+   const reversed=integrate(30,mode,-1);
+   assert.ok(Math.abs(a.spin+reversed.spin)<1e-9);
+   assert.ok(Math.abs(a.orbit+reversed.orbit)<1e-9);
+ }
+ assert.equal(astronomyDelta(.2,true),0);
+ assert.equal(astronomyDelta(.2,false,true),0);
+ assert.equal(astronomyDelta(90,false),.5);
+ assert.equal(effectiveAxialStep(rate,1,1,.1,false),0);
+ assert.equal(effectiveAxialStep(rate,0,1,.1),-0);
+ assert.equal(orbitalDaysPerSecond('LINKED'),1/24);
+ assert.equal(formatJulianDate(1),'JD 2480576.62');
+});
+
+test('Moon tidal lock, paused world orientation and gradual resumption have no jumps',async()=>{
+ const {nextMoonLocalSpin}=await import('./astronomy');
+ const locked=Math.PI/4, step=-.02;
+ let local=nextMoonLocalSpin(locked,step,1,1/30,true,true);
+ assert.equal(local,locked);
+ local=nextMoonLocalSpin(local,step,1,1/30,false,false);
+ assert.ok(Math.abs(local+step-locked)<1e-10); // parent rotates, world orientation stays fixed
+ const released=nextMoonLocalSpin(local,step,1,1/30,true,true);
+ assert.ok(released<local&&released>locked);
+ const faster=nextMoonLocalSpin(locked,step,2,1/30,true,false);
+ assert.ok(Math.abs(faster-locked-step)<1e-10);
+ const reverse=nextMoonLocalSpin(locked,-step,2,1/30,true,false);
+ assert.ok(Math.abs(reverse-locked+step)<1e-10);
+});

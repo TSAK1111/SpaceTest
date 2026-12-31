@@ -58,3 +58,22 @@ test('synthesized clouds contain both clear skies and dense cloud fields', () =>
   }
   assert.ok(clear > 300 && dense > 300);
 });
+
+test('giant storm maps preserve periodic seam, exhibit distinct weather ranges and remain deterministic',()=>{
+  const w=256,h=128;
+  const spread=(s:ReturnType<typeof synthesizePlanetSurface>)=>{
+    let delta=0;for(let y=1;y<h-1;y++)for(let x=1;x<w;x++)delta+=Math.abs(s.color[(y*w+x)*4]-s.color[((y-1)*w+x)*4]);return delta/(h*w);
+  };
+  const j=synthesizePlanetSurface('jupiter',w,h),u=synthesizePlanetSurface('uranus',w,h);
+  assert.ok(spread(j)>spread(u)*1.7);
+  for(const id of ['jupiter','saturn','uranus','neptune','venus'] as const){
+    const s=synthesizePlanetSurface(id,w,h);
+    assert.deepEqual(s.color,synthesizePlanetSurface(id,w,h).color);
+    let seam=0,next=0;
+    for(let y=2;y<h-2;y++){
+      seam+=Math.abs(s.color[(y*w)*4]-s.color[(y*w+w-1)*4]);
+      next+=Math.abs(s.color[(y*w+1)*4]-s.color[(y*w)*4]);
+    }
+    assert.ok(seam<next*3+20,id+' seam remains continuous');
+  }
+});

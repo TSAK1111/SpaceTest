@@ -67,3 +67,26 @@ test('satellite pack updates, pauses and disposes reliably, moons remain visible
   assert.equal(pack.jwstPivot.parent, null);
   assert.equal(pack.jupiterMoonsPivot.parent, null);
 });
+
+test('spacecraft surface detail uses mipmapped original insulation and bounded batched hardware',()=>{
+  const resources:{dispose:()=>void}[]=[];
+  const jwst=buildJWSTModel(resources),voyager=buildVoyagerModel(resources),cassini=buildCassiniModel(resources);
+  for(const [model,name,count] of [
+    [jwst,'sunshield-tension-edges',36],
+    [jwst,'mirror-segment-actuator-truss',54],
+    [voyager,'voyager-rtg-cooling-fins',15],
+    [cassini,'cassini-rtg-cooling-fins',15]
+  ] as const){
+    const mesh=model.getObjectByName(name);
+    assert.ok(mesh instanceof THREE.InstancedMesh);
+    assert.equal(mesh.count,count);
+    const m=new THREE.Matrix4();
+    for(let i=0;i<count;i++){mesh.getMatrixAt(i,m);assert.ok(m.elements.every(Number.isFinite));}
+  }
+  const membrane=jwst.getObjectByName('sunshield-kapton-layer-1') as THREE.Mesh;
+  const material=membrane.material as THREE.MeshStandardMaterial;
+  assert.ok(membrane.geometry.hasAttribute('uv'));
+  assert.ok(material.map instanceof THREE.DataTexture&&material.map.generateMipmaps);
+  let disposed=0;material.map.addEventListener('dispose',()=>disposed++);
+  resources.forEach(r=>r.dispose());assert.equal(disposed,1);
+});

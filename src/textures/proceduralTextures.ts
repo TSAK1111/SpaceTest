@@ -221,6 +221,20 @@ export function createNaturalSatelliteTextures(id: Extract<PlanetSurfaceId, 'io'
   };
 }
 
+/**
+ * Generate an aligned rocky material in one pass. When a real-world map is
+ * subsequently loaded, retain only subtle procedural bump/roughness; the
+ * photographic albedo remains untouched. The 1024×512 channels bound GPU cost.
+ */
+export function createRockyPlanetTextures(id:Extract<PlanetSurfaceId,'mercury'|'mars'|'pluto'>,size=1024) {
+  const s=synthesizePlanetSurface(id,size,size/2);
+  return {
+    map:canvasTexture(s.color,s.width,s.rows),
+    bumpMap:canvasTexture(s.height,s.width,s.rows,false),
+    roughnessMap:canvasTexture(s.roughness,s.width,s.rows,false)
+  };
+}
+
 export const TextureGen = {
   createMercury: () => surfaceTexture('mercury'),
   createVenus: () => surfaceTexture('venus'),

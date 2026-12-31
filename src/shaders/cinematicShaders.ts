@@ -259,6 +259,7 @@ export const SunShader = {
   `,
   fragmentShader: `
     uniform float time;
+    uniform float uSolarShear;
     uniform vec3 sunTint;
     uniform vec3 uCoreColor;
     uniform vec3 uRimColor;
@@ -323,10 +324,12 @@ export const SunShader = {
       float t = time * uTurbulenceSpeed;
       float gScale = max(0.45, uGranuleScale);
 
-      // Physical solar differential rotation: equator spins faster (~25d) than poles (~35d)
+      // The mesh carries the equatorial period. This extra sampling phase
+      // lags higher latitudes using the same signed axial clock (25–36 days),
+      // not the faster independent convection animation.
       vec3 dirN = normalize(vPosition);
       float latSq = dirN.y * dirN.y;
-      float diffAngle = time * uTurbulenceSpeed * 0.08 * (1.0 - latSq * 0.36);
+      float diffAngle = uSolarShear * latSq;
       float cA = cos(diffAngle);
       float sA = sin(diffAngle);
       vec3 shearedPos = vec3(
@@ -594,10 +597,12 @@ export const EarthNightShader = {
       vec4 lights = texture2D(tNightLights, vUv);
       vec3 goldenGlow = lights.rgb * vec3(1.35, 1.08, 0.78);
       float intensity = max(lights.r, max(lights.g, lights.b));
-      // Some imported textures are completely opaque; only actual light
-      // emission should contribute coverage and never paint a black shell.
-      float alpha = smoothstep(0.015,0.23,intensity) * nightFactor * 0.94;
-      gl_FragColor = vec4(goldenGlow, clamp(alpha, 0.0, 1.0));
+      // Mask the actual luminous pixels, never imported opaque black texels.
+      // Dense urban centres are neutral-warm while faint suburbs retain amber.
+      float core = smoothstep(.36,.86,intensity);
+      goldenGlow = mix(goldenGlow, lights.rgb*vec3(1.36,1.23,1.05),core*.56);
+      float alpha = smoothstep(0.014,0.20,intensity) * nightFactor * .98;
+      gl_FragColor = vec4(goldenGlow*(1.0+core*.16), clamp(alpha, 0.0, 1.0));
     }
   `
 };
@@ -766,21 +771,27 @@ export const AtmosphereShader = {
     void main() {
       vec3 viewDir = normalize(vViewPosition);
       float ndotv = max(0.0, -dot(vNormal, viewDir));
-      float factor = pow(smoothstep(0.0, 0.66, ndotv), uPower) * uCoefficient;
-
-      // Directional Rayleigh/Mie scattering with warm twilight glow near the terminator
+      // Two optical-depth profiles: a diffuse upper haze and a denser
+      // near-limb layer. Both are zero at the actual outer-shell silhouette.
+      float haze = pow(smoothstep(0.0, .62, ndotv), max(1.15,uPower*.72));
+      float dense = pow(smoothstep(.08,.53,ndotv), max(2.0,uPower*1.5));
+      float optical = (haze*.42+dense*.58)*uCoefficient;
       vec3 sunDir = normalize(uSunPosition - vWorldPosition);
       vec3 radial = normalize(vWorldPosition-vWorldCenter);
       float sunFacing = dot(radial, sunDir);
-      float dayLit = mix(0.10, 1.12, smoothstep(-0.22, 0.42, sunFacing));
-      float terminator = exp(-pow(sunFacing * 5.4, 2.0));
       vec3 worldView = normalize(cameraPosition-vWorldPosition);
-      float forwardScatter = pow(max(0.0, dot(worldView, -sunDir)), 7.0);
-      vec3 duskTint = mix(uColor, vec3(1.0, 0.58, 0.32), 0.58);
-      vec3 col = mix(uColor, duskTint, terminator * forwardScatter * 0.72);
-      dayLit += terminator * forwardScatter * 0.22;
-
-      gl_FragColor = vec4(col * (1.0 + factor * 0.36), clamp(factor * uIntensity * dayLit, 0.0, 0.92));
+      float mu = clamp(dot(worldView,-sunDir),-1.,1.);
+      float rayleigh=.75*(1.+mu*mu);
+      float mie=pow(max(0.,mu),9.);
+      float dayLit=mix(.035,1.04,smoothstep(-.23,.33,sunFacing));
+      float terminator=exp(-pow((sunFacing+.035)*5.8,2.0));
+      vec3 duskTint=mix(uColor,vec3(1.,.50,.27),.50);
+      vec3 faintTint=uColor*vec3(.82,.94,1.12);
+      vec3 col=mix(faintTint,mix(uColor,vec3(1.),.12),dense);
+      col=mix(col,duskTint,terminator*(.23+.56*mie));
+      float illuminate=dayLit*(.74+.26*rayleigh)+terminator*mie*.30;
+      float alpha=optical*uIntensity*illuminate;
+      gl_FragColor = vec4(col*(1.+dense*.20+mie*.11), clamp(alpha,0.,.86));
     }
   `
 };
@@ -819,32 +830,43 @@ export const EarthAtmosphereShader = {
     void main() {
       vec3 viewDir = normalize(vViewPosition);
       float ndotv = max(0.0, -dot(vNormal, viewDir));
-      float rim = pow(smoothstep(0.0, 0.62, ndotv), uPower);
+      // Exponential-like upper Rayleigh veil plus denser, narrow lower
+      // scattering. Near-side geometry occludes the interior naturally.
+      float thin = pow(smoothstep(0.0,.55,ndotv),max(1.2,uPower*.72));
+      float dense = pow(smoothstep(.05,.40,ndotv),max(2.5,uPower*1.85));
+      float rim=thin*.36+dense*.64;
 
       // Sun terminator angle in world space
       vec3 sunDir = normalize(uSunPosition - vWorldPosition);
       float sunFacing = dot(normalize(vWorldPosition-vWorldCenter), sunDir);
-      float dayFactor = mix(0.085, 1.1, smoothstep(-0.20, 0.40, sunFacing));
+      float dayFactor = mix(.035,1.06,smoothstep(-.24,.38,sunFacing));
       vec3 worldView = normalize(cameraPosition-vWorldPosition);
-      float forwardScatter = pow(max(0.0,dot(worldView,-sunDir)),7.0);
+      float mu=clamp(dot(worldView,-sunDir),-1.,1.);
+      float rayleigh=.75*(1.+mu*mu);
+      float forwardScatter=pow(max(0.,mu),9.);
+      dayFactor*=.73+.27*rayleigh;
 
       // Warm golden-amber sunset scattering band right at the twilight terminator
       float terminator = exp(-pow(sunFacing * 4.2, 2.0));
-      vec3 atmoCol = uAtmoColor;
-      atmoCol = mix(atmoCol, uTwilightColor, terminator * (0.25 + forwardScatter * 0.62));
-      atmoCol += vec3(1.0, 0.48, 0.18) * terminator * forwardScatter * 0.20;
-      dayFactor += terminator * forwardScatter * 0.24;
+      vec3 upperSky=mix(uAtmoColor,vec3(.20,.40,1.),.27);
+      vec3 lowerSky=mix(uAtmoColor,vec3(.42,.78,1.),.38);
+      vec3 atmoCol=mix(upperSky,lowerSky,dense);
+      float warm=terminator*(.20+forwardScatter*.57)*(.25+.75*dense);
+      atmoCol=mix(atmoCol,uTwilightColor,warm);
+      atmoCol+=vec3(1.,.53,.22)*terminator*forwardScatter*dense*.16;
+      dayFactor+=terminator*forwardScatter*.26;
 
       // Subtle animated polar aurora curtains (emerald/cyan glow near poles on the night side)
-      float polarBand = exp(-pow((abs(vLocalPos.y) - 0.80) * 14.0, 2.0));
-      float lon = atan(vLocalPos.z, vLocalPos.x);
-      float curtain = 0.5 + 0.5 * sin(lon * 9.0 + uTime * 0.85 + sin(lon * 3.0 - uTime * 0.4) * 2.0);
-      float nightMask = (1.0 - smoothstep(-0.35, 0.15, sunFacing));
-      vec3 auroraCol = mix(vec3(0.08, 1.0, 0.58), vec3(0.28, 0.62, 1.0), curtain);
-      float auroraStrength = polarBand * curtain * nightMask * 0.42;
-
-      float alpha = rim * uIntensity * dayFactor + auroraStrength * smoothstep(0.0, 0.35, ndotv);
-      vec3 finalCol = atmoCol + auroraCol * auroraStrength * 1.85;
+      float lon=atan(vLocalPos.z,vLocalPos.x);
+      float wavingOval=.805+.018*sin(lon*5.+uTime*.18)+.012*sin(lon*11.-uTime*.21);
+      float polarBand=exp(-pow((abs(vLocalPos.y)-wavingOval)*25.,2.));
+      float fold=.5+.5*sin(lon*17.+sin(lon*4.-uTime*.26)*2.4+uTime*.42);
+      float ribbon=.38+.62*smoothstep(.30,.90,fold);
+      float nightMask=1.-smoothstep(-.34,.03,sunFacing);
+      vec3 auroraCol=mix(vec3(.10,.95,.55),vec3(.35,.52,1.),fold*fold*.68);
+      float auroraStrength=polarBand*ribbon*nightMask*.28;
+      float alpha=rim*uIntensity*dayFactor+auroraStrength*smoothstep(0.,.30,ndotv);
+      vec3 finalCol=mix(atmoCol,auroraCol,clamp(auroraStrength*2.,0.,.64));
 
       gl_FragColor = vec4(finalCol, clamp(alpha, 0.0, 1.0));
     }
@@ -910,24 +932,82 @@ export const PlanetaryRingShader = {
       float forwardScatter = pow(max(0.0, dot(-toSun, toCam)), 6.5) * 0.48;
 
       // 3. Spiral density waves & subtle braided shepherd-moon harmonics
-      float spiralWave = 0.94 + 0.06 * sin(vUv.x * 135.0 - azimuth * 2.0 + uTime * 0.18);
-      float microRinglets = 0.96 + 0.04 * cos(vUv.x * 320.0 + azimuth * 3.0);
+      float footprint=max(length(dFdx(vUv)),length(dFdy(vUv)));
+      float detailFade=1.-smoothstep(.0008,.006,footprint);
+      float fineFade=1.-smoothstep(.00025,.002,footprint);
+      float warp=.42*sin(azimuth*3.0+vUv.x*27.0);
+      float spiralWave=.97+.03*sin(vUv.x*135.-azimuth*2.+warp+uTime*.12)*detailFade;
+      float microRinglets=1.+.055*cos(vUv.x*320.+azimuth*3.+warp)*fineFade;
+      // Soft dark spoke-like dust shadows over dense icy bands. Analytic
+      // filtering means these remain discernible on close fly-bys, never moiré.
+      float spokeAngle=azimuth*6.+sin(azimuth*13.+uTime*.045)*.68;
+      float spokes=pow(max(0.,cos(spokeAngle)),12.)*smoothstep(.25,.52,vUv.x)*(1.-smoothstep(.67,.87,vUv.x));
+      float spokeMask=1.-spokes*.09*detailFade*smoothstep(.84,.95,uRingOpacity);
 
       // 4. Delicate circulating solar-glint caustic sweeping across icy micro-facets
       float glintAngle = sin(azimuth * 2.0 - uTime * 0.52 + vUv.x * 9.0);
-      float glintBand = pow(max(0.0, glintAngle), 14.0) * 0.28;
-      float iceSparkle = pow(0.5 + 0.5 * sin(azimuth * 47.0 + vUv.x * 240.0 - uTime * 1.4), 10.0) * 0.14;
-
-      float lit = mix(0.22, 1.24, nDotL) * shadowFactor;
-      float lighting = max(lit, 0.06) + (forwardScatter + backScatter) * shadowFactor + (glintBand + iceSparkle) * shadowFactor * texColor.a;
-
-      vec3 refractedEdge = vec3(1.0, 0.52, 0.22) * penumbraGlow * 0.26 * texColor.a;
-      vec3 iridescentSheen = mix(vec3(1.0), vec3(0.88, 0.95, 1.0), smoothstep(0.5, 1.0, vUv.x));
-      vec3 finalRgb = texColor.rgb * uRingTint * iridescentSheen * lighting * spiralWave * microRinglets + refractedEdge;
+      float glintBand=pow(max(0.,glintAngle),14.)*.20*detailFade;
+      float iceSparkle=pow(.5+.5*sin(azimuth*47.+vUv.x*240.-uTime*.8),10.)*.10*fineFade;
+      float lit=mix(.16,1.18,sqrt(nDotL))*shadowFactor;
+      float lighting=max(lit,.035)+(forwardScatter+backScatter)*shadowFactor+(glintBand+iceSparkle)*shadowFactor*texColor.a;
+      vec3 refractedEdge=vec3(1.,.67,.42)*penumbraGlow*.16*texColor.a;
+      vec3 iridescentSheen=mix(vec3(1.),vec3(.91,.97,1.04),smoothstep(.5,1.,vUv.x));
+      float icy=smoothstep(.84,.96,uRingOpacity);
+      vec3 iceTint=mix(uRingTint,vec3(1.,.985,.95),icy*.64);
+      float brightness=dot(texColor.rgb,vec3(.2126,.7152,.0722));
+      vec3 ringColor=mix(texColor.rgb,vec3(brightness)*vec3(1.04,1.,.96), icy*.30);
+      vec3 finalRgb=ringColor*iceTint*iridescentSheen*lighting*spiralWave*microRinglets*spokeMask+refractedEdge;
 
       // Gently preserve silky translucency without blowing out dense B-ring ice
       float alpha = clamp(texColor.a * uRingOpacity * (0.94 + glintBand * 0.18), 0.0, 0.98);
       gl_FragColor = vec4(finalRgb, alpha);
+    }
+  `
+};
+
+/** Receiver on the planet's upper cloud deck; shares the radial ring alpha
+ * texture with the visible rings, so Cassini and Encke gaps transmit light. */
+export const PlanetaryRingShadowShader = {
+  vertexShader: `
+    varying vec3 vWorld;
+    varying vec3 vCenter;
+    varying vec3 vAxis;
+    void main(){
+      vec4 world=modelMatrix*vec4(position,1.);
+      vWorld=world.xyz;
+      vCenter=modelMatrix[3].xyz;
+      vAxis=normalize(modelMatrix[1].xyz);
+      gl_Position=projectionMatrix*viewMatrix*world;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uRingTexture;
+    uniform vec3 uSunPosition;
+    uniform float uInnerRadius;
+    uniform float uOuterRadius;
+    uniform float uShadowStrength;
+    varying vec3 vWorld;
+    varying vec3 vCenter;
+    varying vec3 vAxis;
+    void main(){
+      vec3 local=vWorld-vCenter;
+      vec3 axis=normalize(vAxis);
+      vec3 sun=normalize(uSunPosition-vWorld);
+      float denom=dot(sun,axis);
+      if(abs(denom)<.012)discard;
+      float t=-dot(local,axis)/denom;
+      if(t<=0.)discard;
+      float r=length(local+sun*t);
+      float u=(r-uInnerRadius)/max(.001,uOuterRadius-uInnerRadius);
+      if(u<=0.||u>=1.)discard;
+      float blur=clamp(max(fwidth(u)*1.4,.0015+t*.000055),.0015,.035);
+      float density=texture2D(uRingTexture,vec2(u,.5)).a*.50
+                   +texture2D(uRingTexture,vec2(u-blur,.5)).a*.25
+                   +texture2D(uRingTexture,vec2(u+blur,.5)).a*.25;
+      float lit=smoothstep(-.045,.20,dot(normalize(local),sun));
+      float opacity=clamp((1.-exp(-density*2.0))*uShadowStrength*lit,0.,.72);
+      if(opacity<.003)discard;
+      gl_FragColor=vec4(.016,.013,.022,opacity);
     }
   `
 };

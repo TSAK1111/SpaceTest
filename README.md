@@ -276,3 +276,33 @@ O painel mostra a resolução física e FPS medidos, não um FPS garantido.
 Há quatro proporções de enquadramento e captura PNG **renderizada de verdade**,
 solicitada em 1080p, 1440p ou 2160p, limitada pela capacidade do dispositivo.
 O enquadramento e os render targets do modo ao vivo são restaurados após a captura.
+
+## Rotação astronômica e escala visual
+
+Os períodos siderais de referência vêm da
+[Planetary Fact Sheet (NASA/NSSDC)](https://nssdc.gsfc.nasa.gov/planetary/factsheet/)
+e usam as convenções astronômicas de prógrada e retrógrada. A Terra tem
+23,9345 h, Júpiter 9,9 h e Vênus aproximadamente 243 dias retrógrados.
+O Sol usa uma referência média próxima ao equador e cisalhamento
+diferencial por latitude ([NASA](https://science.nasa.gov/sun/facts/)).
+
+No controle **Relógio astronômico**, escolha:
+
+- **Exibição:** rotação a 1 hora simulada por segundo em 1×, com órbitas
+  planetárias aceleradas para facilitar a exploração. A data acompanha
+  as órbitas; a escala temporal não é única.
+- **Tempo único:** rotação e translação seguem 1 hora de simulação por
+  segundo em 1× e multiplicador axial 1×. O controle de rotação pode
+  deliberadamente alterar ou pausar um astro para demonstração.
+
+O relógio inicia com posições orbitais ilustrativas, não uma efeméride
+de observação. A Lua mantém a rotação síncrona no modo normal; a pausa
+individual permite demonstrar a diferença entre rotação e translação.
+O sentido reverso e a pausa não dependem da taxa de quadros.
+
+A ambientação orbital usa galáxias, nebulosas e poeira procedurais, com
+faixa galáctica mais ampla e partículas de profundidade. As atmosferas
+dos planetas usam duas camadas ópticas aproximadas, brilho de terminador
+e auroras terrestres modeladas; anéis de gelo conservam transparência,
+sombra planetária, sombra dos anéis sobre o próprio planeta e microfaixas filtradas. Mapas procedurais de tempestades,
+rochas e nuvens complementam os mapas existentes.

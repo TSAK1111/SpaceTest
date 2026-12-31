@@ -796,6 +796,81 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   .cosmic-event-hud__progress > span { transition: none; }
 }
 
+/* Physical size vs. simulated framing / orbital observation only.
+   Inline in the existing top bar: no viewport-wide panels or hit targets. */
+.mission-hud--orbit .mission-hud__mode {
+  color: var(--mission-accent);
+  font-weight: 600;
+}
+/* Long selected phenomena should not push the real telemetry offscreen. */
+.mission-hud--orbit .mission-hud__kicker,
+.mission-hud--orbit .mission-hud__target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-hud--orbit .mission-hud__target svg { flex: 0 0 auto; }
+.mission-hud--orbit .mission-hud__rate,
+.mission-hud--orbit .mission-hud__quality { flex: 0 0 auto; }
+.mission-hud--orbit .mission-hud__scale {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--mission-muted);
+  font: 10px/1.25 'Share Tech Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.mission-hud--orbit .mission-hud__scale:has(.mission-hud__visual-scale:only-child):not(:has(.mission-hud__visual-scale-value:not(:empty))) {
+  display: none;
+}
+.mission-hud--orbit .mission-hud__diameter,
+.mission-hud--orbit .mission-hud__visual-scale {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+.mission-hud--orbit .mission-hud__diameter { white-space: nowrap; }
+.mission-hud--orbit .mission-hud__diameter svg {
+  flex: 0 0 auto;
+  color: var(--mission-accent);
+  align-self: center;
+}
+.mission-hud--orbit .mission-hud__diameter strong {
+  color: var(--mission-ink);
+  font-weight: 600;
+}
+.mission-hud--orbit .mission-hud__visual-scale {
+  overflow-wrap: anywhere;
+  color: var(--mission-accent);
+}
+.mission-hud--orbit .mission-hud__visual-scale-label {
+  color: var(--mission-muted);
+}
+.mission-hud--orbit .mission-hud__visual-scale:has(.mission-hud__visual-scale-value:empty) {
+  display: none;
+}
+.mission-hud--orbit .mission-hud__diameter + .mission-hud__visual-scale {
+  border-left: 1px solid var(--mission-line);
+  padding-left: 8px;
+}
+@media (max-width: 1150px) and (min-width: 901px) {
+  .mission-hud--orbit .mission-hud__scale { gap: 3px 5px; font-size: 9px; }
+  .mission-hud--orbit .mission-hud__diameter + .mission-hud__visual-scale { padding-left: 5px; }
+}
+@media (max-width: 900px) {
+  .mission-hud--orbit .mission-hud__scale { justify-content: flex-start; }
+}
+@media (max-width: 420px) {
+  .mission-hud--orbit .mission-hud__scale { font-size: 9px; line-height: 1.3; gap: 2px 5px; }
+  .mission-hud--orbit .mission-hud__diameter + .mission-hud__visual-scale { padding-left: 4px; }
+}
+
 /* ─── Expedição terrestre / caderno lírico ─────────────────────────
    Original paper-and-ink identity: restrained ornamental marks, warm paper,
    charcoal typography and rose/sage accents. No panorama-wide backdrop. */
