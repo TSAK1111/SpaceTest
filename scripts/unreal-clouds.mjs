@@ -3,8 +3,8 @@ import {createPlanetNoise,modelSeed} from '../src/textures/modelPlanetFields.ts'
 const TAU=Math.PI*2,clamp=(v,lo=0,hi=1)=>Math.max(lo,Math.min(hi,v)),mix=(a,b,t)=>a+(b-a)*t,fract=v=>v-Math.floor(v);
 function smooth(a,b,v){const t=clamp((v-a)/(b-a));return t*t*(3-2*t);}
 function sampleField(field,width,rows,u,v){const px=fract(u)*width,py=clamp(v)*(rows-1),x=Math.floor(px),y=Math.floor(py),x1=(x+1)%width,y1=Math.min(rows-1,y+1);return mix(mix(field[y*width+x],field[y*width+x1],px-x),mix(field[y1*width+x],field[y1*width+x1],px-x),py-y);}
-function writePixel(b,i,r,g,bl,a){b.set([r,g,bl,a],i*4);}
-export function unrealClouds(width: number, height: number, seed = modelSeed('earth-clouds')) {
+function writePixel(b,i,r,g,bl,a){const p=i*4;b[p]=r;b[p+1]=g;b[p+2]=bl;b[p+3]=a;}
+export function unrealClouds(width, height, seed = modelSeed('earth-clouds')) {
   const field = createPlanetNoise(width, height, seed, 10, 5, 0.57);
   const details = createPlanetNoise(width, height, seed ^ 0x52A68, 45, 3, 0.49);
   const pixels = new Uint8ClampedArray(width * height * 4);
