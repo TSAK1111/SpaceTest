@@ -1,0 +1,10 @@
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Generated/
+/Build/
+/Content/SpaceTestGenerated/
+/Content/SpaceTestData/
+/Content/Maps/
+*.sln

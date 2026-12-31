@@ -1,0 +1,14 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.7",
+  "Category": "Games",
+  "Description": "Original SpaceTest models and worlds rebuilt in native Unreal Engine",
+  "Modules": [{"Name":"SpaceTest","Type":"Runtime","LoadingPhase":"Default"}],
+  "Plugins": [
+    {"Name":"PythonScriptPlugin","Enabled":true,"TargetAllowList":["Editor"]},
+    {"Name":"EditorScriptingUtilities","Enabled":true,"TargetAllowList":["Editor"]},
+    {"Name":"Interchange","Enabled":true},
+    {"Name":"InterchangeEditor","Enabled":true,"TargetAllowList":["Editor"]}
+  ],
+  "TargetPlatforms":["Android","Linux","Windows"]
+}
