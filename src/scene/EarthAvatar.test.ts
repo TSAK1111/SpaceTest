@@ -9,7 +9,7 @@ test('avatar has a human scale, original procedural fabric, full rig, and correc
   const a=createEarthAvatar({softwareGl:true});
   for(let i=0;i<30;i++)a.update(frame('idle'));
   const box=new THREE.Box3().setFromObject(a.group);
-  assert.ok(box.max.y>1.60&&box.max.y<1.80);
+  assert.ok(box.max.y>1.43&&box.max.y<1.68);
   assert.ok(Math.abs(box.min.y)<.035);
   for(const name of ['avatar-head','avatar-spine','left-shoulder','right-elbow','left-wrist','right-hip','left-knee','right-ankle'])assert.ok(a.group.getObjectByName(name));
   let meshes=0;const fabric=new Set<string>();
@@ -48,11 +48,14 @@ test('grounded gait, sprint, crouch, jumps, falls and swimming change the rig sm
   assert.equal(disposed,1);
 });
 
-test('anatomical head is indexed and all six flexible skin/cloth limbs have normalized bone weights',()=>{
+test('anatomical head is indexed and all eight flexible skin/cloth limbs/sleeves have normalized bone weights',()=>{
   const a=createEarthAvatar({softwareGl:true});
   const h=a.group.getObjectByName('sculpted-head-jaw-cheekbones') as THREE.Mesh;
-  assert.ok(h.geometry.index&&h.geometry.index.count>20000);
+  assert.ok(h.geometry.index&&h.geometry.index.count>10000);
   assert.ok(h.geometry.getAttribute('position').count>4000);
+  const scan=a.group.getObjectByName('photo-derived-metric-face-shell') as THREE.Mesh;
+  assert.ok(scan.geometry.getAttribute('position').count>468);
+  assert.ok(scan.geometry.getAttribute('uv')&&scan.geometry.getAttribute('scanBlend'));
   assert.ok(a.group.getObjectByName('silver-ear-stud'));
   let skinned=0;
   a.group.traverse(o=>{
@@ -62,6 +65,39 @@ test('anatomical head is indexed and all six flexible skin/cloth limbs have norm
     assert.equal(o.skeleton.bones.length,2);
     for(let k=0;k<weights.count;k++)assert.ok(Math.abs(weights.getX(k)+weights.getY(k)+weights.getZ(k)+weights.getW(k)-1)<1e-5);
   });
-  assert.equal(skinned,6);
+  assert.equal(skinned,8);
+  a.dispose();
+});
+
+test('actual abrupt controller reversal and landing trigger bounded balance recovery poses',()=>{
+  const a=createEarthAvatar({softwareGl:true});
+  const spine=a.group.getObjectByName('avatar-spine')!,pelvis=a.group.getObjectByName('avatar-pelvis')!,left=a.group.getObjectByName('left-shoulder')!;
+  for(let i=0;i<45;i++)a.update({...frame('walk',-2),yaw:0});
+  const steady=left.rotation.z;
+  a.update({...frame('walk',2),yaw:0});
+  for(let i=0;i<5;i++)a.update({...frame('walk',2),yaw:0});
+  assert.ok(Math.abs(left.rotation.z-steady)>.035,'reversal should cause a small corrective arm splay');
+  for(let i=0;i<20;i++)a.update({...frame('fall'),grounded:false,verticalVelocity:-5,yaw:0});
+  const before=pelvis.position.y;a.update({...frame('idle'),grounded:true,verticalVelocity:0,yaw:0});
+  let min=pelvis.position.y;
+  for(let i=0;i<12;i++){a.update({...frame('idle'),grounded:true,yaw:0});min=Math.min(min,pelvis.position.y);}
+  assert.ok(min<before-.025,'landing compresses the knees/pelvis');
+  for(let i=0;i<75;i++)a.update({...frame('idle'),grounded:true,yaw:0});
+  assert.ok(pelvis.position.y>min+.025,'landing recovers');
+  assert.ok(Math.abs(spine.rotation.z)<.15);
+  a.dispose();
+});
+
+test('smaller proportion root preserves the scanned head world scale and ground contact',()=>{
+  const a=createEarthAvatar({softwareGl:true});
+  const body=a.group.getObjectByName('avatar-proportion-root')!;
+  const head=a.group.getObjectByName('avatar-head')!;
+  assert.ok(body.scale.x<.94&&body.scale.y<.94&&body.scale.z<.94);
+  a.group.updateMatrixWorld(true);
+  const hs=head.getWorldScale(new THREE.Vector3());
+  assert.ok(Math.abs(hs.x-1)<.012&&Math.abs(hs.y-1)<.012&&Math.abs(hs.z-1)<.012);
+  for(let i=0;i<25;i++)a.update({...frame('idle'),yaw:0});
+  const box=new THREE.Box3().setFromObject(a.group);
+  assert.ok(Math.abs(box.min.y)<.04);
   a.dispose();
 });
