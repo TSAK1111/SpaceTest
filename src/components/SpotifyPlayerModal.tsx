@@ -608,7 +608,8 @@ export function SpotifyPlayerModal({
   // Listen for real YouTube / YouTube Music IFrame playback progress & state events
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (typeof event.origin !== 'string' || !event.origin.includes('youtube.com')) return;
+      if (event.origin !== 'https://www.youtube.com' && event.origin !== 'https://www.youtube-nocookie.com') return;
+      if (event.source !== iframeRef.current?.contentWindow) return;
       const track = currentTrackRef.current;
       if (!track || (track.sourceType !== 'youtube' && track.sourceType !== 'ytmusic')) return;
       let payload: Record<string, unknown> | null = null;
@@ -625,11 +626,11 @@ export function SpotifyPlayerModal({
       const info = payload.info as Record<string, unknown> | undefined;
       if (!info) return;
 
-      if (typeof info.currentTime === 'number' && !Number.isNaN(info.currentTime)) {
+      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime) && info.currentTime >= 0) {
         ytLiveClockActiveRef.current = true;
         embedClockRef.current = info.currentTime;
       }
-      if (typeof info.duration === 'number' && info.duration > 10) {
+      if (typeof info.duration === 'number' && Number.isFinite(info.duration) && info.duration > 10) {
         setDuration(info.duration);
         setTracks((prev) =>
           prev.map((t) => (t.id === track.id && Math.abs(t.duration - (info.duration as number)) > 2 ? { ...t, duration: info.duration as number } : t))

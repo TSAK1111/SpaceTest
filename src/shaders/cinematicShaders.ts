@@ -130,11 +130,11 @@ export const CinematicColorGradingShader = {
 
       baseCol = mix(baseCol, uFlashColor, uFlashIntensity);
 
-      float vig = smoothstep(0.98, 0.24, dist * uVignette);
+      float vig = 1.0 - smoothstep(0.24, 0.98, dist * uVignette);
       baseCol *= clamp(vig, 0.0, 1.0);
 
       // Ultra-subtle cinema film grain (prevents color banding in dark space gradients)
-      float grain = (filmHash(vUv * uResolution) - 0.5) * 0.009;
+      float grain = (filmHash(floor(vUv * uResolution)) - 0.5) * 0.004 * smoothstep(0.005, 0.12, luma);
       baseCol = clamp(baseCol + grain, 0.0, 1.0);
 
       gl_FragColor = vec4(baseCol, 1.0);

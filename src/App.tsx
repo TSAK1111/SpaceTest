@@ -9,6 +9,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
@@ -57,6 +58,7 @@ import {
   BlackHoleAccretionShader,
   FILTER_PRESETS
 } from './shaders/cinematicShaders';
+import { qualityPixelRatio, nextAdaptiveScale, type GraphicsQuality } from './utils/renderQuality';
 import { TextureGen, loadRealPlanetTexture } from './textures/proceduralTextures';
 import { PlanetIcon } from './components/PlanetIcon';
 import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
@@ -82,7 +84,6 @@ type CameraMode = 'ORBITAL' | 'FREE' | 'CHASE' | 'SURFACE' | 'TOP' | 'SIDE' | 'E
 type CinematicShotStyle = 'AUTO' | 'ORBIT_SWEEP' | 'HORIZON_FLYBY' | 'RING_GLIDE' | 'ECLIPSE_REVEAL' | 'LOW_CRESCENT' | 'VERTIGO_PULL' | 'SOLAR_PANORAMA';
 type CinemaGradePreset = 'IMAX' | 'NOIR' | 'GOLDEN' | 'SCIFI';
 type CinemaPace = 'slow' | 'normal' | 'dynamic';
-type GraphicsQuality = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
 type PhotoAspectRatio = '16:9' | '2.39:1' | '1:1' | '9:16';
 type LeftTab = 'SYSTEM' | 'LIGHTING' | 'FILTERS';
 type PlanetPOV = 'DEFAULT' | 'LOW_ORBIT' | 'SURFACE_SKY' | 'LOOK_AT_SUN';
@@ -265,6 +266,11 @@ export default function App() {
   const [bloomRadius, setBloomRadius] = useState<number>(0.42);
   const [bloomThreshold, setBloomThreshold] = useState<number>(0.78);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>('HIGH');
+  const [adaptiveResolution, setAdaptiveResolution] = useState(true);
+  const graphicsQualityRef = useRef<GraphicsQuality>('HIGH');
+  const adaptiveResolutionRef = useRef(true);
+  const applyResolutionRef = useRef<(() => void) | null>(null);
+  const fpsRef = useRef<HTMLSpanElement | null>(null);
   const [showLensFlare, setShowLensFlare] = useState<boolean>(true);
   const [showZodiacal, setShowZodiacal] = useState<boolean>(true);
   const [showComets, setShowComets] = useState<boolean>(true);
@@ -1239,13 +1245,12 @@ export default function App() {
   // Apply Graphics Quality Preset (calibrated selective bloom so highlights never blow out)
   const handleApplyGraphicsQuality = (preset: GraphicsQuality) => {
     setGraphicsQuality(preset);
-    const renderer = rendererRef.current;
+    graphicsQualityRef.current = preset;
+    applyResolutionRef.current?.();
     const bloomPass = bloomPassRef.current;
     const gradingPass = gradingPassRef.current;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     if (preset === 'LOW') {
-      if (renderer) renderer.setPixelRatio(1);
       setBloom(0.26);
       setBloomRadius(0.28);
       setBloomThreshold(0.86);
@@ -1254,7 +1259,6 @@ export default function App() {
       if (bloomPass) { bloomPass.strength = 0.26; bloomPass.radius = 0.28; bloomPass.threshold = 0.86; }
       if (gradingPass) { gradingPass.uniforms.uGlowBoost.value = 0.0; gradingPass.uniforms.uChroma.value = 0.0; }
     } else if (preset === 'MEDIUM') {
-      if (renderer) renderer.setPixelRatio(Math.min(1.25, dpr));
       setBloom(0.36);
       setBloomRadius(0.36);
       setBloomThreshold(0.82);
@@ -1263,7 +1267,6 @@ export default function App() {
       if (bloomPass) { bloomPass.strength = 0.36; bloomPass.radius = 0.36; bloomPass.threshold = 0.82; }
       if (gradingPass) { gradingPass.uniforms.uGlowBoost.value = 0.08; gradingPass.uniforms.uChroma.value = 0.0002; }
     } else if (preset === 'HIGH') {
-      if (renderer) renderer.setPixelRatio(Math.min(1.5, dpr));
       setBloom(0.46);
       setBloomRadius(0.42);
       setBloomThreshold(0.78);
@@ -1272,7 +1275,6 @@ export default function App() {
       if (bloomPass) { bloomPass.strength = 0.46; bloomPass.radius = 0.42; bloomPass.threshold = 0.78; }
       if (gradingPass) { gradingPass.uniforms.uGlowBoost.value = 0.14; gradingPass.uniforms.uChroma.value = 0.0004; }
     } else {
-      if (renderer) renderer.setPixelRatio(dpr);
       setBloom(0.58);
       setBloomRadius(0.50);
       setBloomThreshold(0.74);
@@ -1571,6 +1573,8 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
+      if (cameraModeRef.current === 'SURFACE' && e.code.startsWith('Arrow')) e.preventDefault();
       if (e.code === 'KeyH') {
         toggleUi();
       } else if (e.code === 'KeyP') {
@@ -1624,9 +1628,18 @@ export default function App() {
       freeFlyRef.current.keys[e.code] = false;
     };
 
+    const releaseMovement = () => {
+      freeFlyRef.current.keys = {};
+      touchMoveRef.current = { x: 0, y: 0 };
+      touchSprintRef.current = false;
+    };
+    window.addEventListener('blur', releaseMovement);
+    document.addEventListener('visibilitychange', releaseMovement);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     return () => {
+      window.removeEventListener('blur', releaseMovement);
+      document.removeEventListener('visibilitychange', releaseMovement);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
@@ -1652,22 +1665,23 @@ export default function App() {
     camera.position.set(0, 450, 1400);
     cameraRef.current = camera;
 
-    // Detect software WebGL rasterizers so pacing/resolution stay responsive without removing scene features
-    const probeGl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    const dbgExt = probeGl?.getExtension('WEBGL_debug_renderer_info');
-    const glRendererStr = dbgExt && probeGl ? String(probeGl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL)) : '';
-    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(glRendererStr);
-
-    // Renderer (preserveDrawingBuffer: true enables high-res PNG capture in Photo Mode)
+    // Construct the real WebGL2 context first: a probe on this canvas would lock
+    // context attributes before Three.js can select them. Photo capture renders
+    // synchronously before copying the canvas, so no permanent buffer is needed.
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !isSoftwareGl,
-      preserveDrawingBuffer: true,
+      antialias: false,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance'
     });
+    const gl = renderer.getContext();
+    const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+    const glRendererStr = dbgExt ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL)) : '';
+    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(glRendererStr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    let qualityScale = 1;
+    renderer.setPixelRatio(qualityPixelRatio(graphicsQualityRef.current, window.devicePixelRatio, window.innerWidth, window.innerHeight, isSoftwareGl));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = toneMappingExp;
     rendererRef.current = renderer;
@@ -2813,23 +2827,32 @@ export default function App() {
 
     const gradingPass = new ShaderPass(CinematicColorGradingShader);
     composer.addPass(gradingPass);
+    const antialiasPass = new ShaderPass(FXAAShader);
+    composer.addPass(antialiasPass);
     composerRef.current = composer;
     gradingPassRef.current = gradingPass;
 
-    // Window Resize Handler
-    const handleResize = () => {
-      if (!cameraRef.current || !renderer || !composer) return;
-      cameraRef.current.aspect = window.innerWidth / window.innerHeight;
-      cameraRef.current.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      composer.setSize(window.innerWidth, window.innerHeight);
-      if (gradingPassRef.current) {
-        gradingPassRef.current.uniforms.uResolution.value.set(
-          window.innerWidth,
-          window.innerHeight
-        );
-      }
+    // A single resolution path keeps renderer, composer and shader pixel sizes
+    // synchronized. Changing only the renderer previously left bloom buffers stale.
+    const syncResolution = () => {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      const ratio = qualityPixelRatio(graphicsQualityRef.current, window.devicePixelRatio, w, h, isSoftwareGl) * qualityScale;
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(w, h);
+      composer.setPixelRatio(ratio);
+      composer.setSize(w, h);
+      gradingPass.uniforms.uResolution.value.set(canvas.width, canvas.height);
+      antialiasPass.uniforms.resolution.value.set(1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
+      antialiasPass.enabled = graphicsQualityRef.current !== 'LOW' && !isSoftwareGl;
     };
+    applyResolutionRef.current = () => { qualityScale = 1; syncResolution(); };
+    const handleResize = () => {
+      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      camera.updateProjectionMatrix();
+      syncResolution();
+    };
+    syncResolution();
     window.addEventListener('resize', handleResize);
 
     // Mouse Raycasting (detects drag vs click so free camera dragging never accidentally selects a planet)
@@ -2973,6 +2996,11 @@ export default function App() {
     let animId = 0;
     let isDisposed = false;
     let elapsedReal = 0;
+    let frameSampleMs = 0;
+    let frameCount = 0;
+    let lastFrameAt = 0;
+    let sampleStartedAt = performance.now();
+    let lastTelemetryAt = 0;
 
     const afterDraw = (done: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2984,7 +3012,7 @@ export default function App() {
         }
         gl.flush();
         const poll = () => {
-          if (isDisposed) return;
+          if (isDisposed) { gl.deleteSync(sync); return; }
           const status = gl.clientWaitSync(sync, 0, 0);
           if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED || status === gl.WAIT_FAILED) {
             gl.deleteSync(sync);
@@ -3012,8 +3040,28 @@ export default function App() {
 
     const animate = () => {
       if (isDisposed) return;
-      const delta = Math.min(clock.getDelta(), 0.05);
+      const rawDelta = clock.getDelta();
+      const delta = Math.min(rawDelta, 0.05);
       elapsedReal += delta;
+      const now = performance.now();
+      if (!document.hidden && lastFrameAt > 0 && now - lastFrameAt < 1000) {
+        frameSampleMs += now - lastFrameAt;
+        frameCount++;
+      }
+      lastFrameAt = now;
+      if (now - sampleStartedAt >= 1500) {
+        if (frameCount > 3) {
+          const avg = frameSampleMs / frameCount;
+          if (fpsRef.current) fpsRef.current.textContent = `${Math.round(1000 / avg)} FPS · ${Math.round(qualityScale * 100)}%`;
+          if (adaptiveResolutionRef.current && !isPhotoModeRef.current && !isSoftwareGl && !document.hidden) {
+            const next = nextAdaptiveScale(qualityScale, avg, 1000 / 50);
+            if (next !== qualityScale) { qualityScale = next; syncResolution(); }
+          }
+        }
+        frameCount = 0;
+        frameSampleMs = 0;
+        sampleStartedAt = now;
+      }
 
       if (!isPausedRef.current && !cutsceneRef.current.active) {
         simTimeRef.current += delta * simSpeedRef.current;
@@ -4189,10 +4237,14 @@ export default function App() {
         wk.x += wk.vx * delta;
         wk.z += wk.vz * delta;
 
+        // Set the selected world's terrain before sampling collision height.
+        // Otherwise the first frame on a new planet samples the old world.
+        realSurfaceRef.current?.setWorld(surfProfile);
         // Vertical gravity physics & ground height hugging
         const groundY = realSurfaceRef.current ? realSurfaceRef.current.getGroundHeight(wk.x, wk.z) : 0;
         const gravityAccel = 9.81 * Math.max(0.08, Math.min(2.6, gravG));
-        if (!wk.grounded || wk.y > groundY + 0.02 || wk.vy > 0) {
+        if (!wk.grounded || wk.y > groundY + 0.2 || wk.vy > 0) {
+          wk.grounded = false;
           wk.vy -= gravityAccel * delta;
           wk.y += wk.vy * delta;
           if (wk.y <= groundY) {
@@ -4280,7 +4332,6 @@ export default function App() {
         camera.position.copy(_scratchB).addScaledVector(localUp, surfaceR);
 
         if (realSurfaceRef.current) {
-          realSurfaceRef.current.setWorld(surfProfile);
           realSurfaceRef.current.setVisible(true);
           const telem = realSurfaceRef.current.update(
             delta,
@@ -4694,8 +4745,9 @@ export default function App() {
       }
 
       // Update Julian Date telemetry text without React re-render
-      if (julianDateRef.current) {
-        julianDateRef.current.innerText = formatJulianDate(simTimeRef.current);
+      if (julianDateRef.current && elapsedReal - lastTelemetryAt >= 0.2) {
+        lastTelemetryAt = elapsedReal;
+        julianDateRef.current.textContent = formatJulianDate(simTimeRef.current);
       }
 
       // Subtle music beat micro-impulse on camera in ORBITAL/CINEMATIC modes
@@ -4739,6 +4791,28 @@ export default function App() {
       envRT.dispose();
       rockGeo.dispose();
       rockMat.dispose();
+      controls.dispose();
+      composer.passes.forEach(pass => pass.dispose());
+      composer.dispose();
+      applyResolutionRef.current = null;
+      // Deduplicate GPU resources shared by scene meshes.
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      const textures = new Set<THREE.Texture>();
+      scene.traverse(object => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        if (mesh.material) for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          materials.add(material);
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+          if (material instanceof THREE.ShaderMaterial) {
+            for (const uniform of Object.values(material.uniforms)) if (uniform.value instanceof THREE.Texture) textures.add(uniform.value);
+          }
+        }
+      });
+      textures.forEach(texture => texture.dispose());
+      materials.forEach(material => material.dispose());
+      geometries.forEach(geometry => geometry.dispose());
       renderer.dispose();
     };
   }, []);
@@ -6253,7 +6327,17 @@ export default function App() {
                   </button>
 
                   <div className="flex flex-col gap-1.5 border-t border-white/8 pt-2">
-                    <div className="text-[9.5px] font-medium text-slate-400">Qualidade</div>
+                    <div className="flex items-center justify-between text-[9.5px] font-medium text-slate-400">
+                      <span>Qualidade</span><span ref={fpsRef} className="tabular-nums text-cyan-300" aria-label="Desempenho de renderização">— FPS</span>
+                    </div>
+                    <label className="flex items-center justify-between cursor-pointer text-[9px] text-slate-300">
+                      <span>Resolução adaptativa</span>
+                      <input type="checkbox" checked={adaptiveResolution} onChange={e => {
+                        setAdaptiveResolution(e.target.checked);
+                        adaptiveResolutionRef.current = e.target.checked;
+                        applyResolutionRef.current?.();
+                      }} />
+                    </label>
                     <div className="grid grid-cols-4 gap-1">
                       {(['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]).map(q => (
                         <button

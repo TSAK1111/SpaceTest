@@ -1053,9 +1053,15 @@ export function createRealSurfaceHorizon(
           vec2 wuv = vLocalPos.xz + uWalkOffset;
           float micro = noise(wuv * 0.42 + vec2(uTime * uIsPlasma * 0.32, 0.0));
           float grit = noise(wuv * 1.9 - vec2(0.0, uTime * uIsPlasma * 0.22));
-          float detail = 0.80 + micro * 0.26 + grit * 0.14;
+          float footprint = max(length(dFdx(wuv)), length(dFdy(wuv)));
+          float gritWeight = 1.0 - smoothstep(0.18, 0.75, footprint);
+          float regolith = mix(0.5, grit, gritWeight);
+          float detail = 0.78 + micro * 0.30 + regolith * 0.18;
 
           vec3 n = normalize(vNormalLocal);
+          // Filtered micro-relief light response rather than a flat color overlay.
+          float bump = (regolith - 0.5) * 0.22 * gritWeight;
+          n = normalize(n + vec3(bump, 0.0, -bump));
           vec3 sDir = normalize(uSunDir);
           float ndl = max(0.0, dot(n, sDir));
           float diffuse = mix(0.24, 1.18, ndl) * uLightFactor;
@@ -1320,7 +1326,9 @@ export function createRealSurfaceHorizon(
 
       // Update scoped directional light for 3D rocks & landing beacon
       localSunLight.position.copy(_localSunDir).multiplyScalar(120);
-      localSunLight.intensity = currentProfile.id === 'sun' ? 2.4 : 0.45 + dayF * 2.25 + duskF * 1.15;
+      localSunLight.intensity = currentProfile.id === 'sun' ? 2.4 :
+        currentProfile.atmoDensity < 0.06 ? 2.6 * THREE.MathUtils.smoothstep(sunElevDeg, -0.5, 5) :
+        0.45 + dayF * 2.25 + duskF * 1.15;
       localSunLight.color.setRGB(
         THREE.MathUtils.lerp(1.0, 0.96, dayF),
         THREE.MathUtils.lerp(0.66, 0.94, dayF),
@@ -1363,7 +1371,7 @@ export function createRealSurfaceHorizon(
       // Atmosphere veil opacity drops cleanly at night & on airless worlds so REAL space blazes!
       const atmoAlpha =
         currentProfile.atmoDensity < 0.06
-          ? 0.04
+          ? 0.0
           : Math.min(0.86, nightF * 0.08 + duskF * 0.60 + dayF * 0.74);
 
       let lightning = 0;

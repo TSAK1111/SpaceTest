@@ -140,3 +140,14 @@ src/
 **[▶ Explorar o Sistema Solar agora](https://tsak1111.github.io/SpaceTest/)**
 
 </div>
+
+
+## Atualização de desempenho e exploração
+
+- Resolução adaptativa ligada por padrão, com limite de pixels e indicação de FPS no painel de qualidade.
+- Quatro presets sincronizam resolução do renderizador, bloom, pós-processamento e anti-aliasing FXAA.
+- O terreno procedural tem micro-relevo filtrado por distância, melhor iluminação em mundos sem atmosfera e amostragem de altura consistente ao trocar de planeta.
+- Os controles de movimento são liberados ao perder o foco da janela para evitar deslocamentos involuntários.
+- A publicação automatizada valida tipos, executa testes e gera o bundle de produção antes de enviar ao GitHub Pages.
+
+`node --import tsx --test src/utils/*.test.ts src/audio/*.test.ts src/components/*.test.ts` executa a suíte local.
