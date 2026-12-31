@@ -30,3 +30,26 @@ The deterministic generated files are intentionally excluded from Git: the build
 ## Validation and known limitations
 
 The exporter and binary validation ran outside Unity. This is a first native migration, not a certified visual match or complete feature-for-feature release. Unity Editor and a Unity license were unavailable in the development environment; C#/shader compilation, visual inspection, Android installation, actual GPU performance, and touch/physics playtesting remain pending. The terrain mesh LOD, sky and lighting are a native approximation; full dynamic vegetation, original procedural atmospheric scattering, every original astronomical phenomenon, avatar, fauna, inventory, and spacecraft are not yet migrated. The Unity project intentionally keeps original assets at the core instead of inventing substitutes. Do not label any build final until both modes have been tested on hardware.
+
+## Already signed in with the official Unity CLI (named-user)
+
+On the same machine and operating-system user where OAuth sign-in and the
+Personal license are active, install the required editor and Android modules
+if needed:
+
+```sh
+unity install 6000.0.86f1 -m android --cm
+```
+
+From the repository root on branch `native/unity`:
+
+```sh
+bash scripts/build-unity-local.sh
+# With an already-authorized GitHub CLI, publish the verified APK:
+bash scripts/build-unity-local.sh --publish
+```
+
+This uses the existing Unity and GitHub sessions instead of putting personal
+credentials in repository secrets. The script checks that the APK is new,
+contains an Android manifest and ARM64 IL2CPP library, and writes a SHA-256
+checksum. It does not claim physical-device testing.
