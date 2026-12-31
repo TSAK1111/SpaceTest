@@ -5,6 +5,7 @@
  * behind it at night. No downloaded assets or external rendering services.
  */
 import * as THREE from 'three';
+import type {EarthWeatherState} from './earthWeather';
 
 export type EarthSkyQuality = 'low' | 'medium' | 'high';
 export interface EarthAtmosphereFrame {
@@ -15,6 +16,7 @@ export interface EarthAtmosphereFrame {
   observerHeight?: number;
   quality?: EarthSkyQuality;
   reducedMotion?: boolean;
+  weather?:EarthWeatherState;
 }
 export interface EarthAtmosphereLighting {
   fogColor: THREE.Color;
@@ -173,6 +175,8 @@ uniform float uObserverHeight;
 uniform float uTime;
 uniform float uCoverage;
 uniform float uQuality;
+uniform vec4 uWeatherFactors; // cloud, rain, fog, lightning
+uniform vec2 uCloudDrift;
 uniform sampler3D uCloudVolume;
 uniform sampler2D uWeather;
 varying vec3 vDirection;
@@ -239,7 +243,7 @@ vec3 atmosphere(vec3 d,vec3 sun,float day,float dusk,float night){
   float aa=max(.0006,fwidth(theta)*.68);
   float disk=1.-smoothstep(max(0.,.00465-aa),.00465+aa,theta);
   float limb=1.-.17*sq(clamp(theta/.00465,0.,1.));
-  float sunVisible=smoothstep(-.013,.005,sun.y);
+  float sunVisible=smoothstep(-.013,.005,sun.y)*(1.-smoothstep(.25,.83,uWeatherFactors.x))*(1.-uWeatherFactors.z*.82);
   vec3 sunlight=mix(vec3(1.,.52,.30),vec3(1.,.91,.71),day);
   float halo=exp(-theta*19.)*.16+exp(-theta*100.)*.25;
   sky+=sunlight*sunVisible*(halo+disk*limb*2.5);
@@ -247,18 +251,18 @@ vec3 atmosphere(vec3 d,vec3 sun,float day,float dusk,float night){
 }
 
 float weatherAt(vec2 xz){
-  return texture(uWeather,fract((xz+vec2(uTime*5.8,-uTime*2.3))/9600.)).r;
+  return texture(uWeather,fract((xz+uCloudDrift)/9600.)).r;
 }
 float cloudDensity(vec3 p,float weather) {
   float h=clamp((p.y-CLOUD_BOTTOM)/(CLOUD_TOP-CLOUD_BOTTOM),0.,1.);
   float vertical=smoothstep(0.,.12,h)*(1.-smoothstep(.60,1.,h));
   // Height-dependent coverage makes flat bases and irregular, rounded tops.
-  vec3 wind=vec3(uTime*5.8,0.,-uTime*2.3);
+  vec3 wind=vec3(uCloudDrift.x,0.,uCloudDrift.y);
   vec3 coord=(p+wind)/vec3(2100.,1450.,2100.);
   vec3 n=texture(uCloudVolume,fract(coord)).rgb;
   float coverage=clamp(uCoverage+(weather-.5)*.96,.10,.78);
   float columnThreshold=.53+(0.5-uCoverage)*.25;
-  float column=smoothstep(columnThreshold-.035,columnThreshold+.09,weather);
+  float column=mix(smoothstep(columnThreshold-.035,columnThreshold+.09,weather),1.,uWeatherFactors.x*.76);
   float top=.55+.44*column;
   float topShape=1.-smoothstep(max(.24,top-.24),top,h);
   float threshold=.89-coverage*.72 + .12*h;
@@ -281,7 +285,7 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
   vec2 midXZ=(origin+d*mix(t0,t1,.47)).xz;
   float weather=weatherAt(midXZ);
   // Cheap conservative skip: the lowest-coverage patches leave open blue sky.
-  if(weather+uCoverage<.55)return vec4(0.);
+  if(weather+uCoverage<.55&&uWeatherFactors.x<.50)return vec4(0.);
   float transmittance=1.;
   vec3 cloudLight=vec3(0.);
   float forward=phaseHG(clamp(dot(d,sun),-1.,1.),.62);
@@ -298,7 +302,7 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
     float t=t0+(float(i)+stepOffset)*dt;
     vec3 p=origin+d*t;
     float localWeather=weatherAt(p.xz);
-    if(localWeather<.45)continue;
+    if(localWeather<.45&&uWeatherFactors.x<.55)continue;
     float density=cloudDensity(p,localWeather);
     if(density<.018)continue;
     float extinction=1.-exp(-density*dt*.0068);
@@ -327,7 +331,7 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
 
 float cirrus(vec3 d,float day,float dusk){
   if(d.y<.055) return 0.;
-  vec2 q=(uObserver+d.xz/max(.10,d.y)*4300.+vec2(uTime*14.,uTime*4.))/9600.;
+  vec2 q=(uObserver+d.xz/max(.10,d.y)*4300.+uCloudDrift*2.4)/9600.;
   float sheet=texture(uWeather,fract(q*vec2(1.9,.8))).r;
   float fine=texture(uCloudVolume,fract(vec3(q.x*.8,.13,q.y*2.7))).g;
   return smoothstep(.53,.71,sheet*.70+fine*.45)*(.055+.11*day+.08*dusk)*smoothstep(.055,.28,d.y);
@@ -338,7 +342,7 @@ float cirrus(vec3 d,float day,float dusk){
 // They bridge the sky into the illustrated terrain without ray-march bands.
 vec4 paintedClouds(vec3 d,vec3 sun,float day,float dusk,float night){
   if(d.y<.04)return vec4(0.);
-  vec2 p=(uObserver+d.xz/max(.11,d.y)*1300.+vec2(uTime*3.,-uTime*1.2))/4200.;
+  vec2 p=(uObserver+d.xz/max(.11,d.y)*1300.+uCloudDrift*.55)/4200.;
   vec3 q=vec3(p.x*.78,.32,p.y*1.42);
   float body=texture(uCloudVolume,fract(q)).r;
   float fringe=texture(uCloudVolume,fract(q*1.71+vec3(.15,.4,.3))).r;
@@ -390,10 +394,32 @@ void main(){
   float upperVeil=smoothstep(.43,.65,mistWave)*exp(-sq((d.y-.22)/.11));
   sky=mix(sky,mix(vec3(.67,.35,.48),vec3(.98,.90,.75),day),upperVeil*pigmentLight*.11);
 
+  // Deep slate-lavender rain clouds with a separate low layered ceiling.
+  // The fog layer follows the actual horizon and blends smoothly into the
+  // same palette used by terrain, rather than a camera-space gray film.
+  float overcast=smoothstep(.18,.84,uWeatherFactors.x);
+  float storm=uWeatherFactors.y;
+  float fog=uWeatherFactors.z;
+  vec3 stormZenith=mix(vec3(.031,.040,.075),vec3(.17,.20,.28),day);
+  vec3 stormHorizon=mix(vec3(.07,.084,.13),vec3(.34,.40,.46),day);
+  float lowHaze=exp(-max(0.,d.y)*3.5);
+  vec3 stormSky=mix(stormZenith,stormHorizon,lowHaze);
+  vec2 drift=uCloudDrift/9600.;
+  vec2 stormCoord=(uObserver+d.xz/max(.14,d.y)*1650.+uCloudDrift)/6400.;
+  float billow=texture(uCloudVolume,fract(vec3(stormCoord.x*.83,.36,stormCoord.y*.89))).r;
+  float sheet=texture(uWeather,fract(stormCoord*.49+vec2(.18,.37))).r;
+  float darkVein=texture(uCloudVolume,fract(vec3(stormCoord.x*.47+.3,.19,stormCoord.y*.62))).g;
+  float layers=smoothstep(.27,.72,billow*.57+sheet*.27+darkVein*.16);
+  stormSky*=mix(.91,mix(.62,1.18,layers),smoothstep(.015,.23,d.y))*(1.-storm*.31);
+  stormSky+=vec3(.17,.20,.28)*uWeatherFactors.w*(.7+.3*layers);
+  sky=mix(sky,stormSky,max(overcast*.98,storm*.94));
+  vec3 fogSky=mix(vec3(.12,.14,.20),vec3(.72,.74,.76),day);
+  sky=mix(sky,fogSky,fog*(.46+.53*lowHaze)*(1.-storm*.48));
+  airAlpha=mix(airAlpha,.995,max(overcast*.94,fog*.89));
   vec4 washCloud=paintedClouds(d,sun,day,dusk,night);
-  sky=mix(sky,washCloud.rgb,washCloud.a);
+  sky=mix(sky,washCloud.rgb,washCloud.a*(1.-overcast*.76)*(1.-fog*.8));
   vec4 cloud=marchClouds(d,sun,day,dusk,night,sky);
-  cloud*=.40; // soft translucent volume backs the matte painted silhouettes
+  cloud*=.40*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
   // Front-to-back premultiplied cloud radiance over the atmosphere. Convert
   // back to straight-alpha for Three's NormalBlending exactly once.
   // Wet-edge pigment deposit: subtle violet rim where the body of a
@@ -445,6 +471,7 @@ export function createEarthAtmosphereFX(
       uTime:{value:0},
       uCoverage:{value:coverage},
       uQuality:{value:qualityNumber(baseQuality)},
+      uWeatherFactors:{value:new THREE.Vector4()},uCloudDrift:{value:new THREE.Vector2()},
       uCloudVolume:{value:volume},
       uWeather:{value:weather}
     },
@@ -464,23 +491,30 @@ export function createEarthAtmosphereFX(
     skyColor:new THREE.Color(.48,.72,.68),groundColor:new THREE.Color(.28,.26,.24),
     sunIntensity:2.1,ambientIntensity:.86,cloudShadow:1
   };
-  let time=0, lastInputTime=0, disposed=false;
+  let time=0, lastInputTime=0, disposed=false,cloudX=0,cloudZ=0;
   const dayFog=new THREE.Color(.66,.69,.76), duskFog=new THREE.Color(.53,.32,.43), nightFog=new THREE.Color(.038,.045,.09);
   const daySky=new THREE.Color(.48,.72,.68), duskSky=new THREE.Color(.48,.30,.46), nightSky=new THREE.Color(.032,.045,.095);
   const dayGround=new THREE.Color(.34,.30,.27), duskGround=new THREE.Color(.25,.14,.20), nightGround=new THREE.Color(.032,.035,.055);
+  const stormFog=new THREE.Color(),stormSky=new THREE.Color(),lightningTint=new THREE.Color(.17,.20,.28);
   return {
     mesh,lighting,
     update(frame){
       if(disposed)return;
       const input=Number.isFinite(frame.time)?frame.time:lastInputTime;
       // No animation during reduced motion, resume continuously after changes.
-      if(!frame.reducedMotion)time+=Math.max(0,Math.min(.1,input-lastInputTime));
+      const step=frame.reducedMotion?0:Math.max(0,Math.min(.1,input-lastInputTime));
+      time+=step;
+      const w=frame.weather;
+      cloudX+=(w?w.windX:5.8)*step;cloudZ+=(w?w.windZ:-2.3)*step;
       lastInputTime=input;
       const u=material.uniforms;
       u.uSunDir.value.copy(frame.sunDir).normalize();
       u.uObserver.value.set(Number.isFinite(frame.walkX)?frame.walkX:0,Number.isFinite(frame.walkZ)?frame.walkZ:0);
       u.uObserverHeight.value=clamp(frame.observerHeight??12,-100,2500);
       u.uTime.value=time;
+      u.uCloudDrift.value.set(cloudX,cloudZ);
+      u.uWeatherFactors.value.set(w?.cloud??0,w?.rain??0,w?.fog??0,frame.reducedMotion?0:w?.lightning??0);
+      u.uCoverage.value=clamp(coverage+(w?.cloud??0)*.36-(w?.activeMode==='clear' ? .12 : 0),.10,.88);
       u.uQuality.value=qualityNumber(frame.quality??baseQuality);
       const y=u.uSunDir.value.y;
       const f=earthSkyLightFactors(y);
@@ -496,6 +530,21 @@ export function createEarthAtmosphereFX(
       lighting.cloudShadow=earthCloudShadowAt(frame.walkX,frame.walkZ,time,coverage);
       lighting.sunIntensity=(1.85*f.direct+.025)*lighting.cloudShadow;
       lighting.ambientIntensity=.12+.78*f.daylight+.28*f.twilight;
+      if(w){
+        const overcast=smooth(.18,.84,w.cloud),storm=Math.max(overcast*.93,w.rain*.93),fog=w.fog;
+        const lightning=frame.reducedMotion?0:w.lightning;
+        stormFog.setRGB(.085+.26*f.daylight,.10+.30*f.daylight,.15+.31*f.daylight);
+        stormSky.setRGB(.040+.13*f.daylight,.05+.15*f.daylight,.095+.19*f.daylight);
+        lighting.fogColor.lerp(stormFog,Math.max(storm,fog*.72));
+        const mist=fog*(1-w.rain*.82);
+        lighting.fogColor.r+=(.72*f.daylight+.12*(1-f.daylight)-lighting.fogColor.r)*mist;
+        lighting.fogColor.g+=(.74*f.daylight+.14*(1-f.daylight)-lighting.fogColor.g)*mist;
+        lighting.fogColor.b+=(.76*f.daylight+.20*(1-f.daylight)-lighting.fogColor.b)*mist;
+        lighting.skyColor.lerp(stormSky,Math.max(storm,fog*.65));
+        lighting.fogColor.r+=lightningTint.r*lightning;lighting.fogColor.g+=lightningTint.g*lightning;lighting.fogColor.b+=lightningTint.b*lightning;
+        lighting.sunIntensity*=1-Math.max(storm*.96,fog*.85);
+        lighting.ambientIntensity=lighting.ambientIntensity*(1-storm*.58)+lightning*.25;
+      }
     },
     dispose(){
       if(disposed)return;disposed=true;

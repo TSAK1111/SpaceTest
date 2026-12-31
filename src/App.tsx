@@ -1,3 +1,8 @@
+import { readEarthGraphics, saveEarthGraphics, withEarthGraphicsPreset, type EarthGraphicsSettings } from './utils/earthGraphics';
+import { createEarthAvatar, type EarthAvatarState } from './scene/EarthAvatar';
+import { createEarthWeatherController, type EarthWeatherMode, type EarthWeatherPreset } from './scene/earthWeather';
+import { isEarthRainSheltered } from './scene/EarthWeatherFX';
+import { createCharacterCameraRig, sampleEarthCharacterCamera, cycleEarthView, earthViewHeading, updateCharacterHeading, type EarthViewMode } from './scene/earthCharacterCamera';
 import { sampleMonumentalPose, sampleSystemPose, radialCameraStep, adaptiveFreeFlightSpeed, collisionSafeCameraStep, monumentalNearPlane, type MonumentalPose, type OrbitalShot, type MonumentalContext, type CameraObstacle } from './scene/monumentalCamera';
 import { createCinematicHeroDetail } from './scene/cinematicHeroDetail';
 import { cinematicLensProfile } from './shaders/cinematicLens';
@@ -77,7 +82,7 @@ import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, stepSurfaceWalker, updateSurfaceLook, type SurfaceMovementInput, type SurfaceTraversalSample } from './scene/surfaceTraversal';
 import { sampleEarthTerrain, EARTH_SPAWN_X, EARTH_SPAWN_Z } from './scene/earthTerrain';
 import { EARTH_PANORAMA_VIEW, createEarthExpeditionWalker, EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome } from './scene/surfaceExpedition';
-import { ExpeditionHUD } from './components/ExpeditionHUD';
+import { ExpeditionHUD, type ExpeditionWeatherMode } from './components/ExpeditionHUD';
 import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
 import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
 import { CosmicEventHUD } from './components/CosmicEventHUD';
@@ -228,6 +233,18 @@ export default function App() {
   const [chaseDistance, setChaseDistance] = useState<'close' | 'medium' | 'wide'>('medium');
   const [chaseSide, setChaseSide] = useState<1 | -1>(1);
   const [surfacePanPaused, setSurfacePanPaused] = useState<boolean>(false);
+  const [earthViewMode,setEarthViewMode]=useState<EarthViewMode>('FIRST_PERSON');
+  const earthViewModeRef=useRef<EarthViewMode>('FIRST_PERSON');
+  const characterCameraRigRef=useRef(createCharacterCameraRig());
+  const characterHeadingRef=useRef(0);
+  const [earthWeatherMode,setEarthWeatherMode]=useState<ExpeditionWeatherMode>('auto');
+  const [earthGraphics,setEarthGraphics]=useState<EarthGraphicsSettings>(readEarthGraphics);
+  const earthGraphicsRef=useRef(earthGraphics);
+  const [earthActiveWeather,setEarthActiveWeather]=useState('Céu limpo');
+  const activeWeatherLabelRef=useRef('Céu limpo');
+  const earthWeatherControllerRef=useRef<ReturnType<typeof createEarthWeatherController>|null>(null);
+  if(!earthWeatherControllerRef.current)earthWeatherControllerRef.current=createEarthWeatherController('auto');
+
   const [tourPaused, setTourPaused] = useState<boolean>(false);
   const [eclipseOffset, setEclipseOffset] = useState<-1 | 0 | 1>(0);
   const [poleHemisphere, setPoleHemisphere] = useState<'north' | 'south'>('north');
@@ -709,7 +726,37 @@ export default function App() {
     surfaceYawRef.current=EARTH_PANORAMA_VIEW.yaw;
     surfacePitchRef.current=EARTH_PANORAMA_VIEW.pitch;
     surfaceFovRef.current=EARTH_PANORAMA_VIEW.fov;
+    characterHeadingRef.current=EARTH_PANORAMA_VIEW.yaw;
+    characterCameraRigRef.current=createCharacterCameraRig();
     setSurfaceGazeUp(false);
+  },[]);
+  const changeEarthView=useCallback((mode:EarthViewMode)=>{
+    if(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE')return;
+    const previous=earthViewModeRef.current;
+    if(previous===mode)return;
+    if(previous==='FIRST_PERSON'){
+      characterHeadingRef.current=surfaceYawRef.current+surfaceAzimuthRef.current;
+      characterCameraRigRef.current=createCharacterCameraRig();
+    }else if(mode==='FIRST_PERSON'){
+      // Look in the same direction the walker faces on return to eye view.
+      surfaceYawRef.current=characterHeadingRef.current-surfaceAzimuthRef.current;
+      characterCameraRigRef.current=createCharacterCameraRig();
+    }
+    earthViewModeRef.current=mode;setEarthViewMode(mode);
+    setSurfaceGazeUp(false);
+    audioRef.current?.playHoloClick();
+  },[]);
+  const changeEarthGraphics=useCallback((settings:EarthGraphicsSettings)=>{
+    earthGraphicsRef.current=settings;setEarthGraphics(settings);saveEarthGraphics(settings);
+  },[]);
+  const changeEarthGraphicsPreset=useCallback((quality:GraphicsQuality)=>{
+    changeEarthGraphics(withEarthGraphicsPreset(quality,earthGraphicsRef.current));audioRef.current?.playHoloClick();
+  },[changeEarthGraphics]);
+  const changeEarthWeather=useCallback((mode:ExpeditionWeatherMode)=>{
+    const actual:EarthWeatherMode=mode==='cloudy'?'overcast':mode==='storm'?'thunder':mode;
+    earthWeatherControllerRef.current?.setMode(actual);
+    setEarthWeatherMode(mode);
+    audioRef.current?.playHoloClick();
   },[]);
   const resetSurfaceWalker=useCallback(()=>{
     surfaceWalkRef.current=selectedBodyIdRef.current==='earth'?createEarthExpeditionWalker():createSurfaceWalker();
@@ -1823,7 +1870,11 @@ export default function App() {
       } else if (e.code === 'KeyC' && cameraModeRef.current !== 'FREE' && cameraModeRef.current !== 'SURFACE') {
         setShowLyrics(prev => !prev);
       } else if (e.code === 'KeyV' && cameraModeRef.current === 'SURFACE') {
-        toggleSurfacePointerLock();
+        e.preventDefault();
+        if(selectedBodyIdRef.current==='earth')changeEarthView(cycleEarthView(earthViewModeRef.current));
+        else toggleSurfacePointerLock();
+      } else if(e.code==='KeyF'&&cameraModeRef.current==='SURFACE'&&selectedBodyIdRef.current==='earth'){
+        e.preventDefault();toggleSurfacePointerLock();
       } else if (e.code === 'Space' && cameraModeRef.current === 'SURFACE') {
         e.preventDefault();
         triggerSurfaceJump();
@@ -1922,6 +1973,7 @@ export default function App() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(window.innerWidth, window.innerHeight);
     let qualityScale = 1;
+    let earthScale=1;
     let cinemaScale=1;let lastResolutionKey='';
     renderer.setPixelRatio(qualityPixelRatio(graphicsQualityRef.current, window.devicePixelRatio, window.innerWidth, window.innerHeight, isSoftwareGl));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1978,6 +2030,7 @@ export default function App() {
     // Real-scene translucent atmospheric horizon rig for true 1st-person surface mode
     const realSurface = createRealSurfaceHorizon(scene, SURFACE_PROFILES.earth,{softwareGl:isSoftwareGl});
     realSurfaceRef.current = realSurface;
+    let earthAvatar:ReturnType<typeof createEarthAvatar>|null=null;
 
     // Belts (Asteroid & Kuiper) with soft circular sprites & natural rock/ice color variation
     const makeBelt = (
@@ -3039,13 +3092,27 @@ export default function App() {
     const cinemaCaps=()=>({width:window.innerWidth,height:window.innerHeight,dpr:window.devicePixelRatio,software:isSoftwareGl,mobile:window.matchMedia('(pointer: coarse)').matches,maxTextureSize:renderer.capabilities.maxTextureSize,maxRenderbufferSize:Number(renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE))});
     cinemaSoftwareRef.current=isSoftwareGl;
     let lastCinemaActive=false,lastCinemaQuality=cinemaQualityRef.current;
+    let lastEarthActive=false,lastEarthQuality=earthGraphicsRef.current.quality,lastEarthAdaptive=earthGraphicsRef.current.adaptive;
+    const earthIsActive=()=>cameraModeRef.current==='SURFACE'&&selectedBodyIdRef.current==='earth'&&!cutsceneRef.current.active;
+    const effectiveEarthQuality=():GraphicsQuality=>{
+      const requested=earthGraphicsRef.current.quality;const mobile=window.matchMedia('(pointer: coarse)').matches;
+      return mobile&&requested==='ULTRA'?'HIGH':requested;
+    };
     const syncResolution = () => {
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
       const cinema=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
       const profile=cinema?getCinematicQualityProfile(cinemaQualityRef.current,cinemaCaps(),cinemaScale):null;
-      const ratio=profile?.ratio??qualityPixelRatio(graphicsQualityRef.current,window.devicePixelRatio,w,h,isSoftwareGl)*qualityScale;
-      const key=[w,h,ratio,cinema,profile?.bloomSizeScale,graphicsQualityRef.current].join(':');
+      const earth=earthIsActive();
+      const quality=earth?effectiveEarthQuality():graphicsQualityRef.current;
+      let ratio=profile?.ratio??qualityPixelRatio(quality,window.devicePixelRatio,w,h,isSoftwareGl)*(earth?earthScale:qualityScale);
+      if(earth){
+        const mobile=window.matchMedia('(pointer: coarse)').matches;
+        const deviceBudget=isSoftwareGl?650000:mobile?2600000:8300000;
+        const maxSide=Math.min(renderer.capabilities.maxTextureSize,Number(renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE))||4096);
+        ratio=Math.min(ratio,Math.sqrt(deviceBudget/(w*h)),maxSide/Math.max(w,h));
+      }
+      const key=[w,h,ratio,cinema,earth,profile?.bloomSizeScale,quality].join(':');
       if(key===lastResolutionKey)return;lastResolutionKey=key;
       renderer.setPixelRatio(ratio);
       renderer.setSize(w, h);
@@ -3053,7 +3120,7 @@ export default function App() {
       composer.setSize(w, h);
       gradingPass.uniforms.uResolution.value.set(canvas.width, canvas.height);
       antialiasPass.uniforms.resolution.value.set(1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
-      antialiasPass.enabled = profile?profile.antialias:graphicsQualityRef.current !== 'LOW' && !isSoftwareGl;
+      antialiasPass.enabled = profile?profile.antialias:quality !== 'LOW' && !isSoftwareGl;
       cinemaBloomBufferScaleRef.current=profile?.bloomSizeScale??1;
       if(profile&&cinemaTelemetryRef.current)cinemaTelemetryRef.current.textContent=`${canvas.width} × ${canvas.height}`;
       if(profile)bloomPass.setSize(Math.max(1,Math.floor(canvas.width*profile.bloomSizeScale)),Math.max(1,Math.floor(canvas.height*profile.bloomSizeScale)));
@@ -3273,7 +3340,12 @@ export default function App() {
       elapsedReal += delta;
       const now = performance.now();
       const cinemaActive=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
+      const earthActive=earthIsActive();
       const simulationPaused=isPausedRef.current||(cinemaActive&&cinemaAutoPausedRef.current);
+      if(earthActive!==lastEarthActive||earthGraphicsRef.current.quality!==lastEarthQuality||earthGraphicsRef.current.adaptive!==lastEarthAdaptive){
+        if(earthGraphicsRef.current.quality!==lastEarthQuality||earthGraphicsRef.current.adaptive!==lastEarthAdaptive)earthScale=1;
+        lastEarthActive=earthActive;lastEarthQuality=earthGraphicsRef.current.quality;lastEarthAdaptive=earthGraphicsRef.current.adaptive;syncResolution();
+      }
       if(cinemaActive!==lastCinemaActive||cinemaQualityRef.current!==lastCinemaQuality){lastCinemaActive=cinemaActive;lastCinemaQuality=cinemaQualityRef.current;cinemaScale=1;syncResolution();}
       if (!document.hidden && lastFrameAt > 0 && now - lastFrameAt < 1000) {
         frameSampleMs += now - lastFrameAt;
@@ -3283,11 +3355,15 @@ export default function App() {
       if (now - sampleStartedAt >= 1500) {
         if (frameCount > 3) {
           const avg = frameSampleMs / frameCount;
-          if (fpsRef.current) fpsRef.current.textContent = `${Math.round(1000 / avg)} FPS · ${Math.round(qualityScale * 100)}%`;
+          if (fpsRef.current) fpsRef.current.textContent = `${Math.round(1000 / avg)} FPS · ${Math.round((earthActive?earthScale:qualityScale) * 100)}%`;
           if(cinemaActive){
             const profile=getCinematicQualityProfile(cinemaQualityRef.current,cinemaCaps(),cinemaScale);
             if(cinemaTelemetryRef.current)cinemaTelemetryRef.current.textContent=`${canvas.width} × ${canvas.height} · ${Math.round(1000/avg)} FPS`;
             if(profile.adaptive&&!document.hidden){const next=nextCinematicAdaptiveScale(cinemaScale,avg,profile.targetMs,profile.minScale);if(next!==cinemaScale){cinemaScale=next;syncResolution();}}
+          } else if(earthActive){
+            if(earthGraphicsRef.current.adaptive&&!isPhotoModeRef.current&&!isSoftwareGl&&!document.hidden){
+              const next=nextAdaptiveScale(earthScale,avg,1000/45);if(next!==earthScale){earthScale=next;syncResolution();}
+            }
           } else if (adaptiveResolutionRef.current && !isPhotoModeRef.current && !isSoftwareGl && !document.hidden) {
             const next = nextAdaptiveScale(qualityScale, avg, 1000 / 50);
             if (next !== qualityScale) { qualityScale = next; syncResolution(); }
@@ -3847,6 +3923,7 @@ export default function App() {
       // Camera Mode Handlers (zero-GC scratch vectors + frame-rate-independent exponential damping)
       const cMode = cameraModeRef.current;
       const isEarthSurface=cMode==='SURFACE'&&selectedBodyIdRef.current==='earth';
+      if(!isEarthSurface||document.hidden||cutsceneRef.current.active)audioRef.current?.updateEarthWeatherAudio(null);
       const inCinema=cMode==='CINEMATIC';
       const suppressOverlays=isEarthSurface||inCinema;
       if(!cutsceneRef.current.active&&(suppressOverlays || earthOverlayWasActiveRef.current)){
@@ -3904,6 +3981,7 @@ export default function App() {
 
       // Restore opaque planet sphere & near plane whenever leaving real-scene 1st-person mode
       if (cMode !== 'SURFACE') {
+        if(earthAvatar)earthAvatar.group.visible=false;
         if (realSurfaceRef.current?.group.visible) {
           realSurfaceRef.current.setVisible(false);
         }
@@ -4058,10 +4136,18 @@ export default function App() {
           if(ks['KeyE'])surfaceYawRef.current+=stepDelta*1.55*surfaceSensitivityRef.current;
         }
         const yaw=surfaceYawRef.current+surfaceAzimuthRef.current;
+        const viewMode=isEarth?earthViewModeRef.current:'FIRST_PERSON';
+        const external=isEarth&&viewMode!=='FIRST_PERSON';
+        const weather=isEarth?earthWeatherControllerRef.current?.update(document.hidden?0:Math.min(.25,Math.max(0,rawDelta)),elapsedReal,prefersReducedMotion):undefined;
+        if(weather&&!document.hidden)audioRef.current?.updateEarthWeatherAudio({rain:weather.rain,wind:Math.min(1,Math.hypot(weather.windX,weather.windZ)/11),lightning:weather.lightning,sheltered:isEarthRainSheltered(wk.x,wk.z)});
+        const movementYaw=external
+          ? (characterCameraRigRef.current.initialized?characterCameraRigRef.current.heading:earthViewHeading(viewMode,yaw))
+          : yaw;
         const kbFwd=(ks['KeyW']||ks['ArrowUp']?1:0)-(ks['KeyS']||ks['ArrowDown']?1:0);
         const kbStrafe=(ks['KeyD']||ks['ArrowRight']?1:0)-(ks['KeyA']||ks['ArrowLeft']?1:0);
         const input=surfaceMovementRef.current;
-        input.forward=inputSuspended?0:kbFwd+tm.y;input.strafe=inputSuspended?0:kbStrafe+tm.x;input.yaw=yaw;
+        input.forward=inputSuspended?0:kbFwd+tm.y;input.strafe=inputSuspended?0:kbStrafe+tm.x;input.yaw=movementYaw;
+        input.weatherWetness=weather?.wet??0;
         input.sprinting=!inputSuspended&&Boolean(ks['ShiftLeft']||ks['ShiftRight']||touchSprintRef.current);
         input.crouching=!inputSuspended&&Boolean(ks['ControlLeft']||ks['ControlRight']||ks['KeyC']||surfaceCrouchRef.current);
         input.gravityG=gravG;input.mode=explorationMode;input.realistic=isEarth;input.jumpRequested=!inputSuspended&&surfaceJumpQueuedRef.current;
@@ -4083,6 +4169,7 @@ export default function App() {
 
         // Foot contact, roll and bob are tied to actual traversed distance, not key presses.
         const horizSpeed=Math.hypot(wk.vx,wk.vz),isSprint=wk.sprinting,crouching=wk.crouching;
+        if(isEarth)characterHeadingRef.current=updateCharacterHeading(characterHeadingRef.current,wk.vx,wk.vz,yaw,!external,stepDelta);
         const travelled=Math.max(0,wk.distance-previousDistance);
         const motionAmount=prefersReducedMotion?0:isEarth?surfaceMotionRef.current:1;
         let lateralSway=0,viewRoll=0;
@@ -4105,8 +4192,9 @@ export default function App() {
         }
         // Compact yaw values after hours of keyboard exploration.
         if(Math.abs(wk.stridePhase)>Math.PI*20000)wk.stridePhase%=Math.PI*2;
-        const fovBoost=isSprint&&horizSpeed>3.2?3.3*motionAmount:0;
-        const targetFov=THREE.MathUtils.clamp(surfaceFovRef.current+fovBoost,18,98);
+        const fovBoost=!external&&isSprint&&horizSpeed>3.2?3.3*motionAmount:0;
+        const viewFovScale=external?(viewMode==='FRONT'?.78:.92):1;
+        const targetFov=THREE.MathUtils.clamp(surfaceFovRef.current*viewFovScale+fovBoost,external?28:18,98);
         smoothFov(targetFov,7.5);
 
         selectedObj.mesh.getWorldPosition(_scratchB);
@@ -4154,7 +4242,7 @@ export default function App() {
         const surfaceR = activeId === 'sun' ? rad * 1.15 : rad * 1.045;
         // Anchor horizon rig directly on planet surface; raise camera eyes above ground height + jump + bob!
         camera.position.copy(_scratchB).addScaledVector(localUp, surfaceR);
-        const eyeOffset=(isEarth?wk.cameraY:wk.y)+wk.eyeHeight+wk.headBob+wk.landingOffset*motionAmount;
+        const eyeOffset=(isEarth?wk.cameraY:wk.y)+wk.eyeHeight+(external?0:wk.headBob+wk.landingOffset*motionAmount);
 
         if (realSurfaceRef.current) {
           realSurfaceRef.current.setVisible(true);
@@ -4167,7 +4255,8 @@ export default function App() {
             wk.z,
             surfacePanPausedRef.current,
             eyeOffset,
-            isSoftwareGl || graphicsQualityRef.current==='LOW'?'low':graphicsQualityRef.current==='MEDIUM'?'medium':'high'
+            isSoftwareGl || (isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='LOW'?'low':(isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='MEDIUM'?'medium':'high',
+            weather,isEarth?earthGraphicsRef.current:undefined
           );
           if (elapsedReal - surfaceLastUiUpdateRef.current > 0.22) {
             surfaceLastUiUpdateRef.current = elapsedReal;
@@ -4179,7 +4268,7 @@ export default function App() {
               surfaceElevTextRef.current.innerText = `Sol ${sign}${telem.sunElevDeg.toFixed(0)}°`;
             }
             if (surfaceCompassRef.current) {
-              const deg = (((yaw * 180) / Math.PI) % 360 + 360) % 360;
+              const deg = (((movementYaw * 180) / Math.PI) % 360 + 360) % 360;
               const dirs = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
               const lbl = dirs[Math.round(deg / 45) % 8];
               surfaceCompassRef.current.innerText = `${lbl} ${Math.round(deg).toString().padStart(3, '0')}°`;
@@ -4189,6 +4278,11 @@ export default function App() {
               surfaceWalkerStatsRef.current.innerText = isEarth?`Alt. local ${telem.groundY>=0?'+':''}${telem.groundY.toFixed(1)} m · ${horizSpeed.toFixed(1)} m/s · ${Math.round(wk.distance)} m`:`${isWalk ? 'Solo' : 'Alt'} +${Math.max(0, altitude).toFixed(1)} m · ${horizSpeed.toFixed(1)} m/s · ${Math.round(wk.distance)} m`;
             }
             if(isEarth){
+              if(weather){
+                const labels:Record<EarthWeatherPreset,string>={clear:'Céu limpo',overcast:'Nublado',rain:'Chuva',thunder:'Tempestade',fog:'Neblina'};
+                const label=labels[weather.activeMode];
+                if(label!==activeWeatherLabelRef.current){activeWeatherLabelRef.current=label;setEarthActiveWeather(label);}
+              }
               const biome=expeditionBiome(surfaceSampleRef.current);
               if(biome!==surfaceBiomeRef.current){surfaceBiomeRef.current=biome;setSurfaceBiome(biome);}
               const updated=visitExpeditionGoal(expeditionRef.current,wk.x,wk.z);
@@ -4196,7 +4290,7 @@ export default function App() {
               const complete=updated.visited===expeditionCompleteMask;
               const target=EXPEDITION_GOALS[updated.active];
               if(!complete&&target){
-                const b=expeditionBearing(wk.x,wk.z,target.x,target.z,yaw,expeditionBearingRef.current);
+                const b=expeditionBearing(wk.x,wk.z,target.x,target.z,movementYaw,expeditionBearingRef.current);
                 const dirs=['N','NE','L','SE','S','SO','O','NO'];
                 const relative=Math.abs(b.relative)<22?'à frente':Math.abs(b.relative)>150?'atrás':b.relative>0?'à direita':'à esquerda';
                 if(surfaceWaypointDistanceRef.current)surfaceWaypointDistanceRef.current.textContent=`${Math.round(b.distance)} m`;
@@ -4233,6 +4327,30 @@ export default function App() {
           }
         }
 
+        // The local terrain rig is anchored at the walker coordinates. The
+        // avatar and camera live in that same meter-space; neither can drift
+        // as the large planetary scene rotates under the walker.
+        if(isEarth&&realSurfaceRef.current&&external){
+          earthAvatar??=createEarthAvatar({softwareGl:isSoftwareGl});
+          const surface=realSurfaceRef.current,rig=characterCameraRigRef.current;
+          if(earthAvatar.group.parent!==surface.group)surface.group.add(earthAvatar.group);
+          earthAvatar.group.position.set(0,wk.y,0);
+          const state:EarthAvatarState=wk.swimming?'swim':!wk.grounded?(wk.vy>0?'jump':'fall'):crouching?'crouch':isSprint?'sprint':horizSpeed>.15?'walk':'idle';
+          earthAvatar.update({dt:stepDelta,velocityX:wk.vx,velocityZ:wk.vz,verticalVelocity:wk.vy,yaw:-characterHeadingRef.current,state,grounded:wk.grounded,time:elapsedReal});
+          if(!earthGraphicsRef.current.shadows){const contact=earthAvatar.group.getObjectByName('avatar-soft-contact-shadow');if(contact)contact.visible=false;}
+          earthAvatar.group.visible=false;
+          if(external){
+            const pose=sampleEarthCharacterCamera(rig,{mode:viewMode as 'REAR'|'FRONT',yaw,pitch:surfacePitchRef.current,dt:stepDelta,
+              walkX:wk.x,walkZ:wk.z,bodyY:wk.y,eyeY:eyeOffset,crouching,swimming:wk.swimming,sprinting:isSprint,reducedMotion:prefersReducedMotion,
+              groundAt:surfaceGroundAtRef.current,blockedAt:(x,y,z)=>surfaceCollisionRef.current(x,z)||
+                (isEarthRainSheltered(x,z)&&y>surfaceGroundAtRef.current(x,z)+2.15)});
+            earthAvatar.group.visible=pose.avatarVisible;
+            camera.position.set(pose.position.x,pose.position.y,pose.position.z).applyQuaternion(surface.group.quaternion).add(surface.group.position);
+            _surfLookDir.set(pose.target.x,pose.target.y,pose.target.z).applyQuaternion(surface.group.quaternion).add(surface.group.position);
+            camera.up.copy(localUp);cameraRollRef.current=0;camera.lookAt(_surfLookDir);
+          }
+        }else if(earthAvatar)earthAvatar.group.visible=false;
+        if(!external){
         // Smooth grounded eye height and camera motion along planet zenith.
         camera.position.addScaledVector(localUp, eyeOffset);
 
@@ -4261,6 +4379,8 @@ export default function App() {
           camera.position.y + lookDir.y * 200,
           camera.position.z + lookDir.z * 200
         );
+
+        }
         _prevSelectedPos.copy(_scratchB);
         _prevSelectedId = activeId;
       } else if (cMode === 'TOUR' && !cutsceneRef.current.active) {
@@ -4421,6 +4541,7 @@ export default function App() {
       window.removeEventListener('pointercancel', handleSurfacePointerUp);
       canvas.removeEventListener('wheel', handleSurfaceWheel);
       cinemaHero.dispose();
+      earthAvatar?.dispose();
       realSurface.dispose();
       deepSpaceEnv.dispose();
       spacecraftPack.dispose();
@@ -6789,6 +6910,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     const nextUp = !surfaceGazeUp;
+                    if(nextUp&&activeSurf.id==='earth'&&earthViewModeRef.current!=='FIRST_PERSON')changeEarthView('FIRST_PERSON');
                     setSurfaceGazeUp(nextUp);
                     surfacePitchRef.current = nextUp ? 1.12 : activeSurf.id==='earth'?EARTH_PANORAMA_VIEW.pitch:.18;
                     audioRef.current?.playHoloClick();
@@ -6809,7 +6931,7 @@ export default function App() {
                   Zoom
                 </button>
                 {activeSurf.id==='earth' && <button
-                  onClick={()=>{recenterEarthPanorama();audioRef.current?.playHoloClick();}}
+                  onClick={()=>{if(earthViewModeRef.current!=='FIRST_PERSON')changeEarthView('FIRST_PERSON');recenterEarthPanorama();audioRef.current?.playHoloClick();}}
                   className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                   title="Voltar a olhar para o panorama, sem deslocar o explorador"
                   aria-label="Recentrar o panorama"
@@ -6893,7 +7015,8 @@ export default function App() {
           >
             {/* Earth has a dedicated expedition visor; other worlds retain EVA/sonde HUD. */}
             {activeSurf.id==='earth'?(
-              <ExpeditionHUD location="Refúgio das montanhas" biome={surfaceBiome} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution}
+              <ExpeditionHUD location="Refúgio das montanhas" biome={surfaceBiome} touch={showTouchControls} quality={earthGraphics.quality} adaptive={earthGraphics.adaptive}
+                graphics={earthGraphics} onGraphicsChange={changeEarthGraphics} onGraphicsPreset={changeEarthGraphicsPreset}
                 sensitivity={surfaceSensitivity} onSensitivityChange={changeSurfaceSensitivity}
                 motion={surfaceMotion} onMotionChange={changeSurfaceMotion}
                 telemetryRefs={{compass:surfaceCompassRef,stats:surfaceWalkerStatsRef,base:surfaceBaseDistRef,phase:surfacePhaseTextRef,elevation:surfaceElevTextRef,
@@ -6902,6 +7025,8 @@ export default function App() {
                   description:expedition.visited===expeditionCompleteMask?'Todos os locais foram visitados. Explore o vale livremente.':EXPEDITION_GOALS[expedition.active].description,
                   count:expeditionVisitedCount(expedition.visited),total:EXPEDITION_GOALS.length}}
                 onNextWaypoint={advanceExpedition} onReset={resetSurfaceWalker}
+                viewMode={earthViewMode} onViewModeChange={changeEarthView}
+                weatherMode={earthWeatherMode} onWeatherModeChange={changeEarthWeather} activeWeather={earthActiveWeather}
                 onPointerLock={toggleSurfacePointerLock} pointerLocked={surfacePointerLocked}
                 onExit={()=>handleChangeCameraMode('ORBITAL')} onPhoto={handleTogglePhotoMode} onToggleClean={toggleUi}>
                 {surfaceToolbar}

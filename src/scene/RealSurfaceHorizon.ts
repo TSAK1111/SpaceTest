@@ -25,9 +25,12 @@ import * as THREE from 'three';
 import { SurfaceWorldProfile } from './surfaceProfiles';
 import { getExplorationMode } from './surfaceTraversal';
 import { createSurfaceAmbience, surfaceStormPulse } from './surfaceAmbience';
-import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, type EarthTerrainSample } from './earthTerrain';
+import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, earthTerrainPigment, type EarthTerrainSample } from './earthTerrain';
 import { createEarthWorldModels } from './EarthWorldModels';
 import { createEarthAtmosphereFX } from './EarthAtmosphereFX';
+import { createEarthWeatherFX, isEarthRainSheltered } from './EarthWeatherFX';
+import { createEarthWeatherController, earthWeatherVisibility, type EarthWeatherState } from './earthWeather';
+import type {EarthGraphicsSettings} from '../utils/earthGraphics';
 
 export interface RealSurfaceUpdateResult {
   sunElevDeg: number;
@@ -55,7 +58,9 @@ export interface RealSurfaceHorizonHandle {
     walkZ: number,
     paused: boolean,
     observerHeight?:number,
-    quality?:'low'|'medium'|'high'
+    quality?:'low'|'medium'|'high',
+    weather?:EarthWeatherState,
+    graphics?:EarthGraphicsSettings
   ) => RealSurfaceUpdateResult;
   dispose: () => void;
 }
@@ -487,11 +492,24 @@ export function createRealSurfaceHorizon(
   let surfaceAmbience: ReturnType<typeof createSurfaceAmbience> | null = null;
   let earthModels: ReturnType<typeof createEarthWorldModels> | null = null;
   let earthAtmosphere: ReturnType<typeof createEarthAtmosphereFX> | null = null;
+  let earthWeatherFX: ReturnType<typeof createEarthWeatherFX> | null = null;
+  const clearWeather=createEarthWeatherController('clear').state;
+  const savedSceneFogColor=new THREE.Color();
+  let savedSceneFogDensity:number|undefined;
+  const restoreEarthFog=()=>{
+    if(savedSceneFogDensity!==undefined&&scene.fog instanceof THREE.FogExp2){
+      scene.fog.color.copy(savedSceneFogColor);scene.fog.density=savedSceneFogDensity;
+    }
+    savedSceneFogDensity=undefined;
+  };
   let earthWaterMesh: THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial> | null = null;
   let earthWaterIndex: THREE.BufferAttribute | null = null;
   const earthSample = {} as EarthTerrainSample;
+  const earthPigment = {r:0,g:0,b:0};
   const waterSky = new THREE.Color();
   const waterDayColor = new THREE.Color(0.34,0.70,0.65);
+  const isMobileSurface=typeof window!=='undefined'&&window.matchMedia('(pointer: coarse)').matches;
+  const capBudget=(budget:'low'|'medium'|'high')=>options.softwareGl?'low':isMobileSurface&&budget==='high'?'medium':budget;
   const reducedMotion = typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const stormState = { strength:0, bearing:0 };
   const stormHeading = new THREE.Vector2(1,0);
@@ -586,30 +604,10 @@ export function createRealSurfaceHorizon(
         if (isEarth) {
           const field=sampleEarthTerrain(wx,wz,earthSample);
           pos.setXYZ(idx,lx,field.height,lz);
-          const moisture=THREE.MathUtils.smoothstep(field.riverDistance,0,20);
           const detail=smoothNoise(wx*.038,wz*.038,117);
-          // Original watercolor pigments: cool jade valleys, warm rose
-          // mountain masses and cream ridgelines. Blends follow terrain forms
-          // rather than monochrome post-process tint.
-          const mountain=THREE.MathUtils.smoothstep(field.height,24,118);
-          const high=THREE.MathUtils.smoothstep(field.height,160,330);
-          const rock=field.rockiness;
-          const trail=field.trailWeight;
-          const pigment=THREE.MathUtils.smoothstep(detail,.15,.83);
-          let r=THREE.MathUtils.lerp(.40,.61,pigment),g=THREE.MathUtils.lerp(.65,.76,pigment),b=THREE.MathUtils.lerp(.54,.62,pigment);
-          const wood=field.forest*.52;
-          r=THREE.MathUtils.lerp(r,.13,wood);g=THREE.MathUtils.lerp(g,.37,wood);b=THREE.MathUtils.lerp(b,.35,wood);
-          const shore=(1-moisture)*.72;
-          r=THREE.MathUtils.lerp(r,.89,shore);g=THREE.MathUtils.lerp(g,.81,shore);b=THREE.MathUtils.lerp(b,.66,shore);
-          const roseR=THREE.MathUtils.lerp(.74,.91,pigment),roseG=THREE.MathUtils.lerp(.39,.59,pigment),roseB=THREE.MathUtils.lerp(.45,.57,pigment);
-          r=THREE.MathUtils.lerp(r,roseR,mountain);g=THREE.MathUtils.lerp(g,roseG,mountain);b=THREE.MathUtils.lerp(b,roseB,mountain);
-          r=THREE.MathUtils.lerp(r,.94,high*.68);g=THREE.MathUtils.lerp(g,.71,high*.68);b=THREE.MathUtils.lerp(b,.61,high*.68);
-          r=THREE.MathUtils.lerp(r,.98,field.snow*.72);g=THREE.MathUtils.lerp(g,.88,field.snow*.72);b=THREE.MathUtils.lerp(b,.75,field.snow*.72);
-          const pathR=THREE.MathUtils.lerp(.84,.97,mountain),pathG=THREE.MathUtils.lerp(.78,.83,mountain),pathB=THREE.MathUtils.lerp(.63,.71,mountain);
-          r=THREE.MathUtils.lerp(r,pathR,trail*.96);g=THREE.MathUtils.lerp(g,pathG,trail*.96);b=THREE.MathUtils.lerp(b,pathB,trail*.96);
-          const wet=THREE.MathUtils.clamp(field.waterDepth*.24,0,.7);
-          col.setXYZ(idx,THREE.MathUtils.lerp(r,.19,wet),THREE.MathUtils.lerp(g,.50,wet),THREE.MathUtils.lerp(b,.48,wet));
-          biome.setXYZW(idx,field.grassDensity,rock,field.snow,trail);
+          const pigment=earthTerrainPigment(field,detail,earthPigment);
+          col.setXYZ(idx,pigment.r,pigment.g,pigment.b);
+          biome.setXYZW(idx,field.grassDensity,field.rockiness,field.snow,field.trailWeight);
           idx++;
           continue;
         }
@@ -749,6 +747,8 @@ export function createRealSurfaceHorizon(
   const clear = () => {
     earthModels?.dispose(); earthModels=null;
     earthAtmosphere?.dispose(); earthAtmosphere=null;
+    earthWeatherFX?.dispose();earthWeatherFX=null;
+    restoreEarthFog();
     earthWaterMesh=null; earthWaterIndex=null;
     surfaceAmbience?.dispose();
     surfaceAmbience=null;
@@ -800,6 +800,7 @@ export function createRealSurfaceHorizon(
     // Includes authentic Belt of Venus anti-solar twilight arch & night airglow!
     if (isEarth) {
       earthAtmosphere=createEarthAtmosphereFX(group,{quality:options.softwareGl?'low':'high',coverage:.48});
+      earthWeatherFX=createEarthWeatherFX(group,{quality:options.softwareGl?'low':'high'});
     } else {
     const atmoGeo = new THREE.SphereGeometry(1550, 64, 40);
     atmoMat = new THREE.ShaderMaterial({
@@ -1136,6 +1137,8 @@ export function createRealSurfaceHorizon(
         uEarth: { value: isEarth ? 1.0 : 0.0 },
         uEarthSunColor: { value: new THREE.Color(1,.96,.87) },
         uEarthNight: { value: 0.0 },
+        uEarthWet:{value:0},uEarthVisibility:{value:1400},uEarthWeatherFog:{value:0},uEarthDetail:{value:1},
+        uObserverHeight:{value:1.75},uWalkDelta:{value:new THREE.Vector2()},
         uCloudShadow: { value: 1.0 }
       },
       vertexShader: `
@@ -1169,6 +1172,12 @@ export function createRealSurfaceHorizon(
         uniform float uEarth;
         uniform vec3 uEarthSunColor;
         uniform float uEarthNight;
+        uniform float uEarthWet;
+        uniform float uEarthVisibility;
+        uniform float uEarthWeatherFog;
+        uniform float uEarthDetail;
+        uniform float uObserverHeight;
+        uniform vec2 uWalkDelta;
         uniform float uCloudShadow;
         varying vec4 vBiome;
         varying vec3 vColor;
@@ -1212,35 +1221,46 @@ export function createRealSurfaceHorizon(
           vec3 col = vColor * detail * diffuse + uAmbientTint * (0.45 + (1.0 - uLightFactor) * 0.65);
 
           if (uEarth > 0.5) {
-            // Wash pigments with soft granulation and broad planar faces,
-            // not realistic PBR dirt. Derivatives expose folded geometric
-            // ridges at distance while keeping the nearby trail continuous.
+            // Green alpine material washes and physically recognizable
+            // lighting. Keep the paper-like detail but remove rose ground tint.
             float coarse=noise(wuv*.032+19.0);
             float wash=noise(wuv*.009+vLocalPos.y*.013)*.68+coarse*.32;
-            float paper=noise(wuv*.83+8.3);
+            float paper=uEarthDetail>.4?noise(wuv*.83+8.3):mix(micro,regolith,.60);
             float detailWeight=1.0-smoothstep(.12,.75,footprint);
-            float granulation=(paper-.5)*.072*detailWeight;
+            float grain=(paper-.5)*.13*detailWeight;
             vec3 face=normalize(cross(dFdx(vLocalPos),dFdy(vLocalPos)));
             if(dot(face,n)<0.0)face=-face;
-            vec3 artN=normalize(mix(n,face,.64*vBiome.y));
-            vec3 painterLight=normalize(vec3(-.77,.49,-.40));
-            float faceShade=clamp(dot(artN,painterLight)*.5+.5,0.0,1.0);
-            float facet=smoothstep(.24,.52,faceShade)*.18+smoothstep(.63,.78,faceShade)*.13;
-            float inkShade=clamp(.13+.65*faceShade+facet,0.0,1.0);
-            float rock=vBiome.y;
-            vec3 paperAlbedo=vColor*(.91+wash*.155+granulation);
-            vec3 shadowPigment=mix(vec3(.21,.36,.39),vec3(.31,.16,.31),smoothstep(25.0,125.0,vLocalPos.y));
-            vec3 pigment=mix(shadowPigment,paperAlbedo,.29+.71*inkShade);
-            pigment=mix(pigment,paperAlbedo*.98,vBiome.w*.86);
-            // Quiet irregular brush/streak boundaries in steep faces.
-            float strata=noise(vec2(wuv.x*.021+wuv.y*.009,vLocalPos.y*.085));
-            float washedEdge=smoothstep(.40,.49,strata)*(1.0-smoothstep(.49,.57,strata));
-            pigment=mix(pigment,pigment*vec3(.88,.78,.84),washedEdge*rock*.14);
+            vec3 artN=normalize(mix(n,face,.49*vBiome.y));
+            float sunFacing=max(0.0,dot(artN,sDir));
+            float formLight=.57+.43*sunFacing;
+            float shade=clamp(.71+.29*uCloudShadow,0.0,1.0);
+            vec3 terrainAlbedo=vColor*(.85+wash*.24+grain);
+            // Green turf has grain and tiny mottled leaf highlights; gravel
+            // trails expose warm mineral flecks. Reuse filtered noise already
+            // computed for every terrain material so low quality stays light.
+            float turf=vBiome.x*(1.0-vBiome.w);
+            float turfSpeck=smoothstep(.48,.80,regolith)*detailWeight;
+            terrainAlbedo*=1.0+(micro-.5)*.17+(regolith-.5)*.22*detailWeight;
+            terrainAlbedo+=vec3(.045,.074,.022)*turfSpeck*turf;
+            float crumb=(1.0-smoothstep(.13,.37,pebble))*vBiome.w*detailWeight;
+            terrainAlbedo*=1.0-.15*crumb;
+            terrainAlbedo+=vec3(.054,.043,.028)*smoothstep(.67,.88,pebble)*vBiome.w*detailWeight;
+            float strata=uEarthDetail>.4?noise(vec2(wuv.x*.021+wuv.y*.009,vLocalPos.y*.085)):coarse;
+            float band=smoothstep(.40,.49,strata)*(1.0-smoothstep(.49,.57,strata));
+            terrainAlbedo*=1.0-band*vBiome.y*.21;
             float gravel=smoothstep(.65,.87,paper)*vBiome.w*detailWeight;
-            pigment+=vec3(.052,.045,.031)*gravel;
-            float sunTint=mix(.78,1.0,smoothstep(.05,.98,uLightFactor));
-            col=pigment*sunTint*mix(vec3(1.0),uEarthSunColor,.30)+vec3(.045,.027,.018)*(1.0-inkShade);
-            col=mix(col,vec3(.43,.27,.43),clamp((1.0-uLightFactor)*.20,0.0,.16));
+            terrainAlbedo+=vec3(.07,.064,.052)*gravel;
+            // Rain-darkened soil and stone, less change on live foliage.
+            float wet=uEarthWet*(.31+.69*(1.0-vBiome.x));
+            terrainAlbedo*=mix(1.0,.58,wet);
+            vec3 pigment=terrainAlbedo*formLight*shade;
+            float daylight=mix(.74,1.12,smoothstep(.05,.98,uLightFactor));
+            col=pigment*daylight*mix(vec3(1.0),uEarthSunColor,.22)+vec3(.015,.024,.019)*(1.0-formLight);
+            // Restrained wet sheen on flat compacted trails and exposed rocks.
+            vec2 localXZ=vLocalPos.xz+uWalkDelta;
+            vec3 eyeDir=normalize(vec3(-localXZ.x,uObserverHeight-vLocalPos.y,-localXZ.y));
+            float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),24.0)*smoothstep(.74,1.0,artN.y);
+            col+=vec3(.16,.18,.17)*wetSpec*wet*(.20+.80*vBiome.w);
             // Moonlit ink-and-lavender, retaining enough contrast to navigate.
             vec3 moonDir=normalize(vec3(-sDir.x*.5+.28,.64,-sDir.z*.5-.36));
             float moonFacing=max(0.0,dot(artN,moonDir));
@@ -1271,18 +1291,19 @@ export function createRealSurfaceHorizon(
           float fog = mix(smoothstep(95.0,580.0,dist),smoothstep(150.0,1250.0,dist),uEarth) * clamp(uFogStrength,0.02,0.98);
           // Fade far edge smoothly on airless worlds too so terrain ends organically
           if(uEarth>.5){
-            // Airborne cream pigment gathers in the valley; distinct rose and
-            // lilac mountain silhouettes remain visible through layered washes.
-            float rangeMist=smoothstep(120.0,1260.0,dist)*.62;
-            float valleyMist=(1.0-smoothstep(25.0,125.0,vLocalPos.y))*smoothstep(125.0,430.0,dist)*.22;
-            float aerial=1.0-(1.0-rangeMist)*(1.0-valleyMist);
-            float ridgeLayer=smoothstep(90.0,250.0,vLocalPos.y);
-            float dusty=smoothstep(300.0,900.0,dist)*ridgeLayer*(1.0-uEarthNight);
-            col=mix(col,vec3(.57,.45,.62),dusty*.48);
-            vec3 creamMist=mix(vec3(.88,.79,.69),uFogColor,.34);
-            vec3 lilacMist=mix(vec3(.70,.64,.74),uFogColor,.25);
-            vec3 mist=mix(mix(creamMist,lilacMist,ridgeLayer*.77),uFogColor,uEarthNight);
-            col=mix(col,mist,clamp(aerial,0.0,.94));
+            // Sage/blue-lavender aerial perspective belongs to distant
+            // atmosphere, never to the near grass and stone materials.
+            float rangeMist=smoothstep(200.0,1250.0,dist)*.54;
+            float valleyMist=(1.0-smoothstep(28.0,130.0,vLocalPos.y))*smoothstep(160.0,550.0,dist)*.16;
+            float ridgeLayer=smoothstep(95.0,340.0,vLocalPos.y);
+            vec3 sageMist=mix(vec3(.67,.78,.70),uFogColor,.55);
+            vec3 lilacMist=mix(vec3(.63,.66,.73),uFogColor,.39);
+            vec3 mist=mix(mix(sageMist,lilacMist,ridgeLayer*.60),uFogColor,uEarthNight);
+            col=mix(col,mist,clamp(1.0-(1.0-rangeMist)*(1.0-valleyMist),0.0,.86));
+            float viewDist=length(vec3(vLocalPos.xz+uWalkDelta,vLocalPos.y-uObserverHeight));
+            float depth=viewDist*1.75/max(25.0,uEarthVisibility);
+            float weatherFog=(1.0-exp(-depth*depth))*uEarthWeatherFog;
+            col=mix(col,uFogColor,clamp(weatherFog,0.0,.97));
           } else {
             col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
           }
@@ -1334,7 +1355,7 @@ export function createRealSurfaceHorizon(
           uSunDir:{value:new THREE.Vector3(0,.6,-1)},uSky:{value:waterDayColor.clone()},
           uFogColor:{value:dayHorizon.clone()},uDay:{value:1},
           uWalkOffset:{value:new THREE.Vector2()},uWalkDelta:{value:new THREE.Vector2()},
-          uObserverHeight:{value:7}},
+          uObserverHeight:{value:7},uRain:{value:0},uWeatherFog:{value:0},uVisibility:{value:1400}},
         vertexShader:`
           uniform float uLevel;
           varying vec3 vGround;
@@ -1355,8 +1376,12 @@ export function createRealSurfaceHorizon(
           uniform vec2 uWalkOffset;
           uniform vec2 uWalkDelta;
           uniform float uObserverHeight;
+          uniform float uRain;
+          uniform float uWeatherFog;
+          uniform float uVisibility;
           varying vec3 vGround;
           varying float vWaterDepth;
+          float rainHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
           void main(){
             if(vWaterDepth<.001)discard;
             vec2 world=vGround.xz+uWalkOffset;
@@ -1380,12 +1405,26 @@ export function createRealSurfaceHorizon(
             float brush=sin(world.x*.21+world.y*2.5-uTime*.62+ripple1*.7);
             float glint=smoothstep(.86,.99,brush)*(1.0-smoothstep(.2,1.25,footprint));
             vec3 col=mix(transmission,reflection,fresnel);
+            // Seeded raindrop rings in fixed world cells; anti-aliased and
+            // filtered away beyond the useful detail distance.
+            if(uRain>.004&&rippleFade>.01){
+            vec2 cell=floor(world*1.3);
+            float seed=rainHash(cell);
+            vec2 dropCenter=vec2(.22+.56*rainHash(cell+17.),.22+.56*rainHash(cell+31.));
+            float ringAge=fract(uTime*.92+seed);
+            float ringDistance=length(fract(world*1.3)-dropCenter);
+            float radius=.035+ringAge*.36;
+            float ring=(1.0-smoothstep(.012,.040+footprint*.025,abs(ringDistance-radius)))*(1.0-ringAge);
+            col+=vec3(.18,.23,.21)*ring*rippleFade*uRain*(.4+.6*uDay);
+            }
             float spec=pow(max(0.0,dot(reflect(-normalize(uSunDir),n),viewDir)),72.0);
             col+=vec3(.96,.94,.74)*(spec*.24+glint*.06)*uDay;
             float bankFoam=(1.0-smoothstep(.018,.26,vWaterDepth))*(.55+.45*sin(world.x*1.6+world.y*.34-uTime*.9));
             col=mix(col,vec3(.93,.95,.79)*(.30+.70*uDay),bankFoam*.42);
             float dist=length(walker);
             col=mix(col,uFogColor,smoothstep(120.0,1200.0,dist)*.54);
+            float haze=dist*1.75/max(25.0,uVisibility);
+            col=mix(col,uFogColor,clamp((1.0-exp(-haze*haze))*uWeatherFog,0.0,.97));
             gl_FragColor=vec4(col,clamp(.73+depthMix*.20+fresnel*.12,0.72,.97));
           }
         `,transparent:true,depthTest:true,depthWrite:true,side:THREE.DoubleSide,fog:false
@@ -1596,6 +1635,7 @@ export function createRealSurfaceHorizon(
       }
     },
     setVisible(visible) {
+      if(!visible)restoreEarthFog();
       if (visible && !built) build(currentProfile);
       group.visible = visible;
       if (!visible) {
@@ -1629,7 +1669,7 @@ export function createRealSurfaceHorizon(
       }
       return false;
     },
-    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality) {
+    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality, weather, graphics) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
       const motionAllowed = !paused && !reducedMotion?.matches;
       if (motionAllowed) elapsed += safeDt;
@@ -1668,9 +1708,16 @@ export function createRealSurfaceHorizon(
       localHemiLight.intensity = 0.25 + dayF * 0.65 + duskF * 0.32;
 
       const groundY = currentProfile.id==='earth' ? (earthModels?.walkableHeight(walkX,walkZ) ?? earthTerrainHeight(walkX,walkZ)) : terrainHeightAt(walkX,walkZ,currentProfile);
+      const liveWeather=weather??clearWeather;
+      const visibility=earthWeatherVisibility(liveWeather);
+      const weatherFog=Math.min(1,liveWeather.fog*1.08+liveWeather.rain*.65);
       if (earthAtmosphere) {
-        earthAtmosphere.update({time:elapsed,sunDir:_localSunDir,walkX,walkZ,observerHeight:observerHeight ?? groundY+1.75,
-          quality:options.softwareGl?'low':quality??'high',reducedMotion:!!reducedMotion?.matches});
+        const budget=capBudget(graphics?.weather??quality??'high');
+        const eyeY=observerHeight??groundY+1.75;
+        earthAtmosphere.update({time:elapsed,sunDir:_localSunDir,walkX,walkZ,observerHeight:eyeY,
+          quality:budget,reducedMotion:!!reducedMotion?.matches,weather:liveWeather});
+        earthWeatherFX?.update({time:elapsed,dt:motionAllowed?safeDt:0,walkX,walkZ,observerHeight:eyeY,
+          weather:liveWeather,reducedMotion:!motionAllowed,sheltered:isEarthRainSheltered(walkX,walkZ),quality:budget});
         const lighting=earthAtmosphere.lighting;
         mixZenith.copy(lighting.skyColor);
         mixHorizon.copy(lighting.fogColor);
@@ -1679,6 +1726,13 @@ export function createRealSurfaceHorizon(
         localHemiLight.color.copy(lighting.skyColor);
         localHemiLight.groundColor.copy(lighting.groundColor);
         localHemiLight.intensity=lighting.ambientIntensity;
+        // MeshStandardMaterial trees/props use the same weather depth as the
+        // custom terrain shader. Restore previous fog when leaving Earth.
+        if(scene.fog instanceof THREE.FogExp2){
+          if(savedSceneFogDensity===undefined){savedSceneFogDensity=scene.fog.density;savedSceneFogColor.copy(scene.fog.color);}
+          scene.fog.color.copy(lighting.fogColor);
+          scene.fog.density=THREE.MathUtils.lerp(.00052,1.45/Math.max(25,visibility),weatherFog);
+        }
       }
 
       // Subtle aviation beacon pulse on lander preserving its accent hue
@@ -1707,8 +1761,12 @@ export function createRealSurfaceHorizon(
         u.uSky.value.copy(waterSky);u.uDay.value=Math.min(1,dayF+duskF*.55+.08);
         u.uWalkOffset.value.set(snapX,snapZ);u.uWalkDelta.value.set(snapX-walkX,snapZ-walkZ);
         u.uObserverHeight.value=observerHeight ?? groundY+1.75;
+        u.uRain.value=liveWeather.rain;u.uWeatherFog.value=weatherFog;u.uVisibility.value=visibility;
       }
-      earthModels?.update(walkX,walkZ,elapsed,Math.min(1,dayF+duskF*.58+.15));
+      const weatherWind=Math.min(1,Math.hypot(liveWeather.windX,liveWeather.windZ)/11);
+      const vegetation=capBudget(graphics?.vegetation??quality??'high');
+      const localShadows=graphics?.shadows??true;
+      earthModels?.update(walkX,walkZ,elapsed,Math.min(1,dayF+duskF*.58+.15),weatherWind,liveWeather.wet,vegetation,localShadows);
 
       // Shift instanced geological props & landing beacon smoothly opposite the walker
       if (propGroup) {
@@ -1825,6 +1883,11 @@ export function createRealSurfaceHorizon(
           terrainMat.uniforms.uEarthSunColor.value.copy(light.sunColor);
           terrainMat.uniforms.uEarthNight.value=1-THREE.MathUtils.smoothstep(sunElevDeg,-17,-5);
           terrainMat.uniforms.uCloudShadow.value=light.cloudShadow;
+          terrainMat.uniforms.uEarthWet.value=liveWeather.wet;terrainMat.uniforms.uEarthVisibility.value=visibility;
+          terrainMat.uniforms.uEarthDetail.value=quality==='low'||options.softwareGl ? .3:quality==='medium'?.65:1;
+          terrainMat.uniforms.uEarthWeatherFog.value=weatherFog;
+          terrainMat.uniforms.uObserverHeight.value=observerHeight??groundY+1.75;
+          terrainMat.uniforms.uWalkDelta.value.set(snapX-walkX,snapZ-walkZ);
           terrainMat.uniforms.uLightFactor.value=Math.min(1.35,.12+light.sunIntensity*.32+light.ambientIntensity*.37);
           terrainMat.uniforms.uAmbientTint.value.copy(light.groundColor).multiplyScalar(.20);
         }
@@ -1838,7 +1901,9 @@ export function createRealSurfaceHorizon(
         rm.uniforms.uFogColor.value.copy(mixHorizon);
       }
 
-      surfaceAmbience?.update(elapsed,walkX,walkZ,groundY,Math.min(1,dayF+duskF*.54+.15));
+      surfaceAmbience?.update(elapsed,walkX,walkZ,groundY,Math.min(1,dayF+duskF*.54+.15),
+        currentProfile.id==='earth'?weatherWind:undefined,currentProfile.id==='earth'?liveWeather.wet:undefined,
+        currentProfile.id==='earth'?vegetation:undefined);
       const dxL = (currentProfile.id==='earth'?EARTH_HABITAT_X:LANDER_X) - walkX;
       const dzL = (currentProfile.id==='earth'?EARTH_HABITAT_Z:LANDER_Z) - walkZ;
       const landmarkDistM = Math.hypot(dxL, dzL);

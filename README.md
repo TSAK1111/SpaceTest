@@ -232,7 +232,7 @@ Terra selecionada; a cena inicia de dia em um cume a 184 m de altitude
 local, com uma vista aberta para o vale e destinos da expedição.
 
 - Relevo contínuo de 2,4 km no campo de visão, picos geométricos em camadas,
-  encostas rosadas, trilha sinuosa do cume, rio e lago. O terreno determina a
+  encostas verdes e rochosas, trilha sinuosa do cume, rio e lago. O terreno determina a
   altura de contato, áreas ribeirinhas e profundidade da água.
 - Refúgio Aurora com arquitetura original, janela panorâmica, interior
   acessível, terraço amplo de observação, escadas, assentos e luminárias.
@@ -306,3 +306,26 @@ dos planetas usam duas camadas ópticas aproximadas, brilho de terminador
 e auroras terrestres modeladas; anéis de gelo conservam transparência,
 sombra planetária, sombra dos anéis sobre o próprio planeta e microfaixas filtradas. Mapas procedurais de tempestades,
 rochas e nuvens complementam os mapas existentes.
+
+## Terra viva: personagem, clima e gráficos independentes
+
+A exploração terrestre mantém a direção de arte original em aquarela no
+céu e na luz, mas com solo verde, rochas naturais, vegetação em camadas,
+flores e florestas de horizonte. O refúgio Aurora continua no cume.
+
+- **Câmera:** primeira pessoa, seguimento e vista frontal externa
+  (atalho V na Terra). O avatar 3D procedural original tem articulações
+  animadas em caminhada, corrida, agachamento, salto, queda e natação.
+  Nenhuma fotografia de referência foi incorporada ao projeto. A anatomia
+  facial usa uma malha adaptada do projeto MakeHuman Community, liberada
+  sob [CC0](https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.ASSETS.md),
+  com roupagem, cabelo, materiais e proporções personalizados.
+- **Clima:** céu limpo, nublado, chuva, temporal, neblina e automático.
+  As transições alteram nuvens, visibilidade, luz, vento, precipitação,
+  solo molhado e ondulações. O áudio de vento, chuva e trovões é sintetizado
+  pelo motor e acompanha o controle de som. O temporal evita flashes repetitivos e
+  respeita a preferência de movimento reduzido.
+- **Gráficos da Terra:** quatro níveis, densidade de vegetação, detalhe
+  de clima, sombras de contato e resolução adaptativa configuráveis.
+  As preferências ficam no navegador e não alteram a exploração orbital
+  ou o estúdio cinematográfico. O hardware mantém seus limites de segurança.

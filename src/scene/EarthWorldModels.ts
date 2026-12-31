@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EARTH_HABITAT_X,EARTH_HABITAT_Z } from './earthTerrain';
+import type { EarthDetail } from '../utils/earthGraphics';
 
 export interface EarthModelSample {
   height: number;
@@ -21,7 +22,7 @@ export interface EarthWorldModelOptions {
 }
 export interface EarthWorldModelHandle {
   group: THREE.Group;
-  update(walkX:number,walkZ:number,time?:number,light?:number):void;
+  update(walkX:number,walkZ:number,time?:number,light?:number,wind?:number,wet?:number,detail?:EarthDetail,shadows?:boolean):void;
   isBlocked(x:number,z:number):boolean;
   walkableHeight(x:number,z:number):number|null;
   dispose():void;
@@ -41,12 +42,14 @@ function shadedMaterial(color:number,roughness=.85,metalness=0){
 }
 function vertexMaterial(){return new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.88,metalness:0,vertexColors:true,transparent:true,depthWrite:true,depthTest:true});}
 
-function vegetationMaterial(){
+function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:number}){
   const mat=vertexMaterial();
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vAlpineFoliage;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAlpineFoliage=position;');
+    shader.uniforms.uCanopyWind=wind;shader.uniforms.uCanopyTime=time;shader.uniforms.uCanopyWet=wet;
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vAlpineFoliage;\nuniform float uCanopyWind; uniform float uCanopyTime;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAlpineFoliage=position;\nfloat phase=position.x*2.7+position.z*3.9;\n#ifdef USE_INSTANCING\nphase+=instanceMatrix[3].x*.17+instanceMatrix[3].z*.23;\n#endif\nfloat bending=pow(max(0.,position.y),2.)*(.012+.043*uCanopyWind);\ntransformed.x+=bending*(sin(uCanopyTime*1.6+phase)+.22*sin(uCanopyTime*3.4+phase));\ntransformed.z+=bending*.5*cos(uCanopyTime*1.2+phase);');
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
       varying vec3 vAlpineFoliage;
+      uniform float uCanopyWet;
       float alpineGrain(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
       float alpineNoise(vec3 p){
         vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
@@ -57,9 +60,10 @@ function vegetationMaterial(){
       float leafGrain=alpineNoise(vAlpineFoliage*vec3(70.0,103.0,70.0));
       float coarse=alpineNoise(vAlpineFoliage*vec3(31.0,39.0,31.0));
       diffuseColor.rgb*=mix(1.0,.69+leafGrain*.42+coarse*.20,1.0-smoothstep(.016,.055,footprint));
+      diffuseColor.rgb*=mix(1.0,.79,uCanopyWet);
       `);
   };
-  mat.customProgramCacheKey=()=> 'alpine-needle-grain-v1';return mat;
+  mat.customProgramCacheKey=()=> 'alpine-needle-grain-v2';return mat;
 }
 
 function tintGeo(geometry:THREE.BufferGeometry,dark:number,light:number,seed:number,vertical=.33){
@@ -114,7 +118,7 @@ function needleTier(y:number,r:number,h:number,angle:number,seed:number,far:bool
   for(let i=1;i<n-1;i++)indices.push(0,i,i+1);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x234b52,0x88a69b,seed,.35);
+  return tintGeo(g,0x1c482d,0x78a05e,seed,.35);
 }
 /** Long curled terminal branchlets break the perfect concentric skirt silhouette. */
 function branchlet(y:number,r:number,h:number,angle:number,seed:number){
@@ -132,7 +136,7 @@ function branchlet(y:number,r:number,h:number,angle:number,seed:number){
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x315f60,0xadc2aa,seed,.48);
+  return tintGeo(g,0x2b6138,0xa3bc76,seed,.48);
 }
 
 export function createPineGeometry(seed=17,far=false) {
@@ -157,7 +161,7 @@ export function createPineGeometry(seed=17,far=false) {
 
 /** Sculpted leaf cluster, not a perfect sphere; wind-facing irregular silhouette. */
 function leafCluster(cx:number,y:number,cz:number,sx:number,sy:number,sz:number,seed:number,far:boolean,
-  dark=0x6e566c,light=0xe9a8a2){
+  dark=0x28543a,light=0xa7ba6d){
   const g=far?new THREE.IcosahedronGeometry(1,0):new THREE.IcosahedronGeometry(1,1);
   const p=g.getAttribute('position');
   for(let i=0;i<p.count;i++){
@@ -193,15 +197,15 @@ export function createAlpineBoulderGeometry(seed=122){
   }
   p.needsUpdate=true;g.computeVertexNormals();
   // Gray granite with dark base and lichen-colored sun-facing fissures.
-  return tintGeo(g,0x717282,0xe0c9b6,seed,.28);
+  return tintGeo(g,0x646b64,0xc5c0a6,seed,.28);
 }
 function createShrubGeometry(seed:number){
   const parts:THREE.BufferGeometry[]=[];
   for(let k=0;k<5;k++){
     const theta=k*TAU/5;
-    parts.push(leafCluster(Math.cos(theta)*.21,.34+hash(k,2,seed)*.13,Math.sin(theta)*.21,.26,.31,.23,seed+k,true,0x46585f,0xc499a0));
+    parts.push(leafCluster(Math.cos(theta)*.21,.34+hash(k,2,seed)*.13,Math.sin(theta)*.21,.26,.31,.23,seed+k,true,0x2a5735,0x91a968));
   }
-  parts.push(leafCluster(0,.66,0,.24,.26,.24,seed+20,true,0x576971,0xe4a69a));
+  parts.push(leafCluster(0,.66,0,.24,.26,.24,seed+20,true,0x3e6942,0xa5b96e));
   return mergeParts(parts);
 }
 function createFlowerGeometry(seed:number,hue:number){
@@ -477,10 +481,34 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
 }
 
 interface Candidate {x:number;z:number;height:number;scale:number;rotation:number;species:number;color:number;radius:number}
-const TREE_CELL=7.1,ROCK_CELL=6.2,FLOWER_CELL=3.25;
+const TREE_CELL=5.8,ROCK_CELL=6.2,FLOWER_CELL=2.55;
 const emptyCandidate=():Candidate=>({x:0,z:0,height:0,scale:1,rotation:0,species:0,color:0,radius:0});
 function inPreserve(x:number,z:number,hx:number,hz:number){
   return Math.hypot(x-hx,z-hz)<23;
+}
+/** Low flora may occupy the outer summit meadow, unlike tall trees, but
+ * must never invade the shelter, terrace/stair or accessible approach. */
+function inHabitatFootprint(x:number,z:number,hx:number,hz:number){
+  const dx=x-hx,dz=z-hz;
+  return (dx>DECK_LEFT-1.0&&dx<DECK_RIGHT+1.0&&dz>DECK_BACK-1.0&&dz<DECK_FRONT+1.0)||
+    (Math.abs(dx)<STAIRS_HALF+1.2&&dz>DECK_FRONT-.3&&dz<STAIRS_END+1.5);
+}
+function horizonTreeGeometry(pine:boolean){
+  const parts:THREE.BufferGeometry[]=[];
+  parts.push(coloredRod([0,0,0],[0,.72,0],.034,.005,0x4e4334,0x9a8561,67,4));
+  if(pine){
+    for(let i=0;i<3;i++){
+      const size=.22-i*.053;
+      const g=new THREE.ConeGeometry(size,.40,6,1);g.translate(0,.32+i*.21,0);
+      parts.push(tintGeo(g,0x234d32,0x73975e,77+i,.35));
+    }
+  }else{
+    const g=new THREE.IcosahedronGeometry(1,0);g.scale(.28,.25,.27);g.translate(.02,.71,0);
+    parts.push(tintGeo(g,0x315a34,0x9dac68,98,.5));
+    const h=new THREE.IcosahedronGeometry(1,0);h.scale(.20,.18,.19);h.translate(-.13,.65,.03);
+    parts.push(tintGeo(h,0x315a34,0x8da462,99,.5));
+  }
+  return mergeParts(parts);
 }
 /** Deterministically sampled placement avoids water, paths, the camp and spawn. */
 export function sampleAlpineTreeCell(cx:number,cz:number,options:EarthWorldModelOptions,out:Candidate=emptyCandidate()):Candidate|null{
@@ -489,7 +517,7 @@ export function sampleAlpineTreeCell(cx:number,cz:number,options:EarthWorldModel
   if(inPreserve(x,z,hx,hz))return null;
   const s=options.sample(x,z);
   // Sparse meadow edges are retained even below the forest-line density cutoff.
-  const density=clamp(.14+.74*s.forest-.43*s.snow-.27*s.rockiness,.03,.89);
+  const density=clamp(.09+.92*s.forest-.43*s.snow-.25*s.rockiness,.015,.93);
   if(s.waterDepth>.035||s.riverDistance<2.1||s.trailWeight>.21||s.snow>.80||hash(cx,cz,28)>density)return null;
   const gy=s.height;
   const grade=Math.max(Math.abs(options.sample(x+1.0,z).height-gy),Math.abs(options.sample(x,z+1.0).height-gy));
@@ -561,33 +589,38 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const resources:Disposable[]=[],software=options.softwareGl===true||(typeof window!=='undefined'&&window.innerWidth<900&&window.matchMedia?.('(pointer:coarse)').matches===true);
   const hx=options.habitatX??EARTH_HABITAT_X,hz=options.habitatZ??EARTH_HABITAT_Z;
   const habitat=buildHabitat(options,hx,hz,resources);group.add(habitat.group);
-  const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial());
+  const canopyWind={value:0},canopyTime={value:0},canopyWet={value:0};
+  const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet));
   // Geometry detail only for the near field; silhouettes preserve distant forest
   // density without re-creating trees as individual objects.
-  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,software),foliageMaterial,software?180:330);
-  const pineFar=makePool(group,resources,'alpine-pine-distant-instanced',createPineGeometry(27,true),foliageMaterial,software?410:1000);
-  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,software),foliageMaterial,software?100:200);
-  const decidFar=makePool(group,resources,'alpine-deciduous-distant-instanced',createDeciduousGeometry(91,true),foliageMaterial,software?220:480);
+  const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,software),foliageMaterial,software?220:390);
+  const pineFar=makePool(group,resources,'alpine-pine-distant-instanced',createPineGeometry(27,true),foliageMaterial,software?510:1180);
+  const decidNear=makePool(group,resources,'alpine-deciduous-near-instanced',createDeciduousGeometry(91,software),foliageMaterial,software?130:260);
+  const decidFar=makePool(group,resources,'alpine-deciduous-distant-instanced',createDeciduousGeometry(91,true),foliageMaterial,software?290:600);
   const rock=makePool(group,resources,'terrain-granite-boulders-instanced',createAlpineBoulderGeometry(221),material,software?175:390);
   const shrub=makePool(group,resources,'terrain-alpine-shrubs-instanced',createShrubGeometry(182),foliageMaterial,software?140:320);
-  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xeec9a2),material,software?65:170);
-  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xd98895),material,software?65:170);
-  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xf6e4ca),material,software?65:170);
-  const pools=[pineNear,pineFar,decidNear,decidFar,rock,shrub,flowerA,flowerB,flowerC];
+  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xf4ce56),material,software?100:220);
+  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xb87fce),material,software?100:220);
+  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xf9eecf),material,software?100:220);
+  const pineHorizon=makePool(group,resources,'valley-pine-horizon-instanced',horizonTreeGeometry(true),material,software?640:1600);
+  const decidHorizon=makePool(group,resources,'valley-deciduous-horizon-instanced',horizonTreeGeometry(false),material,software?420:1050);
+  const pools=[pineNear,pineFar,decidNear,decidFar,rock,shrub,flowerA,flowerB,flowerC,pineHorizon,decidHorizon];
   const occlusion=createContactOcclusion(group,resources,software?180:420);
   const shadowDummy=new THREE.Object3D(),shadowNormal=new THREE.Vector3(),worldUp=new THREE.Vector3(0,1,0);
   let shadowCount=0;
   const capacities=pools.map(m=>m.instanceMatrix.count),counts=new Int32Array(pools.length);
   const dummy=new THREE.Object3D(),tint=new THREE.Color(),candidate=emptyCandidate();
-  const nearRadius=software?45:68,farRadius=software?105:168;
-  const rockRadius=software?59:91,flowerRadius=software?22:34;
+  const nearRadius=software?45:68,farRadius=software?120:184;
+  const horizonRadius=software?380:520,horizonCell=software?14:12.5;
+  const rockRadius=software?59:91,flowerRadius=software?24:38;
   // Bounded array of collider x,z,r triples; queries allocate no objects.
   const colliders=new Float32Array((capacities.slice(0,5).reduce((a,b)=>a+b,0))*3);
   let nCollider=0,snapX=NaN,snapZ=NaN,disposed=false;
+  let vegetationDetail:EarthDetail='high',shadowsEnabled=true;
   const snapCell=13.5;
   function addCollider(x:number,z:number,r:number){if(nCollider>=colliders.length)return;colliders[nCollider++]=x;colliders[nCollider++]=z;colliders[nCollider++]=r;}
   function addShadow(x:number,z:number,rx:number,rz:number,strength:number,shape=0) {
-    if(shadowCount>=occlusion.capacity||Math.hypot(x-snapX,z-snapZ)>(software?43:nearRadius+12)&&shape===0)return;
+    if(!shadowsEnabled||shadowCount>=occlusion.capacity||Math.hypot(x-snapX,z-snapZ)>(software?43:nearRadius+12)&&shape===0)return;
     const center=options.sample(x,z);
     if(center.waterDepth>.012||center.riverDistance<.5)return;
     const clearance=Math.max(.08,center.riverDistance-.30);
@@ -622,6 +655,8 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   }
   function rebuild(cx:number,cz:number){
     counts.fill(0);nCollider=0;shadowCount=0;
+    const density=vegetationDetail==='low'?.40:vegetationDetail==='medium'?.72:1;
+    const distanceFactor=vegetationDetail==='low'?.63:vegetationDetail==='medium'?.85:1;
     const centerX=cx*snapCell,centerZ=cz*snapCell;
     snapX=centerX;snapZ=centerZ;
     // The raised cabin/deck remains softly grounded on its graded pad.
@@ -640,6 +675,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
       const cellX=tx+dx,cellZ=tz+dz;
       const estimate=Math.hypot((cellX+.5)*TREE_CELL-centerX,(cellZ+.5)*TREE_CELL-centerZ);
       if(estimate>farRadius+TREE_CELL||(pass===0&&estimate>nearRadius+TREE_CELL)||(pass===1&&estimate<nearRadius-TREE_CELL))continue;
+      if(hash(cellX,cellZ,317)>density)continue;
       const t=sampleAlpineTreeCell(cellX,cellZ,options,candidate);if(!t)continue;
       const dist=Math.hypot(t.x-centerX,t.z-centerZ);
       const near=dist<nearRadius;
@@ -647,6 +683,23 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
       const idx=t.species===0?(near?0:1):(near?2:3),stretch=.92+t.color*.14;
       if(put(idx,t.x,t.height,t.z,t.scale*stretch,t.scale,t.scale*(1.06-t.color*.15),t.rotation,t.color))
         addCollider(t.x,t.z,t.radius);
+    }
+    // Ultra-low triangle count silhouettes give the valley a real forested
+    // horizon; nearby trees use the existing deterministic high-detail grid.
+    const hc=Math.ceil(horizonRadius/horizonCell),htx=Math.floor(centerX/horizonCell),htz=Math.floor(centerZ/horizonCell);
+    for(let dz=-hc;dz<=hc;dz++)for(let dx=-hc;dx<=hc;dx++){
+      const cx=htx+dx,cz=htz+dz;
+      const x=(cx+.12+.76*hash(cx,cz,301))*horizonCell,z=(cz+.12+.76*hash(cx,cz,302))*horizonCell;
+      const distance=Math.hypot(x-centerX,z-centerZ);
+      if(distance<farRadius-4||distance>horizonRadius*distanceFactor||inPreserve(x,z,hx,hz)||hash(cx,cz,320)>density)continue;
+      const field=options.sample(x,z);
+      if(field.waterDepth>.02||field.riverDistance<3.||field.trailWeight>.2||field.snow>.68)continue;
+      const chance=clamp(field.forest*.96+.033-field.rockiness*.16,0.,.86);
+      const variation=hash(cx,cz,303);
+      if(variation>chance)continue;
+      const tall=3.6+hash(cx,cz,304)*4.6;
+      const kind=hash(cx,cz,305)<.64?9:10;
+      put(kind,x,field.height-.08,z,tall,tall,tall,hash(cx,cz,306)*TAU,variation);
     }
     const rockCells=Math.ceil(rockRadius/ROCK_CELL)+1,rx=Math.floor(centerX/ROCK_CELL),rz=Math.floor(centerZ/ROCK_CELL);
     for(let dz=-rockCells;dz<=rockCells;dz++)for(let dx=-rockCells;dx<=rockCells;dx++){
@@ -657,7 +710,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
       if(r<.10+s.rockiness*.50){
         const scale=.16+Math.pow(hash(cx,cz,74),1.7)*(1.18+s.rockiness*1.36);
         if(put(4,x,s.height-.11*scale,z,scale,scale*(.66+hash(cx,cz,76)*.57),scale*(.78+hash(cx,cz,77)*.24),hash(cx,cz,78)*TAU,r)&&scale>.44)addCollider(x,z,scale*.72+.19);
-      }else if(r>.72-s.forest*.18&&s.forest>.14&&s.snow<.40){
+      }else if(r>.66-s.forest*.25&&s.forest>.11&&s.snow<.40&&hash(cx,cz,83)<density){
         const scale=.65+hash(cx,cz,81)*.55;
         put(5,x,s.height-.04,z,scale,scale,scale,hash(cx,cz,82)*TAU,r);
       }
@@ -667,9 +720,9 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     const flowerCells=Math.ceil(flowerRadius/FLOWER_CELL)+1,fx=Math.floor(centerX/FLOWER_CELL),fz=Math.floor(centerZ/FLOWER_CELL);
     for(let dz=-flowerCells;dz<=flowerCells;dz++)for(let dx=-flowerCells;dx<=flowerCells;dx++){
       const cx=fx+dx,cz=fz+dz,x=(cx+.12+hash(cx,cz,93)*.76)*FLOWER_CELL,z=(cz+.12+hash(cx,cz,94)*.76)*FLOWER_CELL;
-      if(Math.hypot(x-centerX,z-centerZ)>flowerRadius||inPreserve(x,z,hx,hz))continue;
+      if(Math.hypot(x-centerX,z-centerZ)>flowerRadius*distanceFactor||inHabitatFootprint(x,z,hx,hz)||hash(cx,cz,100)>density)continue;
       const s=options.sample(x,z),r=hash(cx,cz,95);
-      if(s.waterDepth>.02||s.trailWeight>.16||s.snow>.2||s.rockiness>.68||r>.58-s.forest*.25)continue;
+      if(s.waterDepth>.02||s.trailWeight>.16||s.snow>.2||s.rockiness>.68||r>.73-s.forest*.24)continue;
       const idx=6+Math.floor(hash(cx,cz,96)*3),scale=.64+hash(cx,cz,98)*.64;
       put(idx,x,s.height-.012,z,scale,scale,scale,hash(cx,cz,97)*TAU,r);
     }
@@ -709,10 +762,14 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     }
     return false;
   }
-  function update(walkX:number,walkZ:number,_time=0,light=1){
+  function update(walkX:number,walkZ:number,time=0,light=1,wind=0,wet=0,detail:EarthDetail='high',shadows=true){
     if(disposed||!Number.isFinite(walkX)||!Number.isFinite(walkZ))return;
+    canopyTime.value=time;canopyWind.value=clamp(wind);canopyWet.value=clamp(wet);
+    const changed=detail!==vegetationDetail||shadows!==shadowsEnabled;
+    vegetationDetail=detail;shadowsEnabled=shadows;
     const cx=Math.floor(walkX/snapCell+.5),cz=Math.floor(walkZ/snapCell+.5);
-    if(cx*snapCell!==snapX||cz*snapCell!==snapZ)rebuild(cx,cz);
+    if(cx*snapCell!==snapX||cz*snapCell!==snapZ||changed)rebuild(cx,cz);
+    occlusion.mesh.visible=shadowsEnabled;
     // Keep geometry centered on walker while static landmark remains fixed to world.
     for(const mesh of pools)mesh.position.set(snapX-walkX,0,snapZ-walkZ);
     occlusion.mesh.position.set(snapX-walkX,0,snapZ-walkZ);occlusion.light.value=clamp(light);

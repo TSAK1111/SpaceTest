@@ -70,3 +70,63 @@ test('field journal keeps secondary readouts accessible but initially collapsed'
   assert.match(html, /Estado da caminhada/);
   assert.match(html, /<svg class="expedition-hud__field-mark"/);
 });
+
+test('weather selector is an immediate native six-mode control and displays actual active weather', () => {
+  const html = render({
+    weatherMode:'auto', activeWeather:'Chuva', onWeatherModeChange:()=>{},
+    viewMode:'FIRST_PERSON', onViewModeChange:()=>{}, touch:true
+  });
+  assert.match(html, /aria-label="Configuração de clima"/);
+  for (const label of ['Céu limpo','Nublado','Chuva','Temporal','Neblina','Automático']) assert.match(html,new RegExp(label));
+  assert.match(html, /value="auto" selected=""/);
+  assert.match(html, /title="Clima atual"/);
+  assert.match(html, /expedition-hud__weather-now/);
+  assert.doesNotMatch(render(), /Configuração de clima|Clima atual/);
+});
+
+test('view selector has first, rear and frontal views; external camera removes navigation reticle', () => {
+  const html = render({
+    weatherMode:'rain', onWeatherModeChange:()=>{}, viewMode:'REAR', onViewModeChange:()=>{}, onPointerLock:()=>{}
+  });
+  assert.match(html,/aria-label="Câmera da exploração"/);
+  assert.match(html,/1ª pessoa/);
+  assert.match(html,/Seguir \(traseira\)/);
+  assert.match(html,/Frontal/);
+  assert.match(html,/value="REAR" selected=""/);
+  assert.match(html,/<kbd>V<\/kbd> câmera/);
+  assert.match(html,/Capturar mouse/);
+  assert.doesNotMatch(html,/expedition-hud__reticle/);
+  assert.match(render({viewMode:'FIRST_PERSON',onViewModeChange:()=>{}}),/expedition-hud__reticle/);
+});
+
+test('secondary environment toolbar remains reachable without duplicating controls', () => {
+  const html = render({
+    weatherMode:'fog',onWeatherModeChange:()=>{},viewMode:'FRONT',onViewModeChange:()=>{},
+    children:createElement('button',{id:'btn-test-touch'},'Touch')
+  });
+  assert.match(html, /<details class="expedition-hud__environment" name="expedition-options">/);
+  assert.match(html, /Ambiente e controles de toque/);
+  assert.equal((html.match(/id="btn-test-touch"/g)??[]).length,1);
+  assert.match(html,/value="fog" selected=""/);
+  assert.match(html,/value="FRONT" selected=""/);
+});
+
+test('independent Earth graphics has real preset, detail and toggle values with device cap explanation', () => {
+  const html = render({
+    touch:true,
+    graphics:{quality:'ULTRA',adaptive:false,vegetation:'medium',weather:'low',shadows:true},
+    onGraphicsChange:()=>{},onGraphicsPreset:()=>{}
+  });
+  assert.match(html, /aria-label="Gráficos da Terra"/);
+  assert.match(html, /aria-label="Predefinição gráfica da Terra"/);
+  for (const label of ['Baixo','Médio','Alto','Ultra']) assert.match(html,new RegExp(label));
+  assert.match(html, /aria-pressed="true">Ultra/);
+  assert.match(html, /aria-label="Detalhe da vegetação"/);
+  assert.match(html, /value="medium" selected=""/);
+  assert.match(html, /aria-label="Detalhe dos efeitos do clima"/);
+  assert.match(html, /value="low" selected=""/);
+  assert.match(html, /Sombras<\/span><input type="checkbox" checked=""/);
+  assert.match(html, /Resolução adaptativa<\/span><input type="checkbox"\//);
+  assert.match(html, /qualidade efetiva/);
+  assert.doesNotMatch(render(), /Gráficos da Terra/);
+});

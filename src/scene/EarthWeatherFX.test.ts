@@ -1,0 +1,19 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
+import {buildEarthRainGeometry,createEarthWeatherFX,isEarthRainSheltered,EARTH_RAIN_ROOF} from './EarthWeatherFX';
+import {createEarthWeatherController} from './earthWeather';
+test('rain geometry is deterministic, paired and finite',()=>{
+ const a=buildEarthRainGeometry(20),b=buildEarthRainGeometry(20);
+ assert.deepEqual(a.attributes.position.array,b.attributes.position.array);
+ assert.equal(a.attributes.position.count,40);assert.equal(a.attributes.aDrop.getX(0),0);assert.equal(a.attributes.aDrop.getX(1),1);
+ assert.throws(()=>buildEarthRainGeometry(0));a.dispose();b.dispose();
+});
+test('rain respects cabin, quality, motion, and disposes',()=>{
+ const group=new THREE.Group(),fx=createEarthWeatherFX(group,{quality:'low'}),controller=createEarthWeatherController('rain');
+ const frame={time:1,dt:.05,walkX:EARTH_RAIN_ROOF.x,walkZ:EARTH_RAIN_ROOF.z,observerHeight:185,weather:controller.state,quality:'low' as const};
+ fx.update(frame);assert.ok(fx.rain.visible);assert.equal(fx.rain.material.uniforms.uSheltered.value,1);
+ assert.ok(isEarthRainSheltered(frame.walkX,frame.walkZ));assert.ok(!isEarthRainSheltered(frame.walkX+10,frame.walkZ));
+ const fall=fx.rain.material.uniforms.uFall.value;fx.update({...frame,reducedMotion:true});assert.equal(fx.rain.material.uniforms.uFall.value,fall);
+ assert.equal(fx.rain.geometry.drawRange.count,5600);
+ const clear=createEarthWeatherController('clear');fx.update({...frame,weather:clear.state});assert.ok(!fx.rain.visible);
+ fx.dispose();fx.dispose();assert.equal(group.children.length,0);
+});

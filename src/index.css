@@ -796,6 +796,41 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   .cosmic-event-hud__progress > span { transition: none; }
 }
 
+/* Keep expandable orbital panels inside their allocated workspace, not a
+   viewport-height box aligned from the bottom that crops/top-overlaps tabs.
+   Empty space beside a panel remains click-through for camera navigation. */
+#hud > div:first-child, #hud > div:nth-child(2) { flex-shrink: 0; }
+#hud > div:nth-child(3) { flex: 1 1 0%; min-height: 0; overflow: hidden; }
+#hud > div:nth-child(3) > div:first-child {
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  pointer-events: none;
+}
+#hud > div:nth-child(3) .left-controls,
+#hud > div:nth-child(3) #cinematic-drawer,
+#hud > div:nth-child(3) > #info-panel {
+  max-height: 100%;
+  min-height: 0;
+  pointer-events: auto;
+  overflow-y: auto;
+}
+#hud > div:nth-child(3) .left-controls > div:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-width: 0;
+  background: #080d18;
+}
+#hud > div:nth-child(3) .left-controls > div:first-child > div { min-width: 0; }
+#hud > div:nth-child(3) .left-controls > div:first-child > div > button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#hud > div:nth-child(3) .left-controls > div:first-child > button:last-child { flex-shrink: 0; }
+
 /* Physical size vs. simulated framing / orbital observation only.
    Inline in the existing top bar: no viewport-wide panels or hit targets. */
 .mission-hud--orbit .mission-hud__mode {
@@ -871,17 +906,18 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   .mission-hud--orbit .mission-hud__diameter + .mission-hud__visual-scale { padding-left: 4px; }
 }
 
-/* ─── Expedição terrestre / caderno lírico ─────────────────────────
-   Original paper-and-ink identity: restrained ornamental marks, warm paper,
-   charcoal typography and rose/sage accents. No panorama-wide backdrop. */
+/* ─── Expedição terrestre / caderno natural ─────────────────────────
+   Original paper-and-ink identity: restrained botanical geometry, cool paper,
+   deep woodland ink and muted sage accents. No panorama-wide backdrop. */
 .expedition-hud {
-  --exp-paper: #f5f1e6ed;
-  --exp-paper-solid: #f5f1e6;
-  --exp-line: #7d61583f;
-  --exp-ink: #333139;
-  --exp-muted: #5d555b;
-  --exp-rose: #8f4958;
-  --exp-sage: #3d6c5d;
+  --exp-paper: #f1f3e9ed;
+  --exp-paper-solid: #f1f3e9;
+  --exp-line: #5370614d;
+  --exp-ink: #273a32;
+  --exp-muted: #465850;
+  --exp-accent: #416c58;
+  --exp-sage: #427765;
+  --exp-route: #805d47;
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -912,7 +948,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   background: var(--exp-paper);
   border: 1px solid var(--exp-line);
   border-radius: 2px 2px 13px 2px;
-  box-shadow: 0 3px 14px #33232c26;
+  box-shadow: 0 3px 14px #182d2526;
   display: flex;
   flex-direction: column;
   padding: 9px 10px 6px;
@@ -924,14 +960,14 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   inset: 2px 2px auto auto;
   width: 11px;
   height: 11px;
-  border-top: 1px solid #8f495884;
-  border-right: 1px solid #8f495884;
+  border-top: 1px solid #416c5884;
+  border-right: 1px solid #416c5884;
   pointer-events: none;
 }
 .expedition-hud__identity { display: flex; justify-content: space-between; align-items: flex-start; gap: 7px; }
 .expedition-hud__identity-main { display: flex; gap: 7px; min-width: 0; align-items: center; }
 .expedition-hud__identity-main > div { min-width: 0; }
-.expedition-hud__field-mark { color: var(--exp-rose); flex: 0 0 auto; }
+.expedition-hud__field-mark { color: var(--exp-accent); flex: 0 0 auto; }
 .expedition-hud__eyebrow {
   color: var(--exp-muted);
   display: block;
@@ -950,7 +986,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 .expedition-hud__biome svg { flex: 0 0 auto; }
 .expedition-hud__heading { display: flex; flex-direction: column; gap: 3px; flex: 0 0 auto; align-items: flex-end; }
 .expedition-hud__heading-value { font-size: 13px; color: var(--exp-ink); font-weight: 600; }
-.expedition-hud__heading-value > i { color: var(--exp-rose); }
+.expedition-hud__heading-value > i { color: var(--exp-accent); }
 .expedition-hud__edition { color: var(--exp-muted); font: 8px/1 'Share Tech Mono', ui-monospace, monospace; letter-spacing: .14em; }
 .expedition-hud__quality { display: inline-flex; align-items: center; gap: 4px; color: var(--exp-muted); font: 10px/1.2 'Share Tech Mono', ui-monospace, monospace; white-space: nowrap; }
 .expedition-hud__quality small { font-size: 8px; border: 1px solid var(--exp-line); border-radius: 2px; color: var(--exp-sage); padding: 1px 3px; }
@@ -967,7 +1003,15 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   padding-top: 1px;
 }
 .expedition-hud__telemetry:empty, .expedition-hud__status:empty,
-.expedition-hud__status:not(:has(.expedition-hud__telemetry-value:not(:empty))) { display: none; }
+.expedition-hud__status:not(:has(.expedition-hud__telemetry-value:not(:empty), .expedition-hud__weather-now)) { display: none; }
+.expedition-hud__weather-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--exp-sage);
+  font: 11px/1.25 'Share Tech Mono', ui-monospace, monospace;
+}
+.expedition-hud__weather-now svg { flex: 0 0 auto; }
 .expedition-hud__readout {
   min-width: 0;
   display: inline-flex;
@@ -999,8 +1043,8 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  color: var(--exp-rose);
-  border: 1px solid #8f49584d;
+  color: var(--exp-route);
+  border: 1px solid #805d4759;
   border-radius: 50%;
 }
 .expedition-hud__waypoint-title > div { flex: 1 1 auto; min-width: 0; }
@@ -1011,8 +1055,8 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   pointer-events: auto;
   border: 1px solid var(--exp-line);
   border-radius: 50%;
-  background: #efe4dd;
-  color: var(--exp-rose);
+  background: #e3ebdd;
+  color: var(--exp-accent);
   cursor: pointer;
   width: 31px;
   height: 31px;
@@ -1020,7 +1064,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   place-items: center;
   flex: 0 0 auto;
 }
-.expedition-hud__icon-action:hover { border-color: var(--exp-rose); background: #e8cfce; }
+.expedition-hud__icon-action:hover { border-color: var(--exp-accent); background: #cbdac9; }
 
 /* Secondary telemetry is a deliberate field-journal disclosure, so it is
    still available but no longer occupies the view throughout exploration.
@@ -1039,19 +1083,89 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   letter-spacing: .02em;
 }
 .expedition-hud__field-details summary::-webkit-details-marker { display: none; }
-.expedition-hud__field-details summary:hover { color: var(--exp-rose); }
+.expedition-hud__field-details summary:hover { color: var(--exp-accent); }
 .expedition-hud__field-details[open] summary svg { transform: rotate(180deg); }
-.expedition-hud__field-details summary:focus-visible { outline: 2px solid var(--exp-rose); outline-offset: 2px; }
+.expedition-hud__field-details summary:focus-visible { outline: 2px solid var(--exp-accent); outline-offset: 2px; }
 .expedition-hud__field-content { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px dotted var(--exp-line); }
 
 .expedition-hud__controls { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+/* Live weather and view are top-level controls, not hidden under settings.
+   Native select inputs are compact, keyboard and touch accessible. */
+.expedition-hud__primary-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  pointer-events: none;
+}
+.expedition-hud__selector {
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 7px 4px;
+  color: var(--exp-ink);
+  background: var(--exp-paper);
+  border: 1px solid var(--exp-line);
+  border-radius: 3px 3px 8px 3px;
+  box-shadow: 0 2px 7px #182d2518;
+  pointer-events: auto;
+}
+.expedition-hud__selector > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 9px/1.2 'Share Tech Mono', ui-monospace, monospace;
+  color: var(--exp-muted);
+}
+.expedition-hud__selector > span svg { color: var(--exp-accent); }
+.expedition-hud__selector select,
+.expedition-hud__selector strong {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  color: var(--exp-ink);
+  font: 12px/1.2 Georgia, 'Times New Roman', serif;
+  border: 0;
+  border-radius: 3px;
+}
+.expedition-hud__selector select { min-height: 23px; cursor: pointer; color-scheme: light; }
+.expedition-hud__selector select:focus-visible { outline: 2px solid var(--exp-accent); outline-offset: 1px; }
+.expedition-hud__environment { position: relative; pointer-events: auto; display: flex; align-items: stretch; }
+.expedition-hud__environment summary {
+  list-style: none;
+  height: 100%;
+}
+.expedition-hud__environment summary::-webkit-details-marker { display: none; }
+.expedition-hud__environment[open] summary { color: var(--exp-accent); border-color: var(--exp-accent); }
+.expedition-hud__environment[open] .expedition-hud__environment-chevron { transform: rotate(180deg); }
+.expedition-hud__environment > .expedition-hud__existing-controls {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: min(330px, calc(100vw - 24px));
+  max-width: none;
+  overflow: visible;
+  z-index: 43;
+}
+.expedition-hud__environment > .expedition-hud__existing-controls > * {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  box-shadow: 0 5px 16px #182d2530;
+  padding: 6px;
+  gap: 4px;
+}
 .expedition-hud__existing-controls {
   max-width: 100%;
   min-width: 0;
   pointer-events: auto;
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: #ae898a #e9e0d4;
+  scrollbar-color: #7e9d87 #e2eadd;
 }
 .expedition-hud__existing-controls > * {
   min-width: 0;
@@ -1059,7 +1173,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   background: var(--exp-paper);
   color: var(--exp-ink);
   border-radius: 3px 3px 10px 3px;
-  box-shadow: 0 3px 10px #33232c22;
+  box-shadow: 0 3px 10px #182d2522;
 }
 .expedition-hud__existing-controls button {
   color: var(--exp-ink);
@@ -1068,11 +1182,11 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   font-size: 11px;
   font-family: Georgia, 'Times New Roman', serif;
 }
-.expedition-hud__existing-controls button:hover { background: #e8d6d0; color: var(--exp-rose); }
+.expedition-hud__existing-controls button:hover { background: #d4e2d0; color: var(--exp-accent); }
 .expedition-hud__existing-controls button[aria-pressed=true],
 .expedition-hud__existing-controls button[class~="bg-white"],
 .expedition-hud__existing-controls button[class~="bg-white/14"],
-.expedition-hud__existing-controls button[class~="bg-sky-200/20"] { color: #fdf8ef; background: var(--exp-rose); }
+.expedition-hud__existing-controls button[class~="bg-sky-200/20"] { color: #f4f7f0; background: var(--exp-accent); }
 .expedition-hud__actions {
   display: flex;
   align-items: center;
@@ -1097,17 +1211,17 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   gap: 5px;
   font: 11px/1.15 Georgia, 'Times New Roman', serif;
   white-space: nowrap;
-  box-shadow: 0 2px 7px #33232c18;
+  box-shadow: 0 2px 7px #182d2518;
 }
-.expedition-hud__action:hover { border-color: var(--exp-rose); background: #ebd8d1; }
-.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-rose); color: #fdf8ef; background: var(--exp-rose); }
-.expedition-hud__action--exit { color: var(--exp-rose); border-color: #8f49586b; }
-.expedition-hud__settings { position: relative; pointer-events: auto; }
-.expedition-hud__settings summary { list-style: none; }
-.expedition-hud__settings summary::-webkit-details-marker { display: none; }
-.expedition-hud__settings[open] summary { border-color: var(--exp-rose); color: var(--exp-rose); }
+.expedition-hud__action:hover { border-color: var(--exp-accent); background: #d8e5d6; }
+.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-accent); color: #f4f7f0; background: var(--exp-accent); }
+.expedition-hud__action--exit { color: var(--exp-accent); border-color: #416c586b; }
+.expedition-hud__settings, .expedition-hud__graphics-settings { position: relative; pointer-events: auto; }
+.expedition-hud__settings summary, .expedition-hud__graphics-settings summary { list-style: none; }
+.expedition-hud__settings summary::-webkit-details-marker, .expedition-hud__graphics-settings summary::-webkit-details-marker { display: none; }
+.expedition-hud__settings[open] summary, .expedition-hud__graphics-settings[open] summary { border-color: var(--exp-accent); color: var(--exp-accent); }
 .expedition-hud__action:focus-visible, .expedition-hud__icon-action:focus-visible, .expedition-hud__settings summary:focus-visible, .expedition-hud__existing-controls button:focus-visible {
-  outline-offset: 3px; outline: 2px solid var(--exp-rose);
+  outline-offset: 3px; outline: 2px solid var(--exp-accent);
 }
 .expedition-hud__preferences {
   position: absolute;
@@ -1123,13 +1237,29 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   color: var(--exp-ink);
   border: 1px solid var(--exp-line);
   border-radius: 3px 3px 12px 3px;
-  box-shadow: 0 5px 18px #33232c36;
+  box-shadow: 0 5px 18px #182d2536;
 }
 .expedition-hud__setting label { display: flex; flex-direction: column; gap: 7px; }
 .expedition-hud__setting label > span { display: flex; justify-content: space-between; color: var(--exp-ink); gap: 10px; font-size: 12px; }
-.expedition-hud__setting output { color: var(--exp-rose); font-variant-numeric: tabular-nums; }
-.expedition-hud__setting input { width: 100%; cursor: pointer; touch-action: pan-y; accent-color: var(--exp-rose); }
+.expedition-hud__setting output { color: var(--exp-accent); font-variant-numeric: tabular-nums; }
+.expedition-hud__setting input { width: 100%; cursor: pointer; touch-action: pan-y; accent-color: var(--exp-accent); }
 .expedition-hud__setting p { color: var(--exp-muted); margin: 5px 0 0; font-size: 10px; }
+
+.expedition-hud__graphics-panel { width: min(290px, calc(100vw - 24px)); max-height: min(58dvh, 340px); overflow-y: auto; }
+.expedition-hud__graphics-panel fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.expedition-hud__graphics-panel legend { color: var(--exp-ink); font: 400 15px/1.2 Georgia, 'Times New Roman', serif; padding: 0; margin-bottom: 3px; }
+.expedition-hud__graphics-note { color: var(--exp-muted); font-size: 10px; line-height: 1.35; margin: 0; }
+.expedition-hud__presets { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px; }
+.expedition-hud__presets button {
+  min-width: 0; border: 1px solid var(--exp-line); background: #e3ebdd; color: var(--exp-ink);
+  min-height: 30px; padding: 4px; border-radius: 3px; cursor: pointer; font: 11px/1.2 Georgia, 'Times New Roman', serif;
+}
+.expedition-hud__presets button[aria-pressed=true] { color: #f4f7f0; background: var(--exp-accent); border-color: var(--exp-accent); }
+.expedition-hud__presets button:focus-visible, .expedition-hud__graphics-option :is(select,input):focus-visible { outline: 2px solid var(--exp-accent); outline-offset: 2px; }
+.expedition-hud__graphics-option { display: flex; min-height: 30px; align-items: center; justify-content: space-between; gap: 6px; color: var(--exp-ink); font-size: 11px; }
+.expedition-hud__graphics-option select { min-height: 29px; width: 84px; color: var(--exp-ink); border: 1px solid var(--exp-line); border-radius: 3px; padding: 3px; background: #f1f3e9; font: inherit; cursor: pointer; color-scheme: light; }
+.expedition-hud__graphics-toggle { cursor: pointer; }
+.expedition-hud__graphics-toggle input { width: 17px; height: 17px; accent-color: var(--exp-accent); cursor: pointer; }
 
 .expedition-hud__bottom { display: flex; flex-shrink: 0; justify-content: center; margin-top: auto; padding-bottom: 3px; min-width: 0; }
 .expedition-hud__hints {
@@ -1150,7 +1280,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 .expedition-hud__hints kbd {
   font: 10px/1.2 'Share Tech Mono', ui-monospace, monospace;
   color: var(--exp-ink);
-  background: #eaddd3;
+  background: #e0ebdc;
   border: 1px solid var(--exp-line);
   border-radius: 2px;
   padding: 1px 3px;
@@ -1168,71 +1298,72 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   pointer-events: none;
   opacity: .4;
 }
-.expedition-hud__reticle span { position: absolute; background: #f6ede1; box-shadow: 0 0 2px #44343b70; }
+.expedition-hud__reticle span { position: absolute; background: #edf5e9; box-shadow: 0 0 2px #26332a70; }
 .expedition-hud__reticle span:nth-child(1), .expedition-hud__reticle span:nth-child(2) { width: 1px; height: 3px; left: 8px; }
 .expedition-hud__reticle span:nth-child(1) { top: 0; }
 .expedition-hud__reticle span:nth-child(2) { bottom: 0; }
 .expedition-hud__reticle span:nth-child(3), .expedition-hud__reticle span:nth-child(4) { height: 1px; width: 3px; top: 8px; }
 .expedition-hud__reticle span:nth-child(3) { left: 0; }
 .expedition-hud__reticle span:nth-child(4) { right: 0; }
-.expedition-hud__reticle i { position: absolute; inset: 8px; border-radius: 50%; background: #f6ede1; box-shadow: 0 0 2px #44343b70; }
+.expedition-hud__reticle i { position: absolute; inset: 8px; border-radius: 50%; background: #edf5e9; box-shadow: 0 0 2px #26332a70; }
 
 /* Earth-only companion controls harmonize with the paper card. Preserve
    their existing placement, touch-action and dimensions. */
 body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
-  color: #333139;
-  background: #f5f1e6e8;
-  border: 1px solid #7d615855;
+  color: #273a32;
+  background: #f1f3e9e8;
+  border: 1px solid #53706155;
   border-radius: 3px 3px 8px 3px;
   font-family: Georgia, 'Times New Roman', serif;
-  box-shadow: 0 2px 7px #33232c20;
+  box-shadow: 0 2px 7px #182d2520;
 }
 #surface-hud:has(> .expedition-hud) #surface-world-dock {
-  background: #f5f1e6e8;
-  border-color: #7d615855;
+  background: #f1f3e9e8;
+  border-color: #53706155;
   border-radius: 3px 3px 10px 3px;
-  box-shadow: 0 3px 12px #33232c26;
+  box-shadow: 0 3px 12px #182d2526;
 }
 #surface-hud:has(> .expedition-hud) #surface-world-dock button {
-  color: #333139;
+  color: #273a32;
   font: 11px/1.2 Georgia, 'Times New Roman', serif;
   border-radius: 3px;
 }
-#surface-hud:has(> .expedition-hud) #surface-world-dock button:hover { background: #e6d4cc; color: #67313f; }
-#surface-hud:has(> .expedition-hud) #surface-world-dock button[class~="bg-white"] { background: #8f4958; color: #fff7ef; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button:hover { background: #ceddcb; color: #2d5140; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button[class~="bg-white"] { background: #416c58; color: #f4f7f0; }
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button {
-  background: #f5f1e6e0;
-  border-color: #7357538a;
-  color: #333139;
-  box-shadow: 0 2px 8px #33232c30;
+  background: #f1f3e9e0;
+  border-color: #4f76638a;
+  color: #273a32;
+  box-shadow: 0 2px 8px #182d2530;
 }
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button[aria-pressed=true],
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button[class*="bg-amber-"] {
-  color: #fff7ef;
-  background: #8f4958;
-  border-color: #713542;
+  color: #f4f7f0;
+  background: #416c58;
+  border-color: #285c43;
 }
-#surface-hud:has(> .expedition-hud) #touch-jump { color: #fff7ef; background: #8f4958dd; }
-#surface-hud:has(> .expedition-hud) #surface-touch-controls button:active { background: #e6c6c7; color: #452631; }
+#surface-hud:has(> .expedition-hud) #touch-jump { color: #f4f7f0; background: #416c58dd; }
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button:active { background: #cadecc; color: #243e31; }
 #surface-hud:has(> .expedition-hud) #touch-joystick {
-  background: #f5f1e658;
-  border-color: #503e417f;
-  box-shadow: 0 0 0 1px #f8f0e873, 0 2px 9px #33232c24;
+  background: #f1f3e958;
+  border-color: #38664f7f;
+  box-shadow: 0 0 0 1px #f0f6eb73, 0 2px 9px #182d2524;
 }
-#surface-hud:has(> .expedition-hud) #touch-joystick > span { background: #55414a80; }
-#surface-hud:has(> .expedition-hud) #touch-joystick > div:nth-last-child(2) { border-color: #55414a7a; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > span { background: #42675680; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:nth-last-child(2) { border-color: #4267567a; }
 #surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child {
-  background: #eaded5cb;
-  border-color: #7d6158a0;
+  background: #e0ecdccb;
+  border-color: #537061a0;
 }
-#surface-hud:has(> .expedition-hud) #touch-joystick[class~="border-sky-200/45"] { background: #f5f1e68c; border-color: #8f4958; }
-#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child[class~="bg-sky-200/85"] { background: #b57882; border-color: #8f4958; }
+#surface-hud:has(> .expedition-hud) #touch-joystick[class~="border-sky-200/45"] { background: #f1f3e98c; border-color: #416c58; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child[class~="bg-sky-200/85"] { background: #85b193; border-color: #416c58; }
 
 @media (max-width: 900px) {
   .expedition-hud__top { grid-template-columns: minmax(220px, min(42vw, 310px)) minmax(0, 1fr); padding-top: 28px; gap: 4px; }
   .expedition-hud__mission { padding: 6px 8px 3px; gap: 3px; }
   .expedition-hud__identity h2 { font-size: 17px; }
   .expedition-hud__controls { gap: 4px; align-items: stretch; }
+  .expedition-hud__primary-options { justify-content: flex-start; }
   .expedition-hud__existing-controls { width: 100%; }
   .expedition-hud__existing-controls > * { flex-wrap: nowrap; width: max-content; max-width: none; padding-block: 2px; }
   .expedition-hud__existing-controls > * > * { flex: 0 0 auto; }
@@ -1248,6 +1379,26 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
   .expedition-hud__action:not(.expedition-hud__action--exit) { width: 38px; padding: 0; }
   .expedition-hud__actions { gap: 5px; }
   .expedition-hud__action--exit { margin-left: auto; }
+  .expedition-hud__graphics-settings .expedition-hud__graphics-action { width: 66px; gap: 1px; flex-direction: column; }
+  .expedition-hud__graphics-settings .expedition-hud__graphics-action > span { display: block; font-size: 10px; }
+  .expedition-hud__primary-options { width: 100%; gap: 4px; }
+  .expedition-hud__selector { flex: 1 1 108px; min-width: 0; padding: 3px 5px 4px; }
+  .expedition-hud__environment { flex: 0 0 auto; }
+  .expedition-hud__environment summary { width: 66px; gap: 1px; flex-direction: column; }
+  .expedition-hud__environment summary > span { display: block; font-size: 10px; }
+  .expedition-hud__environment summary .expedition-hud__environment-chevron { display: none; }
+  /* Environment details open immediately below their selector row;
+     never mount a detached popup over the analog controls at the bottom. */
+  .expedition-hud__environment > .expedition-hud__existing-controls {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    bottom: auto;
+    left: auto;
+    width: min(330px, calc(100vw - 24px));
+    max-width: none;
+    margin: 0;
+  }
 }
 @media (max-width: 480px) {
   .expedition-hud__eyebrow { font-size: 8px; letter-spacing: .06em; }
@@ -1259,7 +1410,16 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
   .expedition-hud__waypoint-title h3 { font-size: 13px; }
   .expedition-hud__readout { font-size: 10px; }
   .expedition-hud__action { padding-inline: 7px; min-height: 34px; gap: 4px; font-size: 11px; }
-  .expedition-hud__preferences { position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(102px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); width: auto; max-width: 280px; margin-inline: auto; }
+  .expedition-hud__controls { position: relative; }
+  .expedition-hud__settings, .expedition-hud__graphics-settings { position: static; }
+  .expedition-hud__preferences {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    width: min(280px, calc(100vw - 24px));
+    max-height: min(45dvh, 240px);
+    overflow-y: auto;
+  }
   .expedition-hud__hints { font-size: 9px; padding: 3px 6px; gap: 2px 5px; }
 }
 @media (max-height: 530px) and (orientation: landscape) {
@@ -1269,9 +1429,13 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 }
 @media (pointer: coarse) {
   .expedition-hud__action,.expedition-hud__icon-action { min-height: 44px; min-width: 44px; }
+  .expedition-hud__selector select { min-height: 29px; }
+  .expedition-hud__selector { min-height: 44px; }
   .expedition-hud__existing-controls button { min-height: 38px; }
   .expedition-hud__field-details summary { min-height: 32px; }
   .expedition-hud__preferences input[type=range] { height: 7px; }
+  .expedition-hud__presets button, .expedition-hud__graphics-option { min-height: 36px; }
+  .expedition-hud__graphics-option select { min-height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .expedition-hud * { transition-duration: .01ms !important; animation-duration: .01ms !important; }

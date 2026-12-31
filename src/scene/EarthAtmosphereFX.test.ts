@@ -69,3 +69,17 @@ test('illustrated sky lighting transitions mint to rose to lavender night at the
   assert.ok(fx.lighting.sunIntensity<.03);
   fx.dispose();
 });
+
+test('precipitation clouds attenuate sunlight and share weather uniforms without losing clear recovery',()=>{
+  const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
+  const frame={time:0,sunDir:new THREE.Vector3(0,.8,-.6),walkX:-215,walkZ:-120,observerHeight:184};
+  const weather={mode:'clear' as const,activeMode:'clear' as const,rain:0,cloud:.07,fog:0,windX:1,windZ:0,wet:0,lightning:0};
+  fx.update({...frame,weather});const sunlight=fx.lighting.sunIntensity;
+  fx.update({...frame,time:.1,weather:{...weather,mode:'thunder',activeMode:'thunder',rain:1,cloud:1,fog:.5,lightning:.6}});
+  assert.ok(fx.lighting.sunIntensity<sunlight*.3);
+  assert.equal(fx.mesh.material.uniforms.uWeatherFactors.value.w,.6);
+  fx.update({...frame,time:.2,reducedMotion:true,weather:{...weather,lightning:.6}});
+  assert.equal(fx.mesh.material.uniforms.uWeatherFactors.value.w,0);
+  assert.ok(fx.lighting.sunIntensity>sunlight*.90);
+  fx.dispose();
+});

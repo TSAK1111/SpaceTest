@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { SurfaceWorldProfile } from './surfaceProfiles';
+import type { EarthDetail } from '../utils/earthGraphics';
 import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_SPAWN_X, EARTH_SPAWN_Z } from './earthTerrain';
 
 export type SurfaceAmbientKind = 'pollen' | 'dust' | 'sulfur' | 'cloud' | 'ice' | 'plasma' | 'vacuum';
@@ -66,7 +67,7 @@ export function surfaceStormPulse(seconds: number, worldId: string, out = { stre
 
 type SurfaceAmbienceHandle = {
   group: THREE.Group;
-  update: (time:number, walkX:number,walkZ:number,groundY:number, light:number) => void;
+  update: (time:number, walkX:number,walkZ:number,groundY:number, light:number,wind?:number,wet?:number,detail?:EarthDetail) => void;
   isBlocked: (wx:number,wz:number)=>boolean;
   dispose: () => void;
 };
@@ -142,6 +143,8 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   const groundUniform = {value:0};
   const lightUniform = {value:1};
   const gustUniform = {value:0};
+  const wetUniform={value:0};
+  let vegetationDetail:EarthDetail='high';
   let grass: THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial> | null=null;
   let grassSnapX=Number.NaN, grassSnapZ=Number.NaN;
   const detail = THREE.MathUtils.clamp(options.detail ?? 0.8, 0, 1);
@@ -179,7 +182,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
     else if(preset.kind==='pollen') dustColor.set('#e9aaab');
     const mat=new THREE.ShaderMaterial({
       uniforms:{
-        uTime:timeUniform,uWalk:localWalk,uGround:groundUniform,uLight:lightUniform,uGust:gustUniform,
+        uTime:timeUniform,uWalk:localWalk,uGround:groundUniform,uLight:lightUniform,uGust:gustUniform,uWet:wetUniform,
         uRadius:{value:preset.radius},uSpeed:{value:preset.speed},uScale:{value:preset.scale},
         uOpacity:{value:preset.opacity},uColor:{value:dustColor},uPlasma:{value:preset.kind==='plasma'?1:0},uPaperPetals:{value:profile.id==='earth'?1:0}
       },
@@ -203,7 +206,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
           gl_Position=projectionMatrix*mv;
         }`,
       fragmentShader:`
-        uniform vec3 uColor; uniform float uOpacity; uniform float uLight; uniform float uTime; uniform float uGust; uniform float uPaperPetals;
+        uniform vec3 uColor; uniform float uOpacity; uniform float uLight; uniform float uTime; uniform float uGust; uniform float uPaperPetals; uniform float uWet;
         varying float vFade; varying float vWisp; varying float vPhase;
         void main(){
           vec2 p=gl_PointCoord-.5;
@@ -224,6 +227,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
             color=mix(vec3(.89,.45,.49),vec3(.94,.89,.76),smoothstep(.0,.7,sin(vPhase)));
             color*=q.x>.04?.78:1.0;
           }
+          alpha*=mix(1.,.18,uPaperPetals*uWet);
           if(alpha<.008)discard;
           gl_FragColor=vec4(color*(.33+.67*uLight),alpha);
         }`,
@@ -244,7 +248,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
     geo.setAttribute('aTip',new THREE.BufferAttribute(clump.tips,1));
     geo.setAttribute('aTone',new THREE.BufferAttribute(clump.tones,1));
     const mat=new THREE.ShaderMaterial({
-      uniforms:{uTime:timeUniform,uLight:lightUniform,uGust:gustUniform,uGrassOrigin:grassOriginUniform},
+      uniforms:{uTime:timeUniform,uLight:lightUniform,uGust:gustUniform,uGrassOrigin:grassOriginUniform,uWet:wetUniform},
       vertexShader:`
         uniform float uTime;uniform float uGust;uniform vec2 uGrassOrigin;
         attribute float aTip;attribute float aTone;
@@ -263,19 +267,20 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
           gl_Position=projectionMatrix*mv;
         }`,
       fragmentShader:`
-        uniform float uLight;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;
+        uniform float uLight;uniform float uWet;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;varying float vBloom;
         void main(){
-          vec3 ink=vec3(.14,.10,.17);
-          vec3 rose=mix(ink,vec3(.78,.37,.43),pow(vTip,.65));
-          vec3 jade=mix(vec3(.12,.20,.22),vec3(.43,.63,.59),pow(vTip,.78));
-          vec3 c=mix(rose,jade,smoothstep(.59,.92,vTone)*.92);
+          vec3 ink=vec3(.08,.18,.09);
+          vec3 green=mix(ink,vec3(.45,.72,.23),pow(vTip,.65));
+          vec3 sage=mix(vec3(.11,.25,.15),vec3(.53,.74,.39),pow(vTip,.78));
+          vec3 c=mix(green,sage,smoothstep(.59,.92,vTone)*.90);
           if(vTone>1.02){
             if(vBloom>.21) discard;
-            c=vTone<1.2 ? ink : mix(vec3(.58,.18,.30),vec3(.98,.72,.68),smoothstep(1.4,1.8,vTone));
-            if(vBloom<.055 && vTone>1.2)c=mix(vec3(.53,.66,.60),vec3(.95,.91,.78),smoothstep(1.4,1.8,vTone));
+            c=vTone<1.2 ? ink : mix(vec3(.59,.19,.31),vec3(.99,.70,.73),smoothstep(1.4,1.8,vTone));
+            if(vBloom<.055 && vTone>1.2)c=mix(vec3(.73,.48,.12),vec3(1.,.91,.58),smoothstep(1.4,1.8,vTone));
+            else if(vBloom<.105&&vTone>1.2)c=mix(vec3(.44,.36,.63),vec3(.86,.77,.97),smoothstep(1.4,1.8,vTone));
           }
-          c*=mix(.77,1.13,vVariation)*(.22+.78*uLight);
-          c=mix(c,vec3(.38,.27,.34)*(.35+.65*uLight),smoothstep(15.,26.,vDistance)*.48);
+          c*=mix(.77,1.13,vVariation)*(.22+.78*uLight)*mix(1.,.77,uWet);
+          c=mix(c,vec3(.28,.42,.28)*(.35+.65*uLight),smoothstep(15.,26.,vDistance)*.31);
           gl_FragColor=vec4(c,1.0);
         }`,side:THREE.DoubleSide,transparent:true,depthWrite:true,depthTest:true,fog:false
     });
@@ -291,11 +296,12 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   const rebuildGrass=(sx:number,sz:number)=>{
     if(!grass)return;
     let n=0;
+    const density=vegetationDetail==='low'?.42:vegetationDetail==='medium'?.72:1;
     for(let iz=-grassRadius;iz<=grassRadius;iz++)for(let ix=-grassRadius;ix<=grassRadius;ix++){
       const cx=sx+ix,cz=sz+iz;
       const distance=Math.hypot(ix,iz);
       const edgeDensity=1-THREE.MathUtils.smoothstep(distance,grassRadius*.65,grassRadius*1.35)*.65;
-      if(hash(cx,cz,seed)>edgeDensity)continue;
+      if(hash(cx,cz,seed)>edgeDensity*density)continue;
       for(let j=0;j<grassPerCell;j++){
         const x=(cx+hash(cx*2+j,cz+3,seed)*.85+.07)*grassCell;
         const z=(cz+hash(cx+5,cz*2+j,seed)*.85+.07)*grassCell;
@@ -352,15 +358,17 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
 
   return {
     group,
-    update(time,walkX,walkZ,groundY,light) {
+    update(time,walkX,walkZ,groundY,light,wind=0,wet=0,nextDetail='high') {
       timeUniform.value=time;
       localWalk.value.set(walkX,walkZ);
       groundUniform.value=groundY;
       lightUniform.value=THREE.MathUtils.clamp(light,0.12,1.0);
-      gustUniform.value=.5+.5*Math.sin(time*.42+seed*.001);
+      wetUniform.value=THREE.MathUtils.clamp(wet,0,1);
+      gustUniform.value=THREE.MathUtils.clamp(.3+.3*Math.sin(time*.42+seed*.001)+wind*.68,0,1);
+      const changed=nextDetail!==vegetationDetail;vegetationDetail=nextDetail;
       if(grass){
         const sx=Math.floor(walkX/grassCell),sz=Math.floor(walkZ/grassCell);
-        if(sx!==grassSnapX||sz!==grassSnapZ){grassSnapX=sx;grassSnapZ=sz;rebuildGrass(sx,sz);}
+        if(sx!==grassSnapX||sz!==grassSnapZ||changed){grassSnapX=sx;grassSnapZ=sz;rebuildGrass(sx,sz);}
         grassOriginUniform.value.set(sx*grassCell,sz*grassCell);
         grass.position.set(sx*grassCell-walkX,0,sz*grassCell-walkZ);
       }

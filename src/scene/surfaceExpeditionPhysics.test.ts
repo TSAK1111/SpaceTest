@@ -41,3 +41,41 @@ test('pointer direction consistent, pitch clamped, sensitivity scales look',()=>
  const c=updateSurfaceLook(Math.PI*100,1.48,1000,-1000,2,'touch');
  assert.ok(c.yaw>=-Math.PI&&c.yaw<=Math.PI&&c.pitch<=1.49);
 });
+
+test('bounded acceleration and wet-ground traction remain controllable',()=>{
+ const dry=createSurfaceWalker(),wet=createSurfaceWalker();
+ const sprint={...base,sprinting:true};
+ stepSurfaceWalker(dry,sprint,1/60,flat);
+ assert.ok(Math.hypot(dry.vx,dry.vz)<.25);
+ for(let i=0;i<119;i++){
+   stepSurfaceWalker(dry,sprint,1/60,flat);
+   stepSurfaceWalker(wet,{...sprint,weatherWetness:1},1/60,flat);
+ }
+ assert.ok(wet.distance<dry.distance*.93 && wet.distance>dry.distance*.65);
+ const stop={...base,forward:0};
+ for(let i=0;i<35;i++)stepSurfaceWalker(wet,stop,1/60,flat);
+ assert.ok(Math.hypot(wet.vx,wet.vz)<.01);
+});
+test('ordinary stairs are walkable but jumping cannot teleport up cliffs',()=>{
+ const stairs=(x:number,z:number)=>z<-.55?.22:0;
+ const w=createSurfaceWalker();
+ for(let i=0;i<120;i++)stepSurfaceWalker(w,base,1/60,stairs);
+ assert.ok(w.z<-1&&w.y===.22&&w.grounded);
+ const cliff=(x:number,z:number)=>z<-.42?3:0;
+ const jumper=createSurfaceWalker();
+ for(let i=0;i<150;i++)stepSurfaceWalker(jumper,{...base,jumpRequested:i===0},1/60,cliff);
+ assert.ok(jumper.z>=-.42&&jumper.y<.8&&jumper.grounded);
+ const steep=(x:number,z:number)=>Math.max(0,-z*2.1);
+ const hiker=createSurfaceWalker();
+ for(let i=0;i<120;i++)stepSurfaceWalker(hiker,base,1/60,steep);
+ assert.ok(hiker.distance<.1);
+});
+test('a blocked sprint does not consume stamina; descending a grade stays grounded',()=>{
+ const trapped=createSurfaceWalker();
+ for(let i=0;i<240;i++)stepSurfaceWalker(trapped,{...base,sprinting:true},1/60,flat,()=>true);
+ assert.equal(trapped.distance,0);assert.equal(trapped.stamina,1);
+ const descender=createSurfaceWalker();
+ for(let i=0;i<180;i++)stepSurfaceWalker(descender,base,1/60,(_x,z)=>z*.72);
+ assert.ok(descender.grounded&&descender.y<-1);
+ assert.ok(Math.abs(descender.cameraY-descender.y)<.3);
+});

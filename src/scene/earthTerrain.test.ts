@@ -74,3 +74,22 @@ test('cabin approach is cream trail mask and meadow never grows through deck or 
     assert.ok(sampleEarthTerrain(x,z).grassDensity>.4);
   }
 });
+
+test('lush green material palette and forest masks preserve the summit vista',async()=>{
+ const {earthTerrainPigment,EARTH_SPAWN_X,EARTH_SPAWN_Z}=await import('./earthTerrain');
+ const forest=sampleEarthTerrain(0,100);
+ assert.ok(forest.forest>.6&&forest.grassDensity>.55);
+ assert.ok(forest.moisture>=0&&forest.moisture<=1);
+ assert.ok(forest.moss>=0&&forest.moss<=1&&forest.bareSoil>=0&&forest.bareSoil<=1);
+ const vista=sampleEarthTerrain(-150,-130);
+ assert.ok(vista.forest<.12&&vista.grassDensity>.55);
+ const green=earthTerrainPigment(vista,.65);
+ assert.ok(green.g>green.r+.1&&green.g>green.b+.1);
+ const path=sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z);
+ const dirt=earthTerrainPigment(path,.65);
+ assert.ok(dirt.r>dirt.g&&dirt.g>dirt.b);
+ const wet=sampleEarthTerrain(earthRiverCenter(-205),-205);
+ assert.equal(wet.grassDensity,0);assert.equal(wet.forest,0);
+ const shoreColor=earthTerrainPigment(wet,.45);
+ assert.ok(shoreColor.g>shoreColor.r);
+});

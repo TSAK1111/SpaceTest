@@ -64,3 +64,20 @@ test('summit landmark has an accessible cabin, east viewing terrace, graded stai
   fx.dispose();fx.dispose();
   assert.equal(disposed,1);assert.equal(fx.group.parent,null);
 });
+
+test('Earth vegetation and shadow settings affect real instance counts without recreating the habitat',()=>{
+  const fx=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:true});
+  const trees=()=>fx.group.children.filter(o=>o.name.includes('instanced')&&(o as THREE.InstancedMesh).isInstancedMesh).reduce((a,o)=>a+(o as THREE.InstancedMesh).count,0);
+  const cabin=fx.group.getObjectByName('aurora-alpine-research-habitat');
+  fx.update(-125,-150,2,.65,.2,.5,'high',true);
+  const high=trees(),shadow=fx.group.getObjectByName('earth-soft-terrain-contact-occlusion');
+  assert.ok(high>0&&shadow?.visible);
+  fx.update(-125,-150,3,.65,.9,.8,'low',false);
+  assert.ok(trees()<high);
+  assert.equal(shadow?.visible,false);
+  assert.equal(fx.group.getObjectByName('aurora-alpine-research-habitat'),cabin);
+  fx.update(-125,-150,4,.65,0,0,'high',true);
+  assert.equal(trees(),high);
+  assert.equal(shadow?.visible,true);
+  fx.dispose();
+});

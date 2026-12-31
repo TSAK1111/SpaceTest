@@ -35,6 +35,13 @@ export class CosmicAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private explosionNoiseBuffer: AudioBuffer | null = null;
   private cataclysmVoices = new Map<AudioScheduledSourceNode, GainNode>();
+  private earthRainGain:GainNode|null=null;
+  private earthWindGain:GainNode|null=null;
+  private earthRainFilter:BiquadFilterNode|null=null;
+  private earthWeatherActive=false;
+  private earthWeatherLightning=false;
+  private lastThunderAt=-100;
+  private earthWeatherLastUpdate=-100;
 
   constructor(defaultVolume = 0.7) {
     this.volume = defaultVolume;
@@ -186,7 +193,7 @@ export class CosmicAudioEngine {
     }
 
     this.enabled = !this.enabled;
-    if (!this.enabled) this.stopCataclysmAudio();
+    if (!this.enabled) {this.stopCataclysmAudio();this.updateEarthWeatherAudio(null);}
     if (this.ctx && this.ambientGain) {
       const targetGain = this.enabled ? 0.36 : 0.0001;
       this.ambientGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.32);
@@ -812,6 +819,58 @@ export class CosmicAudioEngine {
       n.addEventListener('ended', () => { n.disconnect(); bp.disconnect(); ng.disconnect(); }, {once:true});
       n.start(now, startOff, length);
     }
+  }
+
+  /** Ambient weather SFX, synthesized from the engine's original noise buffer.
+   * One persistent stereo loop per layer; volume automation rather than
+   * allocating sources every simulation frame. Silences on mode exit/mute. */
+  public updateEarthWeatherAudio(weather:{rain:number;wind:number;lightning:number;sheltered?:boolean}|null):void{
+    if(!this.ctx||!this.sfxGain||!this.noiseBuffer)return;
+    const ctx=this.ctx,now=ctx.currentTime,active=Boolean(weather&&this.enabled);
+    if(!active){
+      if(this.earthWeatherActive){
+        this.earthRainGain?.gain.setTargetAtTime(0,now,.16);
+        this.earthWindGain?.gain.setTargetAtTime(0,now,.20);
+        this.ambientGain?.gain.setTargetAtTime(this.enabled?.36:.0001,now,.25);
+      }
+      this.earthWeatherActive=false;this.earthWeatherLightning=false;return;
+    }
+    if(!weather)return;
+    if(!this.earthWeatherActive)this.ambientGain?.gain.setTargetAtTime(.055,now,.32);
+    this.earthWeatherActive=true;
+    if(!this.earthRainGain||!this.earthWindGain){
+      const rain=ctx.createBufferSource(),wind=ctx.createBufferSource();
+      rain.buffer=wind.buffer=this.noiseBuffer;rain.loop=wind.loop=true;
+      const rf=ctx.createBiquadFilter(),wf=ctx.createBiquadFilter();
+      rf.type='bandpass';rf.frequency.value=1950;rf.Q.value=.45;
+      wf.type='lowpass';wf.frequency.value=410;wf.Q.value=.3;
+      this.earthRainGain=ctx.createGain();this.earthRainGain.gain.value=0;
+      this.earthWindGain=ctx.createGain();this.earthWindGain.gain.value=0;this.earthRainFilter=rf;
+      rain.connect(rf).connect(this.earthRainGain).connect(this.sfxGain);
+      wind.connect(wf).connect(this.earthWindGain).connect(this.sfxGain);
+      wind.playbackRate.value=.79;rain.start(now,.18);wind.start(now,1.15);
+    }
+    if(now-this.earthWeatherLastUpdate>.075){
+      this.earthWeatherLastUpdate=now;
+      const rain=Math.max(0,Math.min(1,weather.rain)),wind=Math.max(0,Math.min(1,weather.wind));
+      const inside=weather.sheltered?.34:1;
+      this.earthRainGain.gain.setTargetAtTime(.39*rain*inside,now,.18);
+      this.earthWindGain.gain.setTargetAtTime((.028+wind*.28)*inside,now,.24);
+      this.earthRainFilter?.frequency.setTargetAtTime(weather.sheltered?760:2200,now,.24);
+    }
+    const lightning=weather.lightning>.25;
+    if(lightning&&!this.earthWeatherLightning&&now-this.lastThunderAt>6){
+      this.lastThunderAt=now;
+      const noise=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+      noise.buffer=this.explosionNoiseBuffer??this.noiseBuffer;
+      filter.type='lowpass';filter.frequency.value=weather.sheltered?130:245;
+      const start=now+.35;gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(weather.sheltered?.15:.35,start+.12);
+      gain.gain.exponentialRampToValueAtTime(.001,start+2.8);
+      noise.connect(filter).connect(gain).connect(this.sfxGain);
+      noise.addEventListener('ended',()=>{noise.disconnect();filter.disconnect();gain.disconnect();},{once:true});
+      noise.start(start);noise.stop(start+2.85);
+    }
+    this.earthWeatherLightning=lightning;
   }
 
   /**

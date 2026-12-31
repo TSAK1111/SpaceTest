@@ -1,9 +1,10 @@
 import { memo, type ReactNode, type RefObject } from 'react';
 import {
   ArrowLeft, Camera, ChevronRight, Compass, Droplets, EyeOff, Footprints,
-  MapPin, Mountain, Mouse, Navigation, RotateCcw, Signal, SlidersHorizontal, Sun, ChevronDown
+  MapPin, Mountain, Mouse, Navigation, RotateCcw, Signal, SlidersHorizontal, Sun, ChevronDown, CloudSun, Video, MonitorCog
 } from 'lucide-react';
 import type { GraphicsQuality } from '../utils/renderQuality';
+import { withEarthGraphicsPreset, type EarthDetail, type EarthGraphicsSettings } from '../utils/earthGraphics';
 
 type ReadoutRef = RefObject<HTMLSpanElement | null>;
 export interface ExpeditionTelemetryRefs {
@@ -28,6 +29,24 @@ export interface ExpeditionWaypoint {
   total: number;
 }
 
+export type ExpeditionWeatherMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'auto';
+export type ExpeditionViewMode = 'FIRST_PERSON' | 'REAR' | 'FRONT';
+
+const WEATHER_LABELS: Record<ExpeditionWeatherMode, string> = {
+  clear: 'Céu limpo',
+  cloudy: 'Nublado',
+  rain: 'Chuva',
+  storm: 'Temporal',
+  fog: 'Neblina',
+  auto: 'Automático'
+};
+
+const VIEW_LABELS: Record<ExpeditionViewMode, string> = {
+  FIRST_PERSON: '1ª pessoa',
+  REAR: 'Seguir (traseira)',
+  FRONT: 'Frontal'
+};
+
 export interface ExpeditionHUDProps {
   location: string;
   biome?: string;
@@ -47,9 +66,26 @@ export interface ExpeditionHUDProps {
   onMotionChange: (value: number) => void;
   onPointerLock?: () => void;
   pointerLocked?: boolean;
+  weatherMode?: ExpeditionWeatherMode;
+  onWeatherModeChange?: (mode: ExpeditionWeatherMode) => void;
+  /** Actual weather reported by the scene, not an invented forecast. */
+  activeWeather?: string;
+  viewMode?: ExpeditionViewMode;
+  onViewModeChange?: (view: ExpeditionViewMode) => void;
+  graphics?: EarthGraphicsSettings;
+  onGraphicsChange?: (settings: EarthGraphicsSettings) => void;
+  onGraphicsPreset?: (quality: GraphicsQuality) => void;
   /** Existing camera/environment toolbar; left edition-specific controls aren't duplicated. */
   children?: ReactNode;
 }
+
+const EARTH_PRESETS: readonly [GraphicsQuality,string][] = [
+  ['LOW','Baixo'], ['MEDIUM','Médio'], ['HIGH','Alto'], ['ULTRA','Ultra']
+];
+
+const DETAIL_LABELS: Record<EarthDetail,string> = {
+  low:'Baixo', medium:'Médio', high:'Alto'
+};
 
 const QUALITY_LABELS: Record<GraphicsQuality, string> = {
   LOW: 'Baixa', MEDIUM: 'Média', HIGH: 'Alta', ULTRA: 'Ultra'
@@ -95,16 +131,22 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
   location, biome, touch, quality, adaptive, telemetryRefs = {}, waypoint,
   onExit, onNextWaypoint, onReset, onPhoto, onToggleClean,
   sensitivity, onSensitivityChange, motion, onMotionChange,
-  onPointerLock, pointerLocked = false, children
+  onPointerLock, pointerLocked = false,
+  weatherMode, onWeatherModeChange, activeWeather, viewMode, onViewModeChange,
+  graphics, onGraphicsChange, onGraphicsPreset, children
 }: ExpeditionHUDProps) {
   const sens = clampSlider(sensitivity, .5, 2, 1);
   const motionAmount = clampSlider(motion, 0, 1, 1);
   const waypointCount = waypoint ? formatWaypointCount(waypoint) : '';
   const routeComplete = !!waypoint && Number.isFinite(waypoint.total) && waypoint.total > 0 && waypoint.count >= waypoint.total;
+  const hasPrimaryOptions = !!(weatherMode || viewMode || onWeatherModeChange || onViewModeChange);
+  const weather = weatherMode ?? 'auto';
+  const view = viewMode ?? 'FIRST_PERSON';
+  const weatherNow = activeWeather?.trim();
 
   return (
-    <section className="expedition-hud" aria-label="Expedição terrestre" data-touch={touch}>
-      <div className="expedition-hud__reticle" aria-hidden="true"><span/><span/><span/><span/><i/></div>
+    <section className="expedition-hud" aria-label="Expedição terrestre" data-touch={touch} data-view={view}>
+      {view === 'FIRST_PERSON' && <div className="expedition-hud__reticle" aria-hidden="true"><span/><span/><span/><span/><i/></div>}
 
       <div className="expedition-hud__top">
         <div className="expedition-hud__mission">
@@ -129,6 +171,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
           </header>
 
           <div className="expedition-hud__status" role="group" aria-label="Estado da caminhada">
+            {weatherNow && <span className="expedition-hud__weather-now" title="Clima atual"><CloudSun size={13} aria-hidden="true"/><span>Agora: {weatherNow}</span></span>}
             <Readout spanRef={telemetryRefs.stance} label="Postura e movimento" />
             <Readout spanRef={telemetryRefs.stamina} label="Fôlego" prefix="Fôlego" />
             <Readout spanRef={telemetryRefs.water} label="Estado na água" icon={<Droplets size={13} strokeWidth={1.55}/>} className="expedition-hud__readout--water" />
@@ -170,17 +213,55 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
         </div>
 
         <aside className="expedition-hud__controls" aria-label="Controles de exploração">
-          {children && <div className="expedition-hud__existing-controls">{children}</div>}
+          {hasPrimaryOptions && (
+            <div className="expedition-hud__primary-options" role="group" aria-label="Clima e ponto de vista">
+              {(weatherMode || onWeatherModeChange) && (
+                <label className="expedition-hud__selector">
+                  <span><CloudSun size={13} aria-hidden="true"/> Clima</span>
+                  {onWeatherModeChange ? (
+                    <select value={weather} onChange={event => onWeatherModeChange(event.currentTarget.value as ExpeditionWeatherMode)} aria-label="Configuração de clima">
+                      {(Object.entries(WEATHER_LABELS) as [ExpeditionWeatherMode,string][]).map(([value,label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  ) : <strong>{WEATHER_LABELS[weather]}</strong>}
+                </label>
+              )}
+              {(viewMode || onViewModeChange) && (
+                <label className="expedition-hud__selector">
+                  <span><Video size={13} aria-hidden="true"/> Câmera</span>
+                  {onViewModeChange ? (
+                    <select value={view} onChange={event => onViewModeChange(event.currentTarget.value as ExpeditionViewMode)} aria-label="Câmera da exploração" title="Alternar câmera [V]">
+                      {(Object.entries(VIEW_LABELS) as [ExpeditionViewMode,string][]).map(([value,label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  ) : <strong>{VIEW_LABELS[view]}</strong>}
+                </label>
+              )}
+              {children && (
+                <details className="expedition-hud__environment" name="expedition-options">
+                  <summary className="expedition-hud__action" aria-label="Ambiente e controles de toque" title="Horário, órbitas, zoom e toque">
+                    <Sun size={15} aria-hidden="true"/><span>Ambiente</span><ChevronDown size={12} className="expedition-hud__environment-chevron" aria-hidden="true"/>
+                  </summary>
+                  <div className="expedition-hud__existing-controls" aria-label="Controles de ambiente">{children}</div>
+                </details>
+              )}
+            </div>
+          )}
+          {!hasPrimaryOptions && children && <div className="expedition-hud__existing-controls">{children}</div>}
           <div className="expedition-hud__actions">
             {onPointerLock && !touch && (
-              <button type="button" onClick={onPointerLock} className="expedition-hud__action" aria-pressed={pointerLocked} aria-label={pointerLocked ? 'Soltar mouse' : 'Ativar visão FPS'} title="Alternar visão FPS [V]">
-                <Mouse size={15} strokeWidth={1.8} aria-hidden="true"/><span>{pointerLocked ? 'Soltar' : 'Visão FPS'}</span>
+              <button type="button" onClick={onPointerLock} className="expedition-hud__action" aria-pressed={pointerLocked}
+                aria-label={pointerLocked ? 'Soltar mouse' : onViewModeChange ? 'Capturar mouse' : 'Ativar visão FPS'}
+                title={onViewModeChange ? 'Alternar controle do mouse [F]' : 'Alternar visão FPS [V]'}>
+                <Mouse size={15} strokeWidth={1.8} aria-hidden="true"/><span>{pointerLocked ? 'Soltar' : onViewModeChange ? 'Mouse' : 'Visão FPS'}</span>
               </button>
             )}
             {onPhoto && <button type="button" onClick={onPhoto} className="expedition-hud__action" aria-label="Modo foto" title="Modo foto"><Camera size={15} aria-hidden="true"/><span>Foto</span></button>}
             {onToggleClean && <button type="button" onClick={onToggleClean} className="expedition-hud__action" aria-label="Ocultar interface" title="Ocultar interface"><EyeOff size={15} aria-hidden="true"/><span>Limpar tela</span></button>}
             {onReset && <button type="button" onClick={onReset} className="expedition-hud__action" aria-label="Voltar à base" title="Voltar à base"><RotateCcw size={14} aria-hidden="true"/><span>Base</span></button>}
-            <details className="expedition-hud__settings">
+            <details className="expedition-hud__settings" name="expedition-options">
               <summary className="expedition-hud__action" aria-label="Configurar controles" title="Configurar controles">
                 <SlidersHorizontal size={15} aria-hidden="true"/><span>Controles</span>
               </summary>
@@ -201,6 +282,44 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
                 </div>
               </div>
             </details>
+            {graphics && onGraphicsChange && (
+              <details className="expedition-hud__graphics-settings" name="expedition-options">
+                <summary className="expedition-hud__action expedition-hud__graphics-action" aria-label="Gráficos da Terra" title="Gráficos da Terra">
+                  <MonitorCog size={15} aria-hidden="true"/><span>Gráficos</span>
+                </summary>
+                <div className="expedition-hud__preferences expedition-hud__graphics-panel" aria-label="Gráficos da Terra">
+                  <fieldset>
+                    <legend>Gráficos da Terra</legend>
+                    <p className="expedition-hud__graphics-note">Configuração exclusiva da superfície terrestre. Os limites do dispositivo podem reduzir a qualidade efetiva.</p>
+                    <div className="expedition-hud__presets" role="group" aria-label="Predefinição gráfica da Terra">
+                      {EARTH_PRESETS.map(([value,label]) => (
+                        <button type="button" key={value} aria-pressed={value===graphics.quality}
+                          onClick={() => onGraphicsPreset ? onGraphicsPreset(value) : onGraphicsChange(withEarthGraphicsPreset(value,graphics))}
+                        >{label}</button>
+                      ))}
+                    </div>
+                    <label className="expedition-hud__graphics-option">
+                      <span>Vegetação</span>
+                      <select value={graphics.vegetation} aria-label="Detalhe da vegetação" onChange={event => onGraphicsChange({...graphics,vegetation:event.currentTarget.value as EarthDetail})}>
+                        {(Object.entries(DETAIL_LABELS) as [EarthDetail,string][]).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                    </label>
+                    <label className="expedition-hud__graphics-option">
+                      <span>Efeitos do clima</span>
+                      <select value={graphics.weather} aria-label="Detalhe dos efeitos do clima" onChange={event => onGraphicsChange({...graphics,weather:event.currentTarget.value as EarthDetail})}>
+                        {(Object.entries(DETAIL_LABELS) as [EarthDetail,string][]).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                    </label>
+                    <label className="expedition-hud__graphics-option expedition-hud__graphics-toggle">
+                      <span>Sombras</span><input type="checkbox" checked={graphics.shadows} onChange={event => onGraphicsChange({...graphics,shadows:event.currentTarget.checked})}/>
+                    </label>
+                    <label className="expedition-hud__graphics-option expedition-hud__graphics-toggle">
+                      <span>Resolução adaptativa</span><input type="checkbox" checked={graphics.adaptive} onChange={event => onGraphicsChange({...graphics,adaptive:event.currentTarget.checked})}/>
+                    </label>
+                  </fieldset>
+                </div>
+              </details>
+            )}
             <button type="button" className="expedition-hud__action expedition-hud__action--exit" onClick={onExit} aria-label="Voltar ao sistema solar" title="Voltar ao sistema solar"><ArrowLeft size={16} aria-hidden="true"/><span>Sistema solar</span></button>
           </div>
         </aside>
@@ -211,7 +330,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
           {touch ? (
             <><span>Joystick <b>mover</b></span><span>Arraste <b>olhar</b></span><span>Pinça <b>zoom</b></span><span><b>Correr · Pular · Agachar</b></span></>
           ) : (
-            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> visão FPS</span><span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
+            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> {onViewModeChange ? 'câmera' : 'visão FPS'}</span>{onViewModeChange && <span><kbd>F</kbd> mouse</span>}<span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
           )}
         </div>
       </div>

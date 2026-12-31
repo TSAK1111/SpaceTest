@@ -13,6 +13,9 @@ export interface EarthTerrainSample {
   rockiness: number;
   snow: number;
   grassDensity: number;
+  moisture: number;
+  moss: number;
+  bareSoil: number;
 }
 export const EARTH_WATER_LEVEL = 0.8;
 export const EARTH_HABITAT_X = -215;
@@ -71,7 +74,7 @@ function segmentDistance(x:number,z:number,ax:number,az:number,bx:number,bz:numb
   const dx=bx-ax,dz=bz-az,t=clamp01(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz));
   return Math.hypot(x-ax-dx*t,z-az-dz*t);
 }
-/** Cream walking approach leading from the panorama spawn to the real stairs. */
+/** Compacted earth approach leading from the panorama spawn to the real stairs. */
 function cabinApproachWeight(x:number,z:number):number{
   const d=Math.min(
     segmentDistance(x,z,EARTH_SPAWN_X,EARTH_SPAWN_Z,-210,-109.4),
@@ -177,26 +180,69 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
   const width=earthRiverHalfWidth(z),rd=Math.abs(x-earthRiverCenter(z))-width;
   const trail=earthTrailWeight(x,z,rd);
   const height=computeHeight(x,z,rd,width,trail);
-  const snow=smooth(255,350,height + (noise(x*.014,z*.014,8801)-.5)*24);
-  const rockiness=smooth(52,155,height)*(.43+noise(x*.036,z*.036,3361)*.57);
-  const soilWet=smooth(0,16,rd);
-  const grove=fbm(x*.023,z*.023,2821,3);
-  const baseMask=smooth(25,48,Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z));
-  const forest=clamp01(smooth(.42,.68,grove)*soilWet*(1-snow)*(1-rockiness*.82)*(1-trail)*baseMask);
-  // Exclude exact deck/stairs rather than a large circular empty patch.
+  const snow=smooth(290,380,height + (noise(x*.014,z*.014,8801)-.5)*30);
+  // More rock at high elevations, but green shoulders on the foothills and the
+  // walkable summit meadow. Coarse lithology varies continuously by location.
+  const lithology=fbm(x*.019,z*.019,3361,2);
+  const rockiness=clamp01(smooth(87,238,height)*(.26+.74*lithology));
+  const landMask=smooth(0,9,rd);
+  const moisture=landMask*clamp01(.30+.36*(1-smooth(6,125,rd))+.38*fbm(x*.009,z*.009,1969,2));
+  const grove=fbm(x*.014,z*.014,2821,3);
+  const habitatDistance=Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z);
+  const baseMask=smooth(20,37,habitatDistance);
+  // Keep the summit's east/northeast panorama corridor legible. Mask only
+  // tall forest density in this near ridge sector; meadow cover stays lush.
+  const viewDx=x-EARTH_SPAWN_X,viewDz=z-EARTH_SPAWN_Z;
+  const viewAlong=viewDx*.85-viewDz*.52;
+  const viewCross=Math.abs(viewDx*.52+viewDz*.85);
+  const viewCorridor=smooth(0,12,viewAlong)*(1-smooth(38,110,viewAlong))*
+    (1-smooth(7+viewAlong*.12,19+viewAlong*.24,viewCross));
+  const treeline=1-smooth(190,290,height);
+  const forest=clamp01((.24+.76*smooth(.26,.69,grove))*landMask*(.78+moisture*.3)*
+    treeline*(1-rockiness*.73)*(1-trail)*baseMask*(1-viewCorridor*.96));
+  // Exclude the physical deck/stairs and spawn footprint, not the entire summit.
   const deckDistance=Math.hypot(Math.max(-220.3-x,0,x+206.2),Math.max(-123.8-z,0,z+115.2));
   const stairDistance=Math.hypot(Math.max(-217.05-x,0,x+212.95),Math.max(-116-z,0,z+112.1));
   const builtMask=smooth(.35,1.65,Math.min(deckDistance,stairDistance));
   const spawnMask=smooth(1.4,2.9,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z));
   const grassMask=builtMask*spawnMask;
-  const baseGrass=smooth(2.6,13,rd)*(1-trail)*(1-snow)*(1-rockiness*.66)*grassMask*(.48+noise(x*.11,z*.11,871)*.52);
-  const summitPatch=(1-smooth(23,47,Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z)))*(.42+.30*noise(x*.18,z*.18,8393));
+  const soilNoise=fbm(x*.055,z*.055,5441,2);
+  const bareSoil=clamp01(Math.max(trail,landMask*smooth(.68,.91,soilNoise)*(.46+rockiness*.42)));
+  const moss=clamp01(landMask*(1-snow)*moisture*(.35+.65*noise(x*.086,z*.086,2903))*(1-trail));
+  const baseGrass=smooth(1.5,8,rd)*(1-trail)*(1-snow)*(1-rockiness*.72)*grassMask*
+    (.66+noise(x*.11,z*.11,871)*.34)*(1-bareSoil*.40)*(.83+moisture*.25);
+  const summitPatch=(1-smooth(25,56,habitatDistance))*(.58+.30*noise(x*.18,z*.18,8393));
   const grassDensity=clamp01(Math.max(baseGrass,summitPatch*grassMask*(1-trail)));
   const value=out ?? {} as EarthTerrainSample;
   value.height=height;value.waterLevel=EARTH_WATER_LEVEL;
   value.waterDepth=rd<0 ? Math.max(0,EARTH_WATER_LEVEL-height) : 0;
-  value.riverDistance=rd;value.trailWeight=trail;value.forest=forest;value.rockiness=rockiness;value.snow=snow;value.grassDensity=grassDensity;
+  value.riverDistance=rd;value.trailWeight=trail;value.forest=forest;value.rockiness=rockiness;value.snow=snow;value.grassDensity=grassDensity;value.moisture=moisture;value.moss=moss;value.bareSoil=bareSoil;
   return value;
+}
+/** Terrain pigments are local material colors, not an overall color grade.
+ * Preserve green vegetation even on high ground, neutral mineral faces,
+ * weathered dirt trails and subtle sunlit meadow/moss variation. */
+export interface EarthTerrainPigment {r:number;g:number;b:number;}
+export function earthTerrainPigment(field:EarthTerrainSample,detail:number,out:EarthTerrainPigment={r:0,g:0,b:0}):EarthTerrainPigment{
+  const t=smooth(.13,.86,detail);
+  let r=mix(.22,.42,t),g=mix(.47,.67,t),b=mix(.16,.31,t);
+  const moist=field.moisture*.4;
+  r=mix(r,.18,moist);g=mix(g,.49,moist);b=mix(b,.23,moist);
+  const moss=field.moss*.52;
+  r=mix(r,.24,moss);g=mix(g,.42,moss);b=mix(b,.19,moss);
+  const wooded=field.forest*.66;
+  r=mix(r,.10,wooded);g=mix(g,.29,wooded);b=mix(b,.17,wooded);
+  const rock=clamp01(field.rockiness*.88);
+  const lith=mix(.43,.63,t);
+  r=mix(r,lith,rock);g=mix(g,lith+.015,rock);b=mix(b,lith-.018,rock);
+  const soil=field.bareSoil*.78;
+  r=mix(r,mix(.42,.65,t),soil);g=mix(g,mix(.34,.53,t),soil);b=mix(b,mix(.23,.38,t),soil);
+  const bank=(1-smooth(0,5,field.riverDistance))*.88;
+  r=mix(r,.56,bank);g=mix(g,.49,bank);b=mix(b,.36,bank);
+  r=mix(r,.92,field.snow*.87);g=mix(g,.94,field.snow*.87);b=mix(b,.95,field.snow*.87);
+  const wet=clamp01(field.waterDepth*.25);
+  r=mix(r,.14,wet);g=mix(g,.35,wet);b=mix(b,.29,wet);
+  out.r=r;out.g=g;out.b=b;return out;
 }
 const grassSample={} as EarthTerrainSample;
 export function earthGrassDensity(x:number,z:number):number { return sampleEarthTerrain(x,z,grassSample).grassDensity; }
