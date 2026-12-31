@@ -66,6 +66,7 @@ import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
 import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, getJumpImpulse, stepSurfaceWalker } from './scene/surfaceTraversal';
+import { orbitalFocusBlend, orbitalNearPlane, orbitalFocusTolerance } from './scene/orbitalFocus';
 import {
   LightingStudioPanel,
   STELLAR_COLOR_PRESETS,
@@ -3825,8 +3826,11 @@ export default function App() {
           hiddenSurfaceMeshesRef.current = [];
           hiddenSurfaceBodyIdRef.current = null;
         }
-        if (Math.abs(camera.near - 0.5) > 0.01) {
-          camera.near = 0.5;
+        const orbitNear = cMode === 'ORBITAL' && selectedObj
+          ? orbitalNearPlane(getPlanetCameraProfile(selectedObj.data.id).visualRadius)
+          : 0.5;
+        if (Math.abs(camera.near - orbitNear) > 0.005) {
+          camera.near = orbitNear;
           camera.up.set(0, 1, 0);
           camera.updateProjectionMatrix();
         }
@@ -4536,15 +4540,23 @@ export default function App() {
                 controls.target.add(_scratchD);
               }
             }
-            controls.target.lerp(_scratchB, damp(Math.max(povRate, 3.2)));
-
             if (cameraOffsetRef.current.lengthSq() > 0) {
+              // Keep the sunlit camera offset fixed until the target and camera
+              // reach their calibrated positions. Do not shrink it toward the
+              // center (which clipped the Moon and overshot other planets).
+              const alpha = orbitalFocusBlend(rawDelta, Math.max(povRate, 3.2));
+              controls.target.lerp(_scratchB, alpha);
               _scratchA.copy(_scratchB).add(cameraOffsetRef.current);
-              camera.position.lerp(_scratchA, damp(Math.max(povRate * 0.85, 2.2)));
-              cameraOffsetRef.current.multiplyScalar(Math.exp(-1.1 * delta));
-              if (cameraOffsetRef.current.length() < 0.25) {
+              camera.position.lerp(_scratchA, alpha);
+              const tolerance = orbitalFocusTolerance(rad);
+              if (camera.position.distanceTo(_scratchA) < tolerance &&
+                  controls.target.distanceTo(_scratchB) < tolerance) {
+                controls.target.copy(_scratchB);
+                camera.position.copy(_scratchA);
                 cameraOffsetRef.current.set(0, 0, 0);
               }
+            } else {
+              controls.target.lerp(_scratchB, damp(Math.max(povRate, 3.2)));
             }
           }
           _prevSelectedPos.copy(_scratchB);
