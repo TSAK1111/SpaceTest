@@ -36,3 +36,16 @@ XDG_DATA_HOME="$(mktemp -d)" godot --headless --path native --script res://tests
 Set Android SDK / Java SDK paths in Editor Settings → Export → Android. Export with the Android preset; production signing needs a private key. A CI workflow can export an ARM64 APK, verify with apksigner and attach a workflow artifact. A temporary development certificate is only for testing; keep a stable private signing key (never commit it) to install updates over earlier versions.
 
 The APK is an initial port, not full feature parity: the original cinematic grade, music/Spotify integration, deep-space phenomena, cataclysm, advanced spacecraft, procedural fauna, detailed avatar and photo capture are not migrated here. Rocky worlds share a simplified terrain generator; Earth uses the original terrain and textures with rebuilt native geometry. Scope is independent of the web app, which stays intact. Local smoke tests exercise state transitions and gameplay; device FPS and graphics are not validated by headless tests.
+
+## 0.2 — modos independentes e reconstrução gráfica
+
+The launcher loads either the orbital observatory or a separate first-person expedition. Only the chosen world is instantiated, and returning to the menu unloads it. Vale Aurora starts immediately; Moon, Mars and Venus are separate expedition choices. Research progress and safe field resumes remain on-device. Touch fingers are tracked independently for steering and pedals.
+
+* 2048 × 1024 planet and cloud maps, procedural galaxy sky, illuminated terminator, atmospheric rims, city lights, solar granulation and additional asteroid/ring geometry.
+* Retained 2 m collision grid from the original Earth terrain, 1 m material/biome mask, 512 px paving, grass, granite, soil and forest textures with normal detail, moss and wetness. Mipmaps enabled for antialiasing.
+* Four independently rebuilt outposts: alpine refuge, ranger cabin, lake laboratory with solar panels, ridge observatory with dome. Textured timber, stone, slate, metal, interior furniture and walkable entries.
+* Instanced multi-species trees, layered bough and crown meshes, moving grass, flowers, roadside markers, rocks, birds, tree collision, distance-based crown LOD and chunked foliage.
+* New atmosphere, cloud layering, water normals/reflections, rain/snow coverage on terrain, roof and leaves, sun shadows, quality profiles, revised scooter details, mission direction/distance and field map.
+* Updated package version 0.2.0. Android 7.0+ (API 24), ARM64, target API 36; device performance and visual quality still require on-device testing. The project uses original procedural assets; it is not a full photorealistic renderer.
+
+The upgrade retains the development package ID; install over the previous APK only if signed with its original certificate. Stable signing requires the same private key.

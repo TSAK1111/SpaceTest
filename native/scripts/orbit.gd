@@ -23,8 +23,11 @@ func _ready() -> void:
 	bodies = JSON.parse_string(FileAccess.get_file_as_string("res://generated/bodies.json"))
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("030814")
+	e.background_mode=Environment.BG_SKY
+	var sky:=Sky.new()
+	var sky_shader:=ShaderMaterial.new()
+	sky_shader.shader=preload("res://shaders/space_sky.gdshader")
+	sky.sky_material=sky_shader;e.sky=sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("b5c5ee")
 	e.ambient_light_energy = 0.12
@@ -76,22 +79,39 @@ func _ready() -> void:
 			root.add_child(light)
 			_atmosphere(root,r*1.09,Color(1,0.37,0.06))
 		else:
-			mat.albedo_texture = load("res://generated/"+b.id+".png")
-			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-			var globe := M.sphere(root,Vector3.ZERO,r,mat,64)
-			globe.rotation.z = deg_to_rad(float(b.axialTilt))
-			if b.id in ["earth","venus","jupiter","saturn","uranus","neptune"]:
-				_atmosphere(root,r*1.035,Color("76b9ff") if b.id=="earth" else Color("d7c8ab"))
+			var planet_mat:=ShaderMaterial.new()
+			planet_mat.shader=preload("res://shaders/planet.gdshader")
+			planet_mat.set_shader_parameter("surface_map",load("res://generated/"+b.id+".png"))
+			planet_mat.set_shader_parameter("night_map",load("res://generated/lights.png"))
+			planet_mat.set_shader_parameter("earth",b.id=="earth")
+			planet_mat.set_shader_parameter("gas",b.id in ["jupiter","saturn","uranus","neptune"])
+			var gas_tint:Color={"earth":Color("70b7f8"),"venus":Color("cdb783"),"jupiter":Color("d9c9b2"),"saturn":Color("e0cc96"),"uranus":Color("7cddd7"),"neptune":Color("779de4"),"mars":Color("c4825a")}.get(b.id,Color.GRAY)
+			planet_mat.set_shader_parameter("atmosphere",gas_tint)
+			planet_mat.set_shader_parameter("atmosphere_strength",1.0 if b.id in ["earth","venus","jupiter","saturn","uranus","neptune"] else .16 if b.id=="mars" else 0.0)
+			var globe:=M.sphere(root,Vector3.ZERO,r,planet_mat,96)
+			globe.rotation.z=deg_to_rad(float(b.axialTilt))
+			if b.id in ["earth","venus","jupiter","saturn","uranus","neptune","mars"]:
+				_atmosphere(root,r*1.027,gas_tint)
 			if b.id=="earth":
-				var cloud := M.material(Color.WHITE,1.0)
-				cloud.albedo_texture=load("res://generated/clouds.png")
-				cloud.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-				M.sphere(root,Vector3.ZERO,r*1.013,cloud,64)
+				var cloud:=ShaderMaterial.new()
+				cloud.shader=preload("res://shaders/cloud_layer.gdshader")
+				cloud.set_shader_parameter("cloud_map",load("res://generated/clouds.png"))
+				var cloud_globe:=M.sphere(root,Vector3.ZERO,r*1.012,cloud,96)
+				cloud_globe.rotation.z=globe.rotation.z
 			if b.id=="saturn" or b.id=="uranus":
-				_rings(root,r, b.id=="saturn")
+				_rings(root,r,b.id=="saturn")
 			if b.id!="moon":
 				_draw_orbit(b)
 		planets[b.id]=root
+	var asteroid_mesh:=SphereMesh.new();asteroid_mesh.radius=.65;asteroid_mesh.height=1.3;asteroid_mesh.radial_segments=6;asteroid_mesh.rings=4
+	var asteroid_mat:=M.material(Color("7c7165"),.97);asteroid_mesh.material=asteroid_mat
+	var belt:=MultiMesh.new();belt.transform_format=MultiMesh.TRANSFORM_3D;belt.mesh=asteroid_mesh;belt.instance_count=1280
+	for i in belt.instance_count:
+		var a:=rng.randf()*TAU;var dist:=rng.randf_range(278.0,333.0)
+		var sc:=rng.randf_range(.31,1.4)
+		var t:=Transform3D(Basis.IDENTITY.rotated(Vector3.UP,a).scaled(Vector3(sc,sc*.68,sc*.86)),Vector3(cos(a)*dist,rng.randfn()*4.0,sin(a)*dist))
+		belt.set_instance_transform(i,t)
+	var belt_node:=MultiMeshInstance3D.new();belt_node.multimesh=belt;add_child(belt_node)
 	cam=Camera3D.new()
 	cam.far=6500
 	cam.near=0.08
@@ -112,22 +132,23 @@ func _atmosphere(parent: Node3D,r: float,color: Color) -> void:
 func _rings(parent: Node3D,r:float,saturn:bool) -> void:
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bands:=18 if saturn else 5
+	var bands:=44 if saturn else 12
 	for j in bands:
-		if j==11 and saturn:
+		if j in [22,23,36] and saturn:
 			continue
-		var r0:=r*(1.27+float(j)*0.061)
-		var r1:=r0+r*0.055
-		var c:=Color(0.53+sin(j*3.2)*0.10,0.45+sin(j*3.2)*0.08,0.33,0.75)
-		for i in 120:
-			var a:=TAU*i/120.0
-			var b:=TAU*(i+1)/120.0
+		var r0:=r*(1.27+float(j)*(1.23/bands))
+		var r1:=r0+r*(1.19/bands)
+		var c:=Color(0.62+sin(j*2.3)*0.12,0.54+sin(j*1.7)*0.10,0.43+sin(j*.5)*.07,0.72)
+		for i in 180:
+			var a:=TAU*i/180.0
+			var b:=TAU*(i+1)/180.0
 			for v in [Vector3(cos(a)*r0,0,sin(a)*r0),Vector3(cos(b)*r0,0,sin(b)*r0),Vector3(cos(a)*r1,0,sin(a)*r1),Vector3(cos(a)*r1,0,sin(a)*r1),Vector3(cos(b)*r0,0,sin(b)*r0),Vector3(cos(b)*r1,0,sin(b)*r1)]:
 				st.set_color(c)
 				st.add_vertex(v)
 	st.generate_normals()
 	var mat:=M.material(Color.WHITE)
 	mat.vertex_color_use_as_albedo=true
+	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	var n:=M.mesh(parent,st.commit(),Vector3.ZERO,mat)

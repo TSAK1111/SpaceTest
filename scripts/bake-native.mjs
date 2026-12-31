@@ -24,17 +24,24 @@ const source=readFileSync(new URL('../src/textures/EarthTerrainTextures.ts',impo
 const ts=source.slice(source.indexOf('export const'),source.indexOf('function texture('));
 const {generateEarthTerrainTextureData}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(ts)).toString('base64'));
 for (const id of ['paving','meadow','forest','granite','earth']) {
- const t=generateEarthTerrainTextureData(id,256);png(id+'.png',t.size,t.size,t.color,true);png(id+'_normal.png',t.size,t.size,t.normalRoughness,true);
+ const t=generateEarthTerrainTextureData(id,512);const filename=id==='earth'?'soil':id;png(filename+'.png',t.size,t.size,t.color,true);png(filename+'_normal.png',t.size,t.size,t.normalRoughness,true);
 }
 const archSource=readFileSync(new URL('../src/scene/EarthArchitectureMaterials.ts',import.meta.url),'utf8');
 const archTs=archSource.slice(archSource.indexOf('type Kind='),archSource.indexOf('  const make='))+'return {color,data};\n}';
 const {generateArchitectureSurface}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(archTs)).toString('base64'));
 for (const id of ['timber','masonry','plaster','slate','metal','solar']) {
- const t=generateArchitectureSurface(id,256);png(id+'.png',256,256,t.color,true);
+ const t=generateArchitectureSurface(id,512);png(id+'.png',512,512,t.color,true);
+ const normal=new Uint8Array(t.data.length), side=512;
+ for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+  const a=(yy,xx)=>t.data[((yy+side)%side*side+(xx+side)%side)*4]/255;
+  const dx=(a(y,x+1)-a(y,x-1))*5,dy=(a(y+1,x)-a(y-1,x))*5,d=Math.hypot(dx,dy,1),i=(y*side+x)*4;
+  normal[i]=Math.round((.5-.5*dx/d)*255);normal[i+1]=Math.round((.5-.5*dy/d)*255);normal[i+2]=Math.round((.5+.5/d)*255);normal[i+3]=255;
+ }
+ png(id+'_normal.png',512,512,normal,true);
 }
 const bodies=[...CELESTIAL_DATA,MOON_DATA].map(b=>({...b,siderealHours:SIDEREAL_HOURS[b.id]}));
 for(const b of bodies) if(b.id!=='sun'){
- const t=synthesizePlanetSurface(b.id,1024,512);png(b.id+'.png',t.width,t.rows,t.color,true);
+ const t=synthesizePlanetSurface(b.id,2048,1024);png(b.id+'.png',t.width,t.rows,t.color,true);
  if(b.id==='earth'){png('clouds.png',t.width,t.rows,synthesizeClouds(t.width,t.rows));png('lights.png',t.width,t.rows,synthesizeNightLights(t));}
 }
 write('bodies.json',JSON.stringify(bodies));
@@ -47,5 +54,11 @@ for(const r of regions){
  }
  write(r.name+'.bin',b);
 }
+const side=513, mask=new Uint8Array(side*side*4);
+for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+ const f=sampleEarthTerrain(-320+i,-384+j),o=(j*side+i)*4;
+ [f.roadWeight,Math.max(f.forestFloor,f.forest*.58),f.rockiness,f.grassDensity].forEach((v,k)=>mask[o+k]=Math.round(Math.max(0,Math.min(1,v))*255));
+}
+png('terrain_mask.png',side,side,mask);
 write('world.json',JSON.stringify({regions,waypoints:EARTH_WAYPOINTS,landmarks:EARTH_LANDMARKS,roads:EARTH_ROAD_ROUTES,spawn:[EARTH_SPAWN_X,EARTH_SPAWN_Z],habitat:[EARTH_HABITAT_X,EARTH_HABITAT_Z]}));
 console.log('Native materials and terrain baked from SpaceTest sources.');
