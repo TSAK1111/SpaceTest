@@ -50,3 +50,22 @@ test('Earth sky handle follows local sun, obeys quality/motion, disposes once',(
   fx.dispose();fx.dispose();
   assert.equal(group.children.length,0);
 });
+
+test('illustrated sky lighting transitions mint to rose to lavender night at the summit',()=>{
+  const group=new THREE.Group();
+  const fx=createEarthAtmosphereFX(group,{quality:'low'});
+  const frame={time:0,walkX:-215,walkZ:-120,observerHeight:184};
+  fx.update({...frame,sunDir:new THREE.Vector3(0,.8,-.6)});
+  const day=fx.lighting.fogColor.clone();
+  assert.ok(fx.lighting.skyColor.g>fx.lighting.skyColor.r);
+  assert.ok(day.b>=day.r);
+  assert.equal(fx.mesh.material.uniforms.uObserverHeight.value,184);
+  fx.update({...frame,sunDir:new THREE.Vector3(0,.01,-1)});
+  const dusk=fx.lighting.fogColor.clone();
+  assert.ok(dusk.r>dusk.g);
+  fx.update({...frame,sunDir:new THREE.Vector3(0,-.7,-.7)});
+  const night=fx.lighting.fogColor.clone();
+  assert.ok(night.b>night.r&&night.r<dusk.r*.2);
+  assert.ok(fx.lighting.sunIntensity<.03);
+  fx.dispose();
+});

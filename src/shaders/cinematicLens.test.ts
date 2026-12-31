@@ -32,3 +32,9 @@ test('existing grading pass has explicit opt-in Cinema controls',()=>{
   assert.ok(CinematicColorGradingShader.fragmentShader.includes('uCinematicAmount >= 0.999'));
   assert.ok(CinematicColorGradingShader.fragmentShader.includes('uFilterColor'));
 });
+
+test('watercolor paper grade is separately opt-in and does not affect cinema',()=>{
+  assert.equal(CinematicColorGradingShader.uniforms.uEarthPaper.value,0);
+  assert.ok(CinematicColorGradingShader.fragmentShader.includes('if (uEarthPaper > 0.5)'));
+  assert.ok(CinematicColorGradingShader.fragmentShader.indexOf('uCinematicAmount >= 0.999')<CinematicColorGradingShader.fragmentShader.indexOf('uEarthPaper > 0.5'));
+});

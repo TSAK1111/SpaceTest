@@ -228,18 +228,19 @@ controle de áudio; não representam propagação real de som no vácuo.
 
 A exploração da Terra é um cenário procedural de vale alpino, não uma
 reprodução geográfica em escala real. Entre pelo botão **1ª Pessoa** com a
-Terra selecionada; a cena inicia de dia, com o HUD da expedição e quatro
-destinos de exploração.
+Terra selecionada; a cena inicia de dia em um cume a 184 m de altitude
+local, com uma vista aberta para o vale e destinos da expedição.
 
-- Relevo contínuo de 2,4 km no campo de visão, montanhas, florestas, neve de
-  altitude, trilhas, margens, rio e lago. O terreno define a altura de contato,
-  áreas ribeirinhas e a profundidade da água.
-- Refúgio científico Aurora, escadas e plataforma caminhável, telhado e
-  fachadas texturizadas, painéis solares, equipamentos e sinalização.
-  Árvores variadas, rochas, flores e vegetação próxima instanciadas.
-- Céu atmosférico terrestre com espalhamento de Rayleigh/Mie, disco solar de
-  dimensão angular, nuvens procedurais iluminadas e deslocamento de vento;
-  iluminação e neblina ajustadas ao sol. A noite preserva o céu estrelado.
+- Relevo contínuo de 2,4 km no campo de visão, picos geométricos em camadas,
+  encostas rosadas, trilha sinuosa do cume, rio e lago. O terreno determina a
+  altura de contato, áreas ribeirinhas e profundidade da água.
+- Refúgio Aurora com arquitetura original, janela panorâmica, interior
+  acessível, terraço amplo de observação, escadas, assentos e luminárias.
+  Árvores geométricas, rochas, flores facetadas e vegetação animada.
+- Direção de arte original em aquarela: céu menta e creme, nuvens pintadas,
+  pigmentos corais, sombras de tinta e neblina lavanda. A textura de papel
+  é procedural, o horário altera iluminação e matizes, e a noite preserva
+  o céu estrelado. Não usa arte ou trilha de jogos de terceiros.
 - Travessia terrestre: caminhada, corrida, resistência, agachamento, salto,
   colisão em encostas, água rasa e flutuação na água profunda. Som de passos
   procedural varia entre grama, cascalho, água e outras superfícies.

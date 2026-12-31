@@ -35,7 +35,8 @@ export const CinematicColorGradingShader = {
     uResolution: { value: new THREE.Vector2(1, 1) },
     uCinematicAmount: { value: 0.0 },
     uLensQuality: { value: 1.0 },
-    uReducedMotion: { value: 0.0 }
+    uReducedMotion: { value: 0.0 },
+    uEarthPaper: { value: 0.0 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -64,6 +65,7 @@ export const CinematicColorGradingShader = {
     uniform float uCinematicAmount;
     uniform float uLensQuality;
     uniform float uReducedMotion;
+    uniform float uEarthPaper;
     varying vec2 vUv;
 
     ${CINEMATIC_LENS_GLSL}
@@ -168,6 +170,21 @@ export const CinematicColorGradingShader = {
       // injecting visible grain into the black background.
       float grain = (filmHash(floor(vUv * uResolution)) - 0.5) * 0.0025 * smoothstep(0.006, 0.20, luma);
       baseCol = clamp(baseCol + grain, 0.0, 1.0);
+
+      // Surface Earth only: stable paper grain and pigment pooling at two
+      // scales. Keep highlights airy and darks ink-like without recoloring
+      // the authored terrain or dropping contrast at night.
+      if (uEarthPaper > 0.5) {
+        vec2 paperPx = vUv * vec2(1000.0 * uResolution.x/max(uResolution.y,1.0),1000.0);
+        float fibre = fract(52.9829189 * fract(dot(floor(paperPx),vec2(.06711056,.00583715))))-.5;
+        float wash = sin(paperPx.x*.047+sin(paperPx.y*.052)*1.8)*sin(paperPx.y*.037+sin(paperPx.x*.018));
+        float paperLuma=dot(baseCol,vec3(.2126,.7152,.0722));
+        float pigment=smoothstep(.04,.32,paperLuma)*(1.0-smoothstep(.77,1.0,paperLuma));
+        baseCol+=fibre*.027*smoothstep(.06,.8,paperLuma) + wash*.013*pigment;
+        vec3 ink=vec3(.92,.88,1.03);
+        baseCol*=mix(ink,vec3(1.008,1.003,.986),smoothstep(.12,.72,paperLuma));
+        baseCol=clamp(baseCol,0.,1.);
+      }
 
       if (uCinematicAmount > 0.001) {
         baseCol = mix(baseCol, renderCinemaGrade(vUv), clamp(uCinematicAmount,0.0,1.0));

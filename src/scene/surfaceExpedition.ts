@@ -1,13 +1,21 @@
-import { EARTH_WAYPOINTS, type EarthTerrainSample } from './earthTerrain';
+import { EARTH_WAYPOINTS, EARTH_SPAWN_X, EARTH_SPAWN_Z, type EarthTerrainSample } from './earthTerrain';
+import { createSurfaceWalker } from './surfaceTraversal';
 
-export const EXPEDITION_GOALS = EARTH_WAYPOINTS.map((wp,index)=>({
-  ...wp,
-  description:[
-    'Siga para o refúgio e estabeleça o ponto de partida da expedição.',
-    'Alcance a margem oeste para observar a correnteza do vale.',
-    'Siga o vale até a margem do lago e o panorama das montanhas.',
-    'Suba pela encosta para observar o vale e completar a rota.'
-  ][index]
+/** The mountain arrival is a real walkable location, not a detached camera cutscene. */
+export const EARTH_PANORAMA_VIEW = Object.freeze({ yaw: 1.02, pitch: -.16, fov: 72 });
+export function createEarthExpeditionWalker() {
+  return createSurfaceWalker(EARTH_SPAWN_X, EARTH_SPAWN_Z);
+}
+
+const GOAL_DESCRIPTIONS: Record<string,string> = {
+  camp: 'Conheça o refúgio no alto da montanha e o seu ponto de partida.',
+  vista: 'Siga ao mirante do cume para contemplar o vale e o lago entre as cordilheiras.',
+  river: 'Desça pela trilha até a margem oeste e observe a correnteza do vale.',
+  lake: 'Caminhe até a margem do lago e contemple os reflexos das montanhas.',
+  highland: 'Explore o caminho da encosta entre o refúgio e o vale.',
+};
+export const EXPEDITION_GOALS = EARTH_WAYPOINTS.map(wp=>({
+  ...wp, description: GOAL_DESCRIPTIONS[wp.id] ?? 'Explore este marco da expedição.'
 }));
 export interface ExpeditionState { active:number; visited:number; }
 export const createExpeditionState=():ExpeditionState=>({active:0,visited:0});
@@ -41,6 +49,7 @@ export function expeditionBiome(sample:EarthTerrainSample):string {
   if(sample.waterDepth>1.15)return 'Lago / canal profundo';
   if(sample.waterDepth>.065)return 'Vau · margem submersa';
   if(sample.snow>.44)return 'Encosta nevada';
+  if(sample.height>145)return sample.trailWeight>.40?'Trilha do cume':'Pradaria de altitude';
   if(sample.rockiness>.52)return 'Encosta rochosa';
   if(sample.trailWeight>.40)return 'Trilha de cascalho';
   if(sample.forest>.34)return 'Bosque de coníferas';

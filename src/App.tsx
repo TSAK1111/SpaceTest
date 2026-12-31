@@ -75,8 +75,8 @@ import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
 import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, stepSurfaceWalker, updateSurfaceLook, type SurfaceMovementInput, type SurfaceTraversalSample } from './scene/surfaceTraversal';
-import { sampleEarthTerrain } from './scene/earthTerrain';
-import { EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome } from './scene/surfaceExpedition';
+import { sampleEarthTerrain, EARTH_SPAWN_X, EARTH_SPAWN_Z } from './scene/earthTerrain';
+import { EARTH_PANORAMA_VIEW, createEarthExpeditionWalker, EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome } from './scene/surfaceExpedition';
 import { ExpeditionHUD } from './components/ExpeditionHUD';
 import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
 import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
@@ -262,7 +262,7 @@ export default function App() {
   const expeditionRef=useRef(expedition);
   const [surfaceBiome,setSurfaceBiome]=useState('Pradaria alpina');
   const surfaceBiomeRef=useRef('Pradaria alpina');
-  const surfaceSampleRef=useRef(sampleEarthTerrain(0,0));
+  const surfaceSampleRef=useRef(sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z));
   const lastSurfaceSampleRef=useRef({x:Infinity,z:Infinity});
   const expeditionBearingRef=useRef({distance:0,bearing:0,relative:0});
   const surfaceMovementRef=useRef<SurfaceMovementInput>({forward:0,strafe:0,yaw:0,sprinting:false,crouching:false,vertical:0,gravityG:1,mode:'walk'});
@@ -700,25 +700,34 @@ export default function App() {
     const next=nextExpeditionGoal(expeditionRef.current);
     expeditionRef.current=next;setExpedition(next);
   },[]);
+  const recenterEarthPanorama=useCallback(()=>{
+    surfaceAzimuthRef.current=0;
+    surfaceYawRef.current=EARTH_PANORAMA_VIEW.yaw;
+    surfacePitchRef.current=EARTH_PANORAMA_VIEW.pitch;
+    surfaceFovRef.current=EARTH_PANORAMA_VIEW.fov;
+    setSurfaceGazeUp(false);
+  },[]);
   const resetSurfaceWalker=useCallback(()=>{
-    surfaceWalkRef.current=createSurfaceWalker();
+    surfaceWalkRef.current=selectedBodyIdRef.current==='earth'?createEarthExpeditionWalker():createSurfaceWalker();
     surfaceJumpQueuedRef.current=false;
     surfaceCrouchRef.current=false;setSurfaceCrouchActive(false);
     touchSprintRef.current=false;setTouchSprintActive(false);
     touchMoveRef.current.x=touchMoveRef.current.y=0;
     if(selectedBodyIdRef.current==='earth'){
-      surfaceAzimuthRef.current=0;surfaceYawRef.current=.50;surfacePitchRef.current=-.07;
+      recenterEarthPanorama();
+      lastSurfaceSampleRef.current.x=lastSurfaceSampleRef.current.z=Infinity;
     }
     audioRef.current?.playWhoosh();
-  },[]);
+  },[recenterEarthPanorama]);
   const configureSurfaceWorld=(id:string, previous?:string)=>{
     if(id==='earth'){
       if(previous!=='earth')nonEarthSurfaceTimeRef.current=surfaceTimeModeRef.current;
       surfaceTimeModeRef.current='day';setSurfaceTimeMode('day');
-      surfaceYawRef.current=.50;surfacePitchRef.current=-.07;surfaceFovRef.current=78;
+      surfaceWalkRef.current=createEarthExpeditionWalker();
+      recenterEarthPanorama();
       lastSurfaceSampleRef.current.x=lastSurfaceSampleRef.current.z=Infinity;
       const next=createExpeditionState();expeditionRef.current=next;setExpedition(next);
-      const biome=expeditionBiome(surfaceSampleRef.current=sampleEarthTerrain(0,0,surfaceSampleRef.current));surfaceBiomeRef.current=biome;setSurfaceBiome(biome);
+      const biome=expeditionBiome(surfaceSampleRef.current=sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z,surfaceSampleRef.current));surfaceBiomeRef.current=biome;setSurfaceBiome(biome);
       earthOrbitOverlayRef.current=false;setEarthOrbitOverlay(false);
     }else{
       surfaceFovRef.current=74;
@@ -3412,6 +3421,7 @@ export default function App() {
         const gp = gradingPassRef.current.uniforms;
         gp.uTime.value = elapsedReal;
         if(gp.uCinematicAmount)gp.uCinematicAmount.value=cinemaActive?1:0;
+        if(gp.uEarthPaper)gp.uEarthPaper.value=cameraModeRef.current==='SURFACE' && selectedBodyIdRef.current==='earth' && !cutsceneRef.current.active ? 1 : 0;
         if(gp.uLensQuality)gp.uLensQuality.value=cinematicLensProfile(cinemaQualityRef.current==='FIDELITY'?'ULTRA':cinemaQualityRef.current==='STUDIO'?'HIGH':'MEDIUM',isSoftwareGl).lensQuality;
         if(gp.uReducedMotion)gp.uReducedMotion.value=prefersReducedMotion?1:0;
         if(gp.uCinemaAspect)gp.uCinemaAspect.value=cinemaActive?cinemaAspectValue(cinemaAspectRef.current):2.39;
@@ -4348,7 +4358,7 @@ export default function App() {
         camera.position.addScaledVector(localUp, eyeOffset);
 
         // Lock look basis directly to the terrain rig quaternion so WASD walks straight toward
-        // every visible rock, ridge, crater, and the Landing Beacon at (14, -30) with zero drift!
+        // every visible rock, ridge, crater, and surface landmarks with zero drift.
         const fwd0 = _scratchC.set(0, 0, -1);
         const right0 = _surfRight.set(1, 0, 0);
         if (realSurfaceRef.current) {
@@ -7114,7 +7124,7 @@ export default function App() {
                   onClick={() => {
                     const nextUp = !surfaceGazeUp;
                     setSurfaceGazeUp(nextUp);
-                    surfacePitchRef.current = nextUp ? 1.12 : activeSurf.id==='earth'?-.07:.18;
+                    surfacePitchRef.current = nextUp ? 1.12 : activeSurf.id==='earth'?EARTH_PANORAMA_VIEW.pitch:.18;
                     audioRef.current?.playHoloClick();
                   }}
                   className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
@@ -7124,7 +7134,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => {
-                    surfaceFovRef.current = surfaceFovRef.current < 42 ? activeSurf.id==='earth'?78:74 : 28;
+                    surfaceFovRef.current = surfaceFovRef.current < 42 ? activeSurf.id==='earth'?EARTH_PANORAMA_VIEW.fov:74 : 28;
                     audioRef.current?.playHoloClick();
                   }}
                   className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
@@ -7132,6 +7142,12 @@ export default function App() {
                 >
                   Zoom
                 </button>
+                {activeSurf.id==='earth' && <button
+                  onClick={()=>{recenterEarthPanorama();audioRef.current?.playHoloClick();}}
+                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Voltar a olhar para o panorama, sem deslocar o explorador"
+                  aria-label="Recentrar o panorama"
+                >Panorama</button>}
                 {activeSurf.id!=='earth' && <button
                   onClick={resetSurfaceWalker}
                   className="px-2 py-1 rounded-lg text-amber-200 hover:bg-amber-200/12 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
@@ -7211,7 +7227,7 @@ export default function App() {
           >
             {/* Earth has a dedicated expedition visor; other worlds retain EVA/sonde HUD. */}
             {activeSurf.id==='earth'?(
-              <ExpeditionHUD location="Vale alpino" biome={surfaceBiome} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution}
+              <ExpeditionHUD location="Refúgio das montanhas" biome={surfaceBiome} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution}
                 sensitivity={surfaceSensitivity} onSensitivityChange={changeSurfaceSensitivity}
                 motion={surfaceMotion} onMotionChange={changeSurfaceMotion}
                 telemetryRefs={{compass:surfaceCompassRef,stats:surfaceWalkerStatsRef,base:surfaceBaseDistRef,phase:surfacePhaseTextRef,elevation:surfaceElevTextRef,

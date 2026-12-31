@@ -1,7 +1,7 @@
 import { memo, type ReactNode, type RefObject } from 'react';
 import {
   ArrowLeft, Camera, ChevronRight, Compass, Droplets, EyeOff, Footprints,
-  Globe2, MapPin, Mountain, Mouse, Navigation, RotateCcw, Signal, SlidersHorizontal, Sun
+  MapPin, Mountain, Mouse, Navigation, RotateCcw, Signal, SlidersHorizontal, Sun, ChevronDown
 } from 'lucide-react';
 import type { GraphicsQuality } from '../utils/renderQuality';
 
@@ -110,65 +110,78 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
         <div className="expedition-hud__mission">
           <header className="expedition-hud__identity">
             <div className="expedition-hud__identity-main">
-              <Globe2 size={23} strokeWidth={1.5} className="expedition-hud__globe" aria-hidden="true" />
+              <svg className="expedition-hud__field-mark" width="31" height="36" viewBox="0 0 32 38" aria-hidden="true">
+                <circle cx="16" cy="15" r="10.5" fill="none" stroke="currentColor" strokeWidth=".65" />
+                <circle cx="16" cy="15" r="13.5" fill="none" stroke="currentColor" strokeWidth=".45" strokeDasharray="1 3.3" />
+                <path d="M3 27 12 15.5 16 21 22 12.5 29 27M6 29h20M11 32h10" fill="none" stroke="currentColor" strokeWidth=".8" strokeLinejoin="round" strokeLinecap="round" />
+                <circle cx="16" cy="5" r="1.15" fill="currentColor" />
+              </svg>
               <div>
-                <span className="expedition-hud__eyebrow">SpaceTest / expedição terrestre</span>
+                <span className="expedition-hud__eyebrow">Caderno de campo / Terra</span>
                 <h2>{location || 'Terra'}</h2>
                 {biome && <p className="expedition-hud__biome"><Mountain size={12} strokeWidth={1.8} aria-hidden="true" /> {biome}</p>}
               </div>
             </div>
             <div className="expedition-hud__heading">
               <Readout spanRef={telemetryRefs.compass} label="Direção atual" icon={<Compass size={19} strokeWidth={1.6}/>} className="expedition-hud__heading-value" />
-              <div className="expedition-hud__quality" title={adaptive ? 'Resolução adaptativa' : 'Resolução fixa'}>
-                <Signal aria-hidden="true" size={12}/><span>{QUALITY_LABELS[quality]}</span><small>{adaptive ? 'AUTO' : 'FIXA'}</small>
-              </div>
+              <span className="expedition-hud__edition" aria-hidden="true">EXPEDIÇÃO</span>
             </div>
           </header>
 
-          <div className="expedition-hud__telemetry" role="group" aria-label="Telemetria da exploração">
-            <Readout spanRef={telemetryRefs.phase} label="Fase do dia" icon={<Sun size={14} strokeWidth={1.7}/>} />
-            <Readout spanRef={telemetryRefs.elevation} label="Elevação do Sol" />
-            <Readout spanRef={telemetryRefs.stats} label="Altura local, velocidade e percurso" icon={<Footprints size={14} strokeWidth={1.7}/>} className="expedition-hud__readout--wide" />
+          <div className="expedition-hud__status" role="group" aria-label="Estado da caminhada">
             <Readout spanRef={telemetryRefs.stance} label="Postura e movimento" />
             <Readout spanRef={telemetryRefs.stamina} label="Fôlego" prefix="Fôlego" />
-            <Readout spanRef={telemetryRefs.water} label="Estado na água" icon={<Droplets size={14} strokeWidth={1.7}/>} className="expedition-hud__readout--water" />
-            <Readout spanRef={telemetryRefs.base} label="Distância da base" icon={<MapPin size={14} strokeWidth={1.7}/>} />
+            <Readout spanRef={telemetryRefs.water} label="Estado na água" icon={<Droplets size={13} strokeWidth={1.55}/>} className="expedition-hud__readout--water" />
           </div>
 
           {waypoint && (
             <section className="expedition-hud__waypoint" aria-label="Rota de exploração">
               <div className="expedition-hud__waypoint-title">
-                <Navigation size={18} strokeWidth={1.6} aria-hidden="true" />
+                <span className="expedition-hud__waypoint-mark"><Navigation size={15} strokeWidth={1.55} aria-hidden="true" /></span>
                 <div>
                   <span className="expedition-hud__eyebrow">{routeComplete ? 'Expedição concluída' : 'Próximo marco'}{waypointCount && ` · Visitados ${waypointCount}`}</span>
                   <h3>{waypoint.name}</h3>
                 </div>
                 {onNextWaypoint && !routeComplete && <button type="button" onClick={onNextWaypoint} title="Selecionar próximo marco" aria-label="Selecionar próximo marco" className="expedition-hud__icon-action"><ChevronRight size={19} aria-hidden="true"/></button>}
               </div>
-              {waypoint.description && <p className="expedition-hud__description">{waypoint.description}</p>}
               <div className="expedition-hud__waypoint-readouts">
-                <Readout spanRef={telemetryRefs.objective} label="Objetivo atual" />
                 <Readout spanRef={telemetryRefs.waypointDistance} label="Distância ao marco" icon={<MapPin size={13} strokeWidth={1.7}/>} />
                 <Readout spanRef={telemetryRefs.waypointBearing} label="Direção do marco" icon={<Compass size={13} strokeWidth={1.7}/>} />
                 {!waypointCount && <Readout spanRef={telemetryRefs.waypointProgress} label="Progresso da rota" />}
               </div>
             </section>
           )}
+          <details className="expedition-hud__field-details">
+            <summary><span>Dados de campo</span><ChevronDown size={12} aria-hidden="true"/></summary>
+            <div className="expedition-hud__field-content">
+              {waypoint?.description && <p className="expedition-hud__description">{waypoint.description}</p>}
+              <div className="expedition-hud__telemetry" role="group" aria-label="Telemetria da exploração">
+                <Readout spanRef={telemetryRefs.phase} label="Fase do dia" icon={<Sun size={13} strokeWidth={1.55}/>} />
+                <Readout spanRef={telemetryRefs.elevation} label="Elevação do Sol" />
+                <Readout spanRef={telemetryRefs.stats} label="Altura local, velocidade e percurso" icon={<Footprints size={13} strokeWidth={1.55}/>} className="expedition-hud__readout--wide" />
+                <Readout spanRef={telemetryRefs.base} label="Distância da base" icon={<MapPin size={13} strokeWidth={1.55}/>} />
+                <Readout spanRef={telemetryRefs.objective} label="Objetivo atual" />
+                <div className="expedition-hud__quality" title={adaptive ? 'Resolução adaptativa' : 'Resolução fixa'}>
+                  <Signal aria-hidden="true" size={12}/><span>{QUALITY_LABELS[quality]}</span><small>{adaptive ? 'AUTO' : 'FIXA'}</small>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
 
         <aside className="expedition-hud__controls" aria-label="Controles de exploração">
           {children && <div className="expedition-hud__existing-controls">{children}</div>}
           <div className="expedition-hud__actions">
             {onPointerLock && !touch && (
-              <button type="button" onClick={onPointerLock} className="expedition-hud__action" aria-pressed={pointerLocked} title="Alternar visão FPS [V]">
+              <button type="button" onClick={onPointerLock} className="expedition-hud__action" aria-pressed={pointerLocked} aria-label={pointerLocked ? 'Soltar mouse' : 'Ativar visão FPS'} title="Alternar visão FPS [V]">
                 <Mouse size={15} strokeWidth={1.8} aria-hidden="true"/><span>{pointerLocked ? 'Soltar' : 'Visão FPS'}</span>
               </button>
             )}
-            {onPhoto && <button type="button" onClick={onPhoto} className="expedition-hud__action" title="Modo foto"><Camera size={15} aria-hidden="true"/><span>Foto</span></button>}
-            {onToggleClean && <button type="button" onClick={onToggleClean} className="expedition-hud__action" title="Ocultar interface"><EyeOff size={15} aria-hidden="true"/><span>Limpar tela</span></button>}
-            {onReset && <button type="button" onClick={onReset} className="expedition-hud__action" title="Voltar à base"><RotateCcw size={14} aria-hidden="true"/><span>Base</span></button>}
+            {onPhoto && <button type="button" onClick={onPhoto} className="expedition-hud__action" aria-label="Modo foto" title="Modo foto"><Camera size={15} aria-hidden="true"/><span>Foto</span></button>}
+            {onToggleClean && <button type="button" onClick={onToggleClean} className="expedition-hud__action" aria-label="Ocultar interface" title="Ocultar interface"><EyeOff size={15} aria-hidden="true"/><span>Limpar tela</span></button>}
+            {onReset && <button type="button" onClick={onReset} className="expedition-hud__action" aria-label="Voltar à base" title="Voltar à base"><RotateCcw size={14} aria-hidden="true"/><span>Base</span></button>}
             <details className="expedition-hud__settings">
-              <summary className="expedition-hud__action">
+              <summary className="expedition-hud__action" aria-label="Configurar controles" title="Configurar controles">
                 <SlidersHorizontal size={15} aria-hidden="true"/><span>Controles</span>
               </summary>
               <div className="expedition-hud__preferences">
@@ -188,7 +201,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
                 </div>
               </div>
             </details>
-            <button type="button" className="expedition-hud__action expedition-hud__action--exit" onClick={onExit} title="Voltar ao sistema solar"><ArrowLeft size={16} aria-hidden="true"/><span>Sistema solar</span></button>
+            <button type="button" className="expedition-hud__action expedition-hud__action--exit" onClick={onExit} aria-label="Voltar ao sistema solar" title="Voltar ao sistema solar"><ArrowLeft size={16} aria-hidden="true"/><span>Sistema solar</span></button>
           </div>
         </aside>
       </div>

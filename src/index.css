@@ -796,131 +796,208 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   .cosmic-event-hud__progress > span { transition: none; }
 }
 
-/* ─── Expedição terrestre ─────────────────────────────────────────
-   Earth has its own compact, legible mission panel. The section is a normal
-   flex child of surface-hud, leaving controls/dock outside the overlay. */
+/* ─── Expedição terrestre / caderno lírico ─────────────────────────
+   Original paper-and-ink identity: restrained ornamental marks, warm paper,
+   charcoal typography and rose/sage accents. No panorama-wide backdrop. */
 .expedition-hud {
-  --exp-panel: #0b1921ed;
-  --exp-border: #a4d2c242;
-  --exp-accent: #a9f3cb;
-  --exp-light: #f4fbf8;
-  --exp-muted: #b0c9c0;
+  --exp-paper: #f5f1e6ed;
+  --exp-paper-solid: #f5f1e6;
+  --exp-line: #7d61583f;
+  --exp-ink: #333139;
+  --exp-muted: #5d555b;
+  --exp-rose: #8f4958;
+  --exp-sage: #3d6c5d;
   position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
   justify-content: space-between;
-  color: var(--exp-light);
-  font: 11px/1.3 'Share Tech Mono', ui-monospace, monospace;
+  color: var(--exp-ink);
+  font: 11px/1.32 Georgia, 'Times New Roman', serif;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   gap: 7px;
 }
+
+/* The field note occupies one unobtrusive corner. Navigation and primary
+   actions have their own slim paper strip, never a wide screen mask. */
 .expedition-hud__top {
   display: grid;
-  grid-template-columns: minmax(220px, min(37vw, 380px)) minmax(0, 1fr);
+  grid-template-columns: minmax(210px, min(33vw, 310px)) minmax(0, 1fr);
   justify-content: space-between;
   align-items: start;
-  gap: 10px;
+  gap: 13px;
   min-width: 0;
-  padding-top: 32px; /* the permanent 'Exibir/Ocultar UI' button remains clear */
+  padding-top: 29px;
 }
 .expedition-hud__mission, .expedition-hud__controls { min-width: 0; }
 .expedition-hud__mission {
-  background: var(--exp-panel);
-  border: 1px solid var(--exp-border);
-  border-radius: 10px;
-  box-shadow: 0 8px 26px #0008;
+  position: relative;
+  background: var(--exp-paper);
+  border: 1px solid var(--exp-line);
+  border-radius: 2px 2px 13px 2px;
+  box-shadow: 0 3px 14px #33232c26;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 9px 11px;
-  overflow: hidden;
+  padding: 9px 10px 6px;
+  gap: 5px;
 }
-.expedition-hud__identity { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.expedition-hud__mission::after {
+  content: '';
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 11px;
+  height: 11px;
+  border-top: 1px solid #8f495884;
+  border-right: 1px solid #8f495884;
+  pointer-events: none;
+}
+.expedition-hud__identity { display: flex; justify-content: space-between; align-items: flex-start; gap: 7px; }
 .expedition-hud__identity-main { display: flex; gap: 7px; min-width: 0; align-items: center; }
 .expedition-hud__identity-main > div { min-width: 0; }
-.expedition-hud__globe { color: var(--exp-accent); flex: 0 0 auto; }
+.expedition-hud__field-mark { color: var(--exp-rose); flex: 0 0 auto; }
 .expedition-hud__eyebrow {
   color: var(--exp-muted);
   display: block;
-  font-size: 8px;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: .13em;
+  font: 500 8px/1.25 'Share Tech Mono', ui-monospace, monospace;
+  letter-spacing: .09em;
   text-transform: uppercase;
 }
 .expedition-hud__identity h2 {
-  font: 600 clamp(14px, 1.8vw, 22px)/1.15 'Orbitron', 'Share Tech Mono', sans-serif;
-  margin: 2px 0 0;
-  color: var(--exp-light);
+  font: 400 clamp(15px, 1.65vw, 23px)/1.12 Georgia, 'Times New Roman', serif;
+  letter-spacing: -.015em;
+  margin: 1px 0 0;
+  color: var(--exp-ink);
   overflow-wrap: anywhere;
 }
-.expedition-hud__biome { color: var(--exp-accent); display: flex; align-items: center; gap: 4px; font-size: 10px; line-height: 1.2; margin: 4px 0 0; }
+.expedition-hud__biome { color: var(--exp-sage); display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.16; margin: 3px 0 0; }
 .expedition-hud__biome svg { flex: 0 0 auto; }
-.expedition-hud__heading { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; align-items: flex-end; }
-.expedition-hud__heading-value { font-size: 14px; color: var(--exp-light); font-weight: 600; }
-.expedition-hud__heading-value > i { color: var(--exp-accent); }
-.expedition-hud__quality { display: flex; align-items: center; gap: 3px; color: var(--exp-muted); font-size: 9px; white-space: nowrap; }
-.expedition-hud__quality small { font-size: 7px; border: 1px solid var(--exp-border); border-radius: 3px; color: var(--exp-accent); padding: 1px 3px; }
-.expedition-hud__telemetry, .expedition-hud__waypoint-readouts {
+.expedition-hud__heading { display: flex; flex-direction: column; gap: 3px; flex: 0 0 auto; align-items: flex-end; }
+.expedition-hud__heading-value { font-size: 13px; color: var(--exp-ink); font-weight: 600; }
+.expedition-hud__heading-value > i { color: var(--exp-rose); }
+.expedition-hud__edition { color: var(--exp-muted); font: 8px/1 'Share Tech Mono', ui-monospace, monospace; letter-spacing: .14em; }
+.expedition-hud__quality { display: inline-flex; align-items: center; gap: 4px; color: var(--exp-muted); font: 10px/1.2 'Share Tech Mono', ui-monospace, monospace; white-space: nowrap; }
+.expedition-hud__quality small { font-size: 8px; border: 1px solid var(--exp-line); border-radius: 2px; color: var(--exp-sage); padding: 1px 3px; }
+.expedition-hud__telemetry, .expedition-hud__status, .expedition-hud__waypoint-readouts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 7px;
+  gap: 3px 7px;
   min-width: 0;
   align-items: center;
   color: var(--exp-muted);
 }
-.expedition-hud__telemetry { border-top: 1px solid var(--exp-border); padding-top: 6px; }
-.expedition-hud__telemetry:empty { display: none; }
+.expedition-hud__status {
+  font-size: 10px;
+  padding-top: 1px;
+}
+.expedition-hud__telemetry:empty, .expedition-hud__status:empty,
+.expedition-hud__status:not(:has(.expedition-hud__telemetry-value:not(:empty))) { display: none; }
 .expedition-hud__readout {
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  line-height: 1.25;
+  gap: 3px;
   overflow-wrap: anywhere;
-  font-size: 10px;
+  font: 11px/1.25 'Share Tech Mono', ui-monospace, monospace;
 }
 .expedition-hud__readout:has(.expedition-hud__telemetry-value:empty) { display: none; }
-.expedition-hud__readout > i { color: var(--exp-accent); display: inline-grid; place-items: center; flex-shrink: 0; font-style: normal; }
-.expedition-hud__readout--wide { flex-basis: 100%; font-size: 11px; color: var(--exp-light); }
-.expedition-hud__readout--water { color: #aae4ff; }
-.expedition-hud__readout--water > i { color: #aae4ff; }
+.expedition-hud__readout > i { color: var(--exp-sage); display: inline-grid; place-items: center; flex-shrink: 0; font-style: normal; }
+.expedition-hud__readout--wide { flex-basis: 100%; font-size: 11px; color: var(--exp-ink); }
+.expedition-hud__readout--water { color: #345a70; }
+.expedition-hud__readout--water > i { color: #345a70; }
 .expedition-hud__heading .expedition-hud__heading-value { font-size: 13px; white-space: nowrap; }
+.expedition-hud__readout-label { color: var(--exp-muted); }
 
 .expedition-hud__waypoint {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  border-top: 1px solid var(--exp-border);
-  padding-top: 7px;
+  gap: 2px;
+  border-top: 1px solid var(--exp-line);
+  padding-top: 5px;
   min-width: 0;
 }
-.expedition-hud__waypoint-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.expedition-hud__waypoint-title > svg { color: var(--exp-accent); flex: 0 0 auto; }
+.expedition-hud__waypoint-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.expedition-hud__waypoint-mark {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--exp-rose);
+  border: 1px solid #8f49584d;
+  border-radius: 50%;
+}
 .expedition-hud__waypoint-title > div { flex: 1 1 auto; min-width: 0; }
-.expedition-hud__waypoint-title h3 { margin: 2px 0 0; color: var(--exp-light); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
-.expedition-hud__description { color: var(--exp-muted); line-height: 1.35; font-size: 10px; margin: 0; overflow-wrap: anywhere; }
-.expedition-hud__waypoint-readouts { color: var(--exp-accent); }
+.expedition-hud__waypoint-title h3 { margin: 1px 0 0; color: var(--exp-ink); font: 400 14px/1.2 Georgia, 'Times New Roman', serif; overflow-wrap: anywhere; }
+.expedition-hud__description { color: var(--exp-muted); line-height: 1.4; font-size: 11px; margin: 0; overflow-wrap: anywhere; }
+.expedition-hud__waypoint-readouts { color: var(--exp-sage); padding-left: 31px; }
 .expedition-hud__icon-action {
   pointer-events: auto;
-  border: 1px solid var(--exp-border);
-  border-radius: 6px;
-  background: #152a31;
-  color: var(--exp-light);
+  border: 1px solid var(--exp-line);
+  border-radius: 50%;
+  background: #efe4dd;
+  color: var(--exp-rose);
   cursor: pointer;
-  width: 32px;
-  height: 34px;
+  width: 31px;
+  height: 31px;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
 }
-.expedition-hud__icon-action:hover { border-color: var(--exp-accent); }
+.expedition-hud__icon-action:hover { border-color: var(--exp-rose); background: #e8cfce; }
+
+/* Secondary telemetry is a deliberate field-journal disclosure, so it is
+   still available but no longer occupies the view throughout exploration.
+   Ref-backed spans remain mounted while the disclosure is collapsed. */
+.expedition-hud__field-details { padding-top: 2px; pointer-events: none; }
+.expedition-hud__field-details summary {
+  min-height: 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  pointer-events: auto;
+  color: var(--exp-muted);
+  font: 10px/1.15 'Share Tech Mono', ui-monospace, monospace;
+  letter-spacing: .02em;
+}
+.expedition-hud__field-details summary::-webkit-details-marker { display: none; }
+.expedition-hud__field-details summary:hover { color: var(--exp-rose); }
+.expedition-hud__field-details[open] summary svg { transform: rotate(180deg); }
+.expedition-hud__field-details summary:focus-visible { outline: 2px solid var(--exp-rose); outline-offset: 2px; }
+.expedition-hud__field-content { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px dotted var(--exp-line); }
+
 .expedition-hud__controls { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.expedition-hud__existing-controls { max-width: 100%; min-width: 0; pointer-events: auto; overflow-x: auto; scrollbar-width: thin; }
-.expedition-hud__existing-controls > * { min-width: 0; }
+.expedition-hud__existing-controls {
+  max-width: 100%;
+  min-width: 0;
+  pointer-events: auto;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ae898a #e9e0d4;
+}
+.expedition-hud__existing-controls > * {
+  min-width: 0;
+  border: 1px solid var(--exp-line);
+  background: var(--exp-paper);
+  color: var(--exp-ink);
+  border-radius: 3px 3px 10px 3px;
+  box-shadow: 0 3px 10px #33232c22;
+}
+.expedition-hud__existing-controls button {
+  color: var(--exp-ink);
+  border-radius: 3px;
+  min-height: 28px;
+  font-size: 11px;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.expedition-hud__existing-controls button:hover { background: #e8d6d0; color: var(--exp-rose); }
+.expedition-hud__existing-controls button[aria-pressed=true],
+.expedition-hud__existing-controls button[class~="bg-white"],
+.expedition-hud__existing-controls button[class~="bg-white/14"],
+.expedition-hud__existing-controls button[class~="bg-sky-200/20"] { color: #fdf8ef; background: var(--exp-rose); }
 .expedition-hud__actions {
   display: flex;
   align-items: center;
@@ -933,29 +1010,29 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 .expedition-hud__action {
   pointer-events: auto;
   cursor: pointer;
-  border: 1px solid var(--exp-border);
-  border-radius: 6px;
-  background: var(--exp-panel);
-  color: var(--exp-light);
-  padding: 6px 8px;
-  min-height: 33px;
+  border: 1px solid var(--exp-line);
+  border-radius: 3px 3px 8px 3px;
+  background: var(--exp-paper);
+  color: var(--exp-ink);
+  padding: 6px 9px;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 10px;
+  font: 11px/1.15 Georgia, 'Times New Roman', serif;
   white-space: nowrap;
-  line-height: 1.1;
+  box-shadow: 0 2px 7px #33232c18;
 }
-.expedition-hud__action:hover { border-color: var(--exp-accent); background: #16313a; }
-.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-accent); color: var(--exp-accent); }
-.expedition-hud__action--exit { color: var(--exp-accent); border-color: #a9f3cb7c; }
+.expedition-hud__action:hover { border-color: var(--exp-rose); background: #ebd8d1; }
+.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-rose); color: #fdf8ef; background: var(--exp-rose); }
+.expedition-hud__action--exit { color: var(--exp-rose); border-color: #8f49586b; }
 .expedition-hud__settings { position: relative; pointer-events: auto; }
 .expedition-hud__settings summary { list-style: none; }
 .expedition-hud__settings summary::-webkit-details-marker { display: none; }
-.expedition-hud__settings[open] summary { border-color: var(--exp-accent); color: var(--exp-accent); }
-.expedition-hud__action:focus-visible, .expedition-hud__icon-action:focus-visible, .expedition-hud__settings summary:focus-visible {
-  outline-offset: 3px; outline: 2px solid var(--exp-accent);
+.expedition-hud__settings[open] summary { border-color: var(--exp-rose); color: var(--exp-rose); }
+.expedition-hud__action:focus-visible, .expedition-hud__icon-action:focus-visible, .expedition-hud__settings summary:focus-visible, .expedition-hud__existing-controls button:focus-visible {
+  outline-offset: 3px; outline: 2px solid var(--exp-rose);
 }
 .expedition-hud__preferences {
   position: absolute;
@@ -967,17 +1044,17 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  background: var(--exp-panel);
-  color: var(--exp-light);
-  border: 1px solid var(--exp-border);
-  border-radius: 8px;
-  box-shadow: 0 12px 30px #0008;
+  background: var(--exp-paper-solid);
+  color: var(--exp-ink);
+  border: 1px solid var(--exp-line);
+  border-radius: 3px 3px 12px 3px;
+  box-shadow: 0 5px 18px #33232c36;
 }
 .expedition-hud__setting label { display: flex; flex-direction: column; gap: 7px; }
-.expedition-hud__setting label > span { display: flex; justify-content: space-between; color: var(--exp-light); gap: 10px; font-size: 11px; }
-.expedition-hud__setting output { color: var(--exp-accent); }
-.expedition-hud__setting input { width: 100%; cursor: pointer; touch-action: pan-y; }
-.expedition-hud__setting p { color: var(--exp-muted); margin: 6px 0 0; font-size: 9px; }
+.expedition-hud__setting label > span { display: flex; justify-content: space-between; color: var(--exp-ink); gap: 10px; font-size: 12px; }
+.expedition-hud__setting output { color: var(--exp-rose); font-variant-numeric: tabular-nums; }
+.expedition-hud__setting input { width: 100%; cursor: pointer; touch-action: pan-y; accent-color: var(--exp-rose); }
+.expedition-hud__setting p { color: var(--exp-muted); margin: 5px 0 0; font-size: 10px; }
 
 .expedition-hud__bottom { display: flex; flex-shrink: 0; justify-content: center; margin-top: auto; padding-bottom: 3px; min-width: 0; }
 .expedition-hud__hints {
@@ -987,89 +1064,145 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   justify-content: center;
   align-items: center;
   gap: 3px 9px;
-  background: #07131ce6;
-  border: 1px solid var(--exp-border);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: var(--exp-paper);
+  border: 1px solid var(--exp-line);
+  border-radius: 3px 3px 8px 3px;
+  padding: 4px 7px;
   color: var(--exp-muted);
-  font-size: 9px;
-  line-height: 1.35;
+  font: 10px/1.35 Georgia, 'Times New Roman', serif;
 }
 .expedition-hud__hints span { white-space: nowrap; }
 .expedition-hud__hints kbd {
-  font: inherit;
-  color: var(--exp-light);
-  background: #a9f3cb10;
-  border: 1px solid #a9f3cb38;
-  border-radius: 3px;
-  padding: 1px 4px;
+  font: 10px/1.2 'Share Tech Mono', ui-monospace, monospace;
+  color: var(--exp-ink);
+  background: #eaddd3;
+  border: 1px solid var(--exp-line);
+  border-radius: 2px;
+  padding: 1px 3px;
 }
-.expedition-hud__hints b { color: var(--exp-light); font-weight: 500; }
+.expedition-hud__hints b { color: var(--exp-ink); font-weight: 500; }
+
+/* A barely-there center mark, not a weapon reticle. */
 .expedition-hud__reticle {
   position: fixed;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  height: 29px;
-  width: 29px;
+  height: 17px;
+  width: 17px;
   pointer-events: none;
-  opacity: .6;
+  opacity: .4;
 }
-.expedition-hud__reticle span { position: absolute; background: #dcf4e7bb; box-shadow: 0 0 2px #0008; }
-.expedition-hud__reticle span:nth-child(1), .expedition-hud__reticle span:nth-child(2) { width: 1px; height: 5px; left: 14px; }
+.expedition-hud__reticle span { position: absolute; background: #f6ede1; box-shadow: 0 0 2px #44343b70; }
+.expedition-hud__reticle span:nth-child(1), .expedition-hud__reticle span:nth-child(2) { width: 1px; height: 3px; left: 8px; }
 .expedition-hud__reticle span:nth-child(1) { top: 0; }
 .expedition-hud__reticle span:nth-child(2) { bottom: 0; }
-.expedition-hud__reticle span:nth-child(3), .expedition-hud__reticle span:nth-child(4) { height: 1px; width: 5px; top: 14px; }
+.expedition-hud__reticle span:nth-child(3), .expedition-hud__reticle span:nth-child(4) { height: 1px; width: 3px; top: 8px; }
 .expedition-hud__reticle span:nth-child(3) { left: 0; }
 .expedition-hud__reticle span:nth-child(4) { right: 0; }
-.expedition-hud__reticle i { position: absolute; inset: 13px; border-radius: 50%; background: #f1ffe9; box-shadow: 0 0 3px #000a; }
+.expedition-hud__reticle i { position: absolute; inset: 8px; border-radius: 50%; background: #f6ede1; box-shadow: 0 0 2px #44343b70; }
+
+/* Earth-only companion controls harmonize with the paper card. Preserve
+   their existing placement, touch-action and dimensions. */
+body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
+  color: #333139;
+  background: #f5f1e6e8;
+  border: 1px solid #7d615855;
+  border-radius: 3px 3px 8px 3px;
+  font-family: Georgia, 'Times New Roman', serif;
+  box-shadow: 0 2px 7px #33232c20;
+}
+#surface-hud:has(> .expedition-hud) #surface-world-dock {
+  background: #f5f1e6e8;
+  border-color: #7d615855;
+  border-radius: 3px 3px 10px 3px;
+  box-shadow: 0 3px 12px #33232c26;
+}
+#surface-hud:has(> .expedition-hud) #surface-world-dock button {
+  color: #333139;
+  font: 11px/1.2 Georgia, 'Times New Roman', serif;
+  border-radius: 3px;
+}
+#surface-hud:has(> .expedition-hud) #surface-world-dock button:hover { background: #e6d4cc; color: #67313f; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button[class~="bg-white"] { background: #8f4958; color: #fff7ef; }
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button {
+  background: #f5f1e6e0;
+  border-color: #7357538a;
+  color: #333139;
+  box-shadow: 0 2px 8px #33232c30;
+}
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button[aria-pressed=true],
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button[class*="bg-amber-"] {
+  color: #fff7ef;
+  background: #8f4958;
+  border-color: #713542;
+}
+#surface-hud:has(> .expedition-hud) #touch-jump { color: #fff7ef; background: #8f4958dd; }
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button:active { background: #e6c6c7; color: #452631; }
+#surface-hud:has(> .expedition-hud) #touch-joystick {
+  background: #f5f1e658;
+  border-color: #503e417f;
+  box-shadow: 0 0 0 1px #f8f0e873, 0 2px 9px #33232c24;
+}
+#surface-hud:has(> .expedition-hud) #touch-joystick > span { background: #55414a80; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:nth-last-child(2) { border-color: #55414a7a; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child {
+  background: #eaded5cb;
+  border-color: #7d6158a0;
+}
+#surface-hud:has(> .expedition-hud) #touch-joystick[class~="border-sky-200/45"] { background: #f5f1e68c; border-color: #8f4958; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child[class~="bg-sky-200/85"] { background: #b57882; border-color: #8f4958; }
 
 @media (max-width: 900px) {
-  .expedition-hud__top { grid-template-columns: minmax(0, 1fr); padding-top: 32px; gap: 5px; }
-  .expedition-hud__mission { padding: 6px 8px; gap: 4px; }
-  .expedition-hud__identity h2 { font-size: 15px; }
+  .expedition-hud__top { grid-template-columns: minmax(220px, min(42vw, 310px)) minmax(0, 1fr); padding-top: 28px; gap: 4px; }
+  .expedition-hud__mission { padding: 6px 8px 3px; gap: 3px; }
+  .expedition-hud__identity h2 { font-size: 17px; }
   .expedition-hud__controls { gap: 4px; align-items: stretch; }
   .expedition-hud__existing-controls { width: 100%; }
-  .expedition-hud__existing-controls > * { flex-wrap: nowrap; width: max-content; max-width: none; }
+  .expedition-hud__existing-controls > * { flex-wrap: nowrap; width: max-content; max-width: none; padding-block: 2px; }
   .expedition-hud__existing-controls > * > * { flex: 0 0 auto; }
   .expedition-hud__actions { justify-content: flex-start; }
-  .expedition-hud__description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .expedition-hud__waypoint { padding-top: 5px; gap: 3px; }
-  .expedition-hud__telemetry { padding-top: 4px; gap: 3px 5px; }
+  .expedition-hud__waypoint { padding-top: 4px; gap: 2px; }
   .expedition-hud__readout--wide { flex-basis: auto; }
+  .expedition-hud__field-details summary { min-height: 26px; }
+}
+@media (max-width: 600px) {
+  .expedition-hud__top { grid-template-columns: minmax(0, 1fr); }
+  .expedition-hud__mission { width: 100%; max-width: 320px; }
+  .expedition-hud__action:not(.expedition-hud__action--exit) > span { display: none; }
+  .expedition-hud__action:not(.expedition-hud__action--exit) { width: 38px; padding: 0; }
+  .expedition-hud__actions { gap: 5px; }
+  .expedition-hud__action--exit { margin-left: auto; }
 }
 @media (max-width: 480px) {
-  .expedition-hud__eyebrow { font-size: 7px; letter-spacing: .08em; }
-  .expedition-hud__identity h2 { font-size: 14px; }
+  .expedition-hud__eyebrow { font-size: 8px; letter-spacing: .06em; }
+  .expedition-hud__identity h2 { font-size: 17px; }
   .expedition-hud__identity-main { gap: 5px; }
-  .expedition-hud__globe { width: 18px; }
+  .expedition-hud__field-mark { width: 24px; height: 30px; }
   .expedition-hud__heading { gap: 2px; }
-  .expedition-hud__waypoint-title h3 { font-size: 11px; }
-  .expedition-hud__readout { font-size: 9px; }
-  .expedition-hud__action { padding-inline: 5px; min-height: 33px; gap: 4px; font-size: 9px; }
-  .expedition-hud__preferences { position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(58px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); width: auto; max-width: 280px; margin-inline: auto; }
-  .expedition-hud__hints { font-size: 8px; padding: 3px 6px; gap: 2px 5px; }
-  .expedition-hud[data-touch=true] .expedition-hud__hints { max-width: min(94vw, 260px); }
+  .expedition-hud__edition { display: none; }
+  .expedition-hud__waypoint-title h3 { font-size: 13px; }
+  .expedition-hud__readout { font-size: 10px; }
+  .expedition-hud__action { padding-inline: 7px; min-height: 34px; gap: 4px; font-size: 11px; }
+  .expedition-hud__preferences { position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(102px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); width: auto; max-width: 280px; margin-inline: auto; }
+  .expedition-hud__hints { font-size: 9px; padding: 3px 6px; gap: 2px 5px; }
 }
 @media (max-height: 530px) and (orientation: landscape) {
-  .expedition-hud__top { grid-template-columns: minmax(220px, 39%) minmax(0, 1fr); gap: 6px; padding-top: 24px; }
+  .expedition-hud__top { grid-template-columns: minmax(210px, 39%) minmax(0, 1fr); gap: 6px; padding-top: 24px; }
   .expedition-hud__mission { max-height: calc(100dvh - 100px); overflow-y: auto; }
-  .expedition-hud__description { display: none; }
   .expedition-hud__hints { display: none; }
 }
 @media (pointer: coarse) {
-  .expedition-hud__action, .expedition-hud__icon-action { min-height: 38px; }
+  .expedition-hud__action,.expedition-hud__icon-action { min-height: 44px; min-width: 44px; }
+  .expedition-hud__existing-controls button { min-height: 38px; }
+  .expedition-hud__field-details summary { min-height: 32px; }
   .expedition-hud__preferences input[type=range] { height: 7px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .expedition-hud * { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
 
-.expedition-hud__readout-label { color: var(--exp-muted); }
-
-/* With the labeled analog controls already visible, keep their thumb
-   targets completely unobstructed on compact or coarse-pointer displays.
-   Preserve the navigation instructions for assistive technologies. */
+/* Already-labeled analog controls should never overlap redundant hints. */
 @media (max-width: 900px), (pointer: coarse) {
   .expedition-hud[data-touch=true] .expedition-hud__bottom {
     position: relative;

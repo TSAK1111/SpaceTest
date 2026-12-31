@@ -1,6 +1,7 @@
 /** Original, terrain-anchored procedural alpine valley vegetation and habitat. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { EARTH_HABITAT_X,EARTH_HABITAT_Z } from './earthTerrain';
 
 export interface EarthModelSample {
   height: number;
@@ -113,7 +114,7 @@ function needleTier(y:number,r:number,h:number,angle:number,seed:number,far:bool
   for(let i=1;i<n-1;i++)indices.push(0,i,i+1);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x173d2f,0x65915b,seed,.35);
+  return tintGeo(g,0x234b52,0x88a69b,seed,.35);
 }
 /** Long curled terminal branchlets break the perfect concentric skirt silhouette. */
 function branchlet(y:number,r:number,h:number,angle:number,seed:number){
@@ -131,7 +132,7 @@ function branchlet(y:number,r:number,h:number,angle:number,seed:number){
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setIndex(indices);g.computeVertexNormals();
-  return tintGeo(g,0x214d35,0x719b65,seed,.48);
+  return tintGeo(g,0x315f60,0xadc2aa,seed,.48);
 }
 
 export function createPineGeometry(seed=17,far=false) {
@@ -156,8 +157,8 @@ export function createPineGeometry(seed=17,far=false) {
 
 /** Sculpted leaf cluster, not a perfect sphere; wind-facing irregular silhouette. */
 function leafCluster(cx:number,y:number,cz:number,sx:number,sy:number,sz:number,seed:number,far:boolean,
-  dark=0x355932,light=0x8bad5b){
-  const g=far?new THREE.IcosahedronGeometry(1,0):new THREE.SphereGeometry(1,12,9);
+  dark=0x6e566c,light=0xe9a8a2){
+  const g=far?new THREE.IcosahedronGeometry(1,0):new THREE.IcosahedronGeometry(1,1);
   const p=g.getAttribute('position');
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),yy=p.getY(i),z=p.getZ(i);
@@ -183,7 +184,7 @@ export function createDeciduousGeometry(seed=83,far=false){
   return mergeParts(parts);
 }
 export function createAlpineBoulderGeometry(seed=122){
-  const g=new THREE.SphereGeometry(1,15,10);
+  const g=new THREE.IcosahedronGeometry(1,1);
   const p=g.getAttribute('position');
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
@@ -192,15 +193,15 @@ export function createAlpineBoulderGeometry(seed=122){
   }
   p.needsUpdate=true;g.computeVertexNormals();
   // Gray granite with dark base and lichen-colored sun-facing fissures.
-  return tintGeo(g,0x575e51,0xb8b9a7,seed,.28);
+  return tintGeo(g,0x717282,0xe0c9b6,seed,.28);
 }
 function createShrubGeometry(seed:number){
   const parts:THREE.BufferGeometry[]=[];
   for(let k=0;k<5;k++){
     const theta=k*TAU/5;
-    parts.push(leafCluster(Math.cos(theta)*.21,.34+hash(k,2,seed)*.13,Math.sin(theta)*.21,.26,.31,.23,seed+k,true,0x294e36,0x8aa662));
+    parts.push(leafCluster(Math.cos(theta)*.21,.34+hash(k,2,seed)*.13,Math.sin(theta)*.21,.26,.31,.23,seed+k,true,0x46585f,0xc499a0));
   }
-  parts.push(leafCluster(0,.66,0,.24,.26,.24,seed+20,true,0x31563b,0xa0b96a));
+  parts.push(leafCluster(0,.66,0,.24,.26,.24,seed+20,true,0x576971,0xe4a69a));
   return mergeParts(parts);
 }
 function createFlowerGeometry(seed:number,hue:number){
@@ -278,11 +279,13 @@ function surfaceMap(resources:Disposable[],kind:'timber'|'cladding'|'glass'){
 }
 
 const HABITAT_BODY_X=4.35,HABITAT_BODY_Z=2.85;
-const DECK_HALF=5.25, DECK_BACK=-3.50, DECK_FRONT=4.80;
+const DECK_LEFT=-5.3,DECK_RIGHT=8.8, DECK_BACK=-3.80, DECK_FRONT=4.80;
+const DECK_HALF=(DECK_RIGHT-DECK_LEFT)/2,DECK_CENTER=(DECK_RIGHT+DECK_LEFT)/2;
 const STAIRS_HALF=1.00,STAIRS_END=7.25;
-const DECK_LIFT=.82;
+const DECK_LIFT=.60;
+const SOLAR_X=-6.65,SOLAR_Z=-1.8;
 
-interface HabitatDetails {group:THREE.Group;deckY:number;windows:THREE.MeshStandardMaterial;}
+interface HabitatDetails {group:THREE.Group;deckY:number;windows:THREE.MeshStandardMaterial;panes:THREE.Mesh[];}
 /** Detailed prefab research outpost. The footprint is meters, not orbital scale. */
 function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources:Disposable[]):HabitatDetails{
   const group=new THREE.Group();group.name='aurora-alpine-research-habitat';
@@ -294,103 +297,107 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   const mat=(name:string,color:number,roughness=.85,metalness=0)=>{
     const m=use(resources,shadedMaterial(color,roughness,metalness));m.name=name;return m;
   };
-  const concrete=mat('concrete-piers',0x8c948d,.95);
-  const timber=mat('oiled-cedar',0x9a714c,.87);
-  const timberDark=mat('weathered-cedar',0x70503b,.92);
-  const walls=mat('warm-fiberclad',0xc2bea5,.8);
-  const slate=mat('standing-seam-roof',0x34464d,.57,.25);
-  const steel=mat('matte-anthracite-frame',0x314145,.48,.48);
-  const metal=mat('brushed-aluminium',0x9ba9a9,.43,.53);
-  const rubber=mat('gaskets',0x1d292d,.92);
-  const blue=mat('photovoltaic-glass',0x354f78,.33,.44);
-  const accent=mat('safety-amber',0xecb160,.57,.05);
-  const glass=mat('solar-control-glazing',0x83b1ba,.24,.16);
-  timber.map=timberDark.map=surfaceMap(resources,'timber');walls.map=surfaceMap(resources,'cladding');glass.map=surfaceMap(resources,'glass');
-  glass.emissive=new THREE.Color(0xf3b276);glass.emissiveIntensity=.035;
-  const lamp=mat('warm-interior-lamps',0xfaffe1,.5);lamp.emissive=new THREE.Color(0xffba73);lamp.emissiveIntensity=.48;
-  const slateLight=mat('roof-ribbing',0x4b6067,.58,.32);
+  const concrete=mat('rose-granite-piers',0xc5a5a1,.95);
+  const timber=mat('paper-oiled-timber',0xc28a72,.93);
+  const timberDark=mat('burnished-coral-timber',0x905d60,.91);
+  const walls=mat('ivory-paper-plaster',0xebd5b3,.90);walls.emissive=new THREE.Color(0xc5a488);walls.emissiveIntensity=.12;
+  const slate=mat('ink-folded-roof',0x27333f,.77,.02);
+  const steel=mat('ink-frame',0x363c49,.7,.08);
+  const metal=mat('champagne-trim',0xd6ad89,.68,.12);
+  const rubber=mat('aubergine-shadow-trim',0x3d3445,.92);
+  const blue=mat('photovoltaic-glass',0x48626d,.47,.14);
+  const accent=mat('coral-enamel',0xd77976,.75,.02);
+  const glass=mat('solar-control-glazing',0x9cbeb7,.28,.02);
+  glass.opacity=.19;glass.depthWrite=false;glass.side=THREE.DoubleSide;
+  timber.map=timberDark.map=surfaceMap(resources,'timber');walls.map=surfaceMap(resources,'cladding');
+  glass.emissive=new THREE.Color(0xf4ba8e);glass.emissiveIntensity=.03;
+  const lamp=mat('amber-paper-lamps',0xffe4ad,.65);lamp.emissive=new THREE.Color(0xf8ad6c);lamp.emissiveIntensity=.8;
+  const slateLight=mat('roof-fine-ribs',0x515562,.75,.03);
   const deck=DECK_LIFT;
-  // Terrain-specific piers and continuous bracketed deck support.
-  for(let i=0;i<4;i++)for(let j=0;j<3;j++){
-    const xx=-4.55+i*3.03,zz=-2.85+j*3.47;
+  // Offset viewing platform wraps the cabin, extending far toward the valley.
+  for(const xx of [-4.8,-.4,4.1,8.1])for(const zz of [-3.15,.4,4.05]){
     const localGround=options.sample(x+xx,z+zz).height-ground;
     const h=Math.max(.24,deck-.12-localGround+.10);
-    boxes.box(concrete,[xx,localGround+h/2-.06,zz],[.37,h,.37]);
-    boxes.box(steel,[xx,deck-.23,zz],[.52,.17,.52]);
+    boxes.box(concrete,[xx,localGround+h/2-.06,zz],[.40,h,.40]);
+    boxes.box(steel,[xx,deck-.20,zz],[.56,.16,.56]);
   }
-  for(const xx of [-4.55,0,4.55])boxes.box(steel,[xx,deck-.18,.58],[.18,.25,8.07]);
-  boxes.box(timberDark,[0,deck-.11,.65],[DECK_HALF*2,.17,DECK_FRONT-DECK_BACK]);
-  for(let i=0;i<37;i++){
-    const zz=DECK_BACK+(i+.5)*(DECK_FRONT-DECK_BACK)/37;
-    boxes.box(i%7===0?timberDark:timber,[0,deck-.015,zz],[DECK_HALF*2,.055,.215]);
+  for(const xx of [-4.7,0,4.3,8.1])boxes.box(steel,[xx,deck-.16,.5],[.19,.22,8.3]);
+  boxes.box(timberDark,[DECK_CENTER,deck-.10,.5],[DECK_HALF*2,.16,DECK_FRONT-DECK_BACK]);
+  for(let i=0;i<39;i++){
+    const zz=DECK_BACK+(i+.5)*(DECK_FRONT-DECK_BACK)/39;
+    boxes.box(i%8===0?timberDark:timber,[DECK_CENTER,deck-.015,zz],[DECK_HALF*2,.054,.214]);
   }
-  // Main envelope: warm fiber-cement and vertical battens contrast a slate roof.
-  const wallH=2.65,wallY=deck+wallH*.5;
-  // Rear and sides; front wall divided into structural jambs around windows.
-  boxes.box(walls,[0,wallY,-HABITAT_BODY_Z],[8.7,wallH,.15]);
-  boxes.box(walls,[-HABITAT_BODY_X,wallY,0],[.15,wallH,5.7]);
-  boxes.box(walls,[HABITAT_BODY_X,wallY,0],[.15,wallH,5.7]);
-  boxes.box(walls,[0,deck+.22,HABITAT_BODY_Z],[8.7,.44,.16]);
-  boxes.box(walls,[0,deck+2.39,HABITAT_BODY_Z],[8.7,.52,.16]);
-  for(const xx of [-4.18,-1.55,1.60,4.18])boxes.box(walls,[xx,wallY,HABITAT_BODY_Z],[.32,wallH,.17]);
-  // Warm cedar accent columns and deep battens around rear and side façades.
-  for(let i=0;i<35;i++){
-    const xx=-4.23+i*.249;
-    boxes.box(i%7===0?timberDark:timber,[xx,wallY,-2.954],[.042,2.52,.056]);
+  // Sculptural folded roof: west wall low, elevated east clerestory facing the sunrise.
+  const wallLow=2.65,wallHigh=4.35,roofSlope=(wallHigh-wallLow)/(HABITAT_BODY_X*2);
+  const roofY=(xx:number)=>deck+wallLow+(xx+HABITAT_BODY_X)*roofSlope;
+  boxes.box(walls,[-HABITAT_BODY_X,deck+wallLow*.5,0],[.18,wallLow,5.7]);
+  boxes.box(walls,[-1.4,deck+1.36,-HABITAT_BODY_Z],[5.8,2.72,.18]);
+  // Rear and front tapered paper wall panels stop at window bays; genuine open entry.
+  const solidPanel=(left:number,right:number,zz:number,bottom=0)=>{
+    const sh=new THREE.Shape();sh.moveTo(left,bottom);sh.lineTo(right,bottom);sh.lineTo(right,roofY(right)-deck);sh.lineTo(left,roofY(left)-deck);sh.closePath();
+    const geom=use(resources,new THREE.ShapeGeometry(sh));const m=addMesh(group,'folded-plaster-panel',geom,walls,[0,deck,zz]);
+    m.material=walls;walls.side=THREE.DoubleSide;
+  };
+  solidPanel(-4.35,-1.05,2.85);solidPanel(-1.05,1.05,2.85,2.56);solidPanel(1.05,4.35,2.85,3.25);solidPanel(1.1,4.35,-2.85);
+  // Panoramic east wall divided into tall hand-framed glass bays, triangular clerestory.
+  const glassG=use(resources,new THREE.BoxGeometry(1,1,1));const panes:THREE.Mesh[]=[];
+  const pane=(name:string,position:Tuple,scale:Tuple)=>{
+    const m=addMesh(group,name,glassG,glass,position);m.scale.set(...scale);m.renderOrder=8.2;panes.push(m);return m;
+  };
+  for(let i=0;i<4;i++){
+    const zz=-2.1+i*1.4;
+    pane('panorama-east-glass',[4.35,deck+1.88,zz],[.045,3.50,1.34]);
+    pane('panorama-clerestory',[4.35,deck+3.92,zz],[.042,.53,1.34]);
   }
-  for(const side of [-1,1])for(let i=0;i<22;i++){
-    const zz=-2.62+i*.249;
-    // Leave the upper ribbon window clear of cladding (lower panel battens).
-    boxes.box(i%6===0?timberDark:timber,[side*4.45,deck+.53,zz],[.052,.92,.045]);
+  for(let i=0;i<5;i++)boxes.box(steel,[4.35,deck+2.15,-2.8+i*1.4],[.11,4.30,.095]);
+  boxes.box(steel,[4.35,deck+3.65,0],[.12,.115,5.7]);
+  boxes.box(steel,[4.35,deck+.16,0],[.14,.15,5.7]);
+  for(let i=0;i<2;i++){
+    const xx=1.83+i*1.62;
+    pane('panorama-south-glass',[xx,deck+1.62,2.85],[1.5,2.98,.045]);
+    boxes.box(steel,[xx-.81,deck+1.70,2.85],[.092,3.4,.12]);
   }
-
-  // Glazing is inset behind real deep framing, reveals and mullions.
-  function frontWindow(cx:number,width:number){
-    const y=deck+1.47,h=1.67,zz=HABITAT_BODY_Z-.07;
-    boxes.box(rubber,[cx,y,zz],[width+.12,h+.15,.08]);
-    boxes.box(glass,[cx,y,zz+.045],[width,h,.10]);
-    for(const dx of [-width*.5,0,width*.5])boxes.box(steel,[cx+dx,y,zz+.13],[.067,h+.15,.14]);
-    for(const dy of [-h*.5,h*.5])boxes.box(steel,[cx,y+dy,zz+.13],[width+.12,.07,.14]);
-    boxes.box(metal,[cx,y-h*.5-.048,zz+.16],[width+.21,.055,.22]);
+  boxes.box(steel,[4.30,deck+1.72,2.85],[.10,3.44,.12]);
+  boxes.box(steel,[2.72,deck+3.20,2.85],[3.20,.10,.12]);
+  // A clear, walk-through doorway at center with two parked sliding panels.
+  boxes.box(steel,[-1.04,deck+1.26,2.85],[.10,2.53,.15]);
+  boxes.box(steel,[1.04,deck+1.26,2.85],[.10,2.53,.15]);
+  boxes.box(steel,[0,deck+2.56,2.85],[2.18,.12,.15]);
+  boxes.box(accent,[-.98,deck+1.18,3.01],[.09,.23,.10]);
+  boxes.box(lamp,[0,deck+2.71,3.01],[.56,.07,.18]);
+  // Sloping roof folds, generous overhang, dark silhouette and restrained seams.
+  const slopeAngle=Math.atan(roofSlope),roofSpan=10.6,roofMid=roofY(.0)+.14;
+  boxes.box(slate,[0,roofMid,0],[roofSpan,.19,7.5],[0,0,slopeAngle]);
+  boxes.box(steel,[0,roofMid-.02,3.76],[roofSpan,.26,.13],[0,0,slopeAngle]);
+  boxes.box(accent,[0,roofMid-.155,3.83],[roofSpan,.034,.038],[0,0,slopeAngle]);
+  boxes.box(steel,[0,roofMid-.02,-3.76],[roofSpan,.26,.13],[0,0,slopeAngle]);
+  for(let i=0;i<14;i++){
+    const zz=-3.53+i*.54;
+    boxes.box(slateLight,[-.028,roofMid+.115,zz],[roofSpan-.18,.025,.035],[0,0,slopeAngle]);
   }
-  frontWindow(-2.83,2.05);frontWindow(2.87,2.10);
-  // Entrance with a visible solid insulated mullion and access keypad.
-  boxes.box(steel,[0,deck+1.11,2.90],[1.55,2.22,.16]);
-  boxes.box(glass,[0,deck+1.22,3.007],[1.24,1.87,.09]);
-  boxes.box(rubber,[0,deck+1.12,3.068],[.045,2.08,.085]);
-  boxes.box(metal,[-.26,deck+1.10,3.124],[.24,.043,.08]);
-  boxes.box(metal,[.26,deck+1.10,3.124],[.24,.043,.08]);
-  boxes.box(accent,[.86,deck+1.38,3.04],[.17,.27,.06]);
-  boxes.box(rubber,[.86,deck+1.41,3.079],[.095,.105,.018]);
-  boxes.box(lamp,[0,deck+2.55,3.22],[.62,.08,.30]);
-  // Side ribbon glazing, dark recessed trims.
-  for(const side of [-1,1]){
-    for(const zz of [-1.62,.0,1.62]){
-      boxes.box(rubber,[side*4.44,deck+1.91,zz],[.085,.71,1.40]);
-      boxes.box(glass,[side*4.49,deck+1.91,zz],[.085,.58,1.28]);
-      boxes.box(steel,[side*4.54,deck+1.91,zz],[.10,.64,.055]);
-    }
+  // Human-scale interior: paper pendants, wrap-around lounge, dining/work surface, bookcase.
+  boxes.box(timberDark,[-1.0,deck+.035,-.5],[5.65,.07,4.2]);
+  boxes.box(walls,[-3.42,deck+.45,-.50],[1.24,.42,3.22]);
+  boxes.box(timber,[-3.95,deck+.81,-.50],[.22,.91,3.22]);
+  for(const zz of [-1.62,-.55,.52])boxes.box(accent,[-3.40,deck+.70,zz],[.98,.16,.95]);
+  boxes.box(timber,[.05,deck+.77,-1.55],[2.24,.12,1.03]);
+  for(const xx of [-.85,.95])for(const zz of [-1.91,-1.20])boxes.box(steel,[xx,deck+.37,zz],[.078,.74,.078]);
+  boxes.box(walls,[-2.23,deck+1.12,-2.62],[2.8,2.18,.42]);
+  for(let row=0;row<4;row++){
+    boxes.box(timberDark,[-2.23,deck+.28+row*.53,-2.37],[2.71,.055,.25]);
+    for(let i=0;i<5;i++)boxes.box(i%3===0?accent:i%3===1?slateLight:metal,[-3.35+i*.41,deck+.46+row*.53,-2.38],[.17,.27+(i%2)*.1,.18]);
   }
-  // Sloped standing-seam roof with soffit, gables, fascia and visible seam lines.
-  const eave=deck+wallH,rise=1.42,ridge=eave+rise,half=4.75,angle=Math.atan(rise/half),slope=Math.hypot(half,rise);
-  const gableShape=new THREE.Shape();gableShape.moveTo(-4.35,0);gableShape.lineTo(4.35,0);gableShape.lineTo(0,rise*.94);gableShape.closePath();
-  const gableGeo=use(resources,new THREE.ShapeGeometry(gableShape));
-  addMesh(group,'front-gable',gableGeo,walls,[0,eave,2.83]);
-  addMesh(group,'rear-gable',gableGeo,walls,[0,eave,-2.83],[0,Math.PI,0]);
-  for(const side of [-1,1]){
-    const rot=-side*angle;
-    boxes.box(slate,[side*half*.5,eave+rise*.5+.045,0],[slope+.20,.13,6.55],[0,0,rot]);
-    const normal=new THREE.Vector3(-Math.sin(rot),Math.cos(rot),0);
-    for(let i=0;i<19;i++){
-      const zz=-3.15+i*.35;
-      boxes.box(slateLight,[side*half*.5+normal.x*.095,eave+rise*.5+.045+normal.y*.095,zz],[slope+.20,.032,.038],[0,0,rot]);
-    }
-    boxes.box(steel,[side*half,eave+.01,0],[.108,.17,6.63]);
+  for(const xx of [-1.7,1.25]){
+    rods.rod(steel,[xx,roofY(xx)-.10,-.7],[xx,deck+2.58,-.7],.016);
+    const shade=use(resources,new THREE.ConeGeometry(.30,.36,8,1,true));
+    addMesh(group,'folded-paper-pendant',shade,lamp,[xx,deck+2.52,-.7],[Math.PI,0,0]);
+    const bulb=use(resources,new THREE.SphereGeometry(.095,9,6));addMesh(group,'warm-pendant-light',bulb,lamp,[xx,deck+2.38,-.7]);
   }
-  boxes.box(slateLight,[0,ridge+.09,0],[.24,.12,6.68]);
+  // External cedar screens add rhythm to the closed western side.
+  for(let i=0;i<19;i++)boxes.box(i%5===0?timberDark:timber,[-4.46,deck+1.35,-2.57+i*.285],[.10,2.5,.058]);
   // Solar installation on independent stands, frame and individually batched cells.
-  for(const xx of [-6.5,6.45]){
-    const zz=-.65,gy=options.sample(x+xx,z+zz).height-ground;
+  for(const xx of [SOLAR_X]){
+    const zz=SOLAR_Z,gy=options.sample(x+xx,z+zz).height-ground;
     for(const dz of [-.73,.73])rods.rod(metal,[xx,gy,dz+zz],[xx,gy+1.33,dz+zz],.047);
     const tilt=-.42,panelY=gy+1.42;
     boxes.box(steel,[xx,panelY,zz],[1.96,.115,1.88],[tilt,0,0]);
@@ -399,33 +406,26 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
       boxes.box(blue,[xCell,panelY+Math.cos(tilt)*.077-Math.sin(tilt)*zLocal,zz+Math.cos(tilt)*zLocal+Math.sin(tilt)*.077],[.276,.026,.263],[tilt,0,0]);
     }
   }
-  // Observatory dome atop an auxiliary octagonal rear lab.
-  const domeX=2.83,domeZ=-1.25,domeBase=eave+rise*.31;
-  const ringGeo=use(resources,new THREE.CylinderGeometry(1.04,1.10,.44,24));
-  addMesh(group,'observatory-base-ring',ringGeo,metal,[domeX,domeBase,domeZ]);
-  const domeGeo=use(resources,new THREE.SphereGeometry(1.02,24,16,0,TAU,0,Math.PI/2));
-  addMesh(group,'observatory-rotating-dome',domeGeo,slateLight,[domeX,domeBase+.22,domeZ]);
-  const domeSlot=use(resources,new THREE.SphereGeometry(1.028,10,14,Math.PI*.46,Math.PI*.10,0,Math.PI/2));
-  addMesh(group,'observatory-telescope-slit',domeSlot,rubber,[domeX,domeBase+.22,domeZ]);
-  // Weather mast/anemometer and communication dish, articulated support.
-  const mastX=-2.9,mastZ=-1.65,baseY=eave+rise*.42;
-  rods.rod(metal,[mastX,baseY,mastZ],[mastX,baseY+1.85,mastZ],.04);
-  for(const dx of [-.32,.32])rods.rod(metal,[mastX,baseY+1.60,mastZ],[mastX+dx,baseY+1.60,mastZ],.018);
-  const dishPoints=Array.from({length:11},(_,i)=>{const t=i/10;return new THREE.Vector2(Math.max(.001,t*.40),t*t*.12)});
-  const dishGeo=use(resources,new THREE.LatheGeometry(dishPoints,24));
-  const dishMat=use(resources,new THREE.MeshStandardMaterial({color:0xa8b5b8,roughness:.43,metalness:.45,transparent:true,depthWrite:true,side:THREE.DoubleSide}));
-  addMesh(group,'radio-telemetry-dish',dishGeo,dishMat,[mastX,baseY+1.11,mastZ],[.70,0,-.36]);
+  // Small original rooftop weather instrument, integrated with the folded architecture.
+  const mastX=-3.32,mastZ=-2.35,baseY=roofY(mastX)+.22;
+  rods.rod(steel,[mastX,baseY,mastZ],[mastX,baseY+1.38,mastZ],.034);
+  rods.rod(metal,[mastX-.32,baseY+1.14,mastZ],[mastX+.32,baseY+1.14,mastZ],.021);
+  const meter=use(resources,new THREE.IcosahedronGeometry(.13,0));
+  addMesh(group,'summit-weather-sensor',meter,accent,[mastX,baseY+1.39,mastZ]);
   // Actual door approach rails and stairs; exterior deck is walkable.
-  const railY=deck+1.0;
-  for(const side of [-1,1]){
-    for(const xx of [side*DECK_HALF,side*3.8,side*2.45,side*1.17]){
-      rods.rod(steel,[xx,deck,DECK_FRONT-.08],[xx,railY,DECK_FRONT-.08],.035);
+  const railY=deck+.92;
+  // Thin dark posts and two tension cables retain an open visual horizon.
+  for(const [start,end] of [
+    [[DECK_LEFT,DECK_BACK],[DECK_LEFT,DECK_FRONT]],[[DECK_RIGHT,DECK_BACK],[DECK_RIGHT,DECK_FRONT]],
+    [[DECK_LEFT,DECK_BACK],[DECK_RIGHT,DECK_BACK]],[[DECK_LEFT,DECK_FRONT],[-STAIRS_HALF,DECK_FRONT]],
+    [[STAIRS_HALF,DECK_FRONT],[DECK_RIGHT,DECK_FRONT]]
+  ]){
+    const length=Math.hypot(end[0]-start[0],end[1]-start[1]),n=Math.ceil(length/2.15);
+    for(let i=0;i<=n;i++){
+      const t=i/n,xx=start[0]+(end[0]-start[0])*t,zz=start[1]+(end[1]-start[1])*t;
+      rods.rod(steel,[xx,deck,zz],[xx,railY,zz],.032);
     }
-    rods.rod(steel,[side*STAIRS_HALF,railY,DECK_FRONT-.08],[side*DECK_HALF,railY,DECK_FRONT-.08],.045);
-    rods.rod(steel,[side*STAIRS_HALF,deck+.50,DECK_FRONT-.08],[side*DECK_HALF,deck+.50,DECK_FRONT-.08],.025);
-    for(const zz of [-2.9,-.85,1.1,3.0,4.7])rods.rod(steel,[side*DECK_HALF,deck,zz],[side*DECK_HALF,railY,zz],.038);
-    rods.rod(steel,[side*DECK_HALF,railY,-3.4],[side*DECK_HALF,railY,DECK_FRONT-.08],.045);
-    rods.rod(steel,[side*DECK_HALF,deck+.49,-3.4],[side*DECK_HALF,deck+.49,DECK_FRONT-.08],.027);
+    for(const yy of [railY,deck+.49,deck+.23]) rods.rod(steel,[start[0],yy,start[1]],[end[0],yy,end[1]],yy===railY?.035:.012);
   }
   const bottomGround=options.sample(x,z+STAIRS_END).height-ground;
   const steps=7,stepD=(STAIRS_END-DECK_FRONT)/steps;
@@ -444,23 +444,24 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
       rods.rod(steel,[side*STAIRS_HALF,y,zz],[side*STAIRS_HALF,y+.88,zz],.036);
     }
   }
-  // Benches, instrument case, vent louvers, bollard lamp and field console.
-  for(const xx of [-3.55,3.48]){
-    boxes.box(timber,[xx,deck+.46,4.0],[1.45,.13,.45]);
-    boxes.box(timberDark,[xx,deck+.77,4.21],[1.45,.43,.072]);
-    for(const dx of [-.52,.52])boxes.box(steel,[xx+dx,deck+.23,4.0],[.075,.46,.34]);
+  // Valley-facing seats on the terrace, with low silhouette and unobstructed circulation.
+  for(const zz of [-1.65,1.38]){
+    boxes.box(timber,[6.1,deck+.46,zz],[.54,.12,1.55]);
+    boxes.box(timberDark,[5.83,deck+.79,zz],[.10,.52,1.55]);
+    for(const dz of [-.52,.52])boxes.box(steel,[6.13,deck+.23,zz+dz],[.35,.45,.067]);
   }
-  for(let i=0;i<3;i++){
-    boxes.box(i===1?accent:slate,[3.6-i*.58,deck+.25,-3.15],[.50,.48,.56]);
-    boxes.box(metal,[3.6-i*.58,deck+.44,-2.84],[.35,.055,.05]);
+  // Two off-white stone planters with sculptured coral foliage.
+  for(const [xx,zz] of [[-4.7,3.8],[7.85,-3.05]]){
+    boxes.box(walls,[xx,deck+.29,zz],[.62,.58,.62]);
+    const bush=use(resources,createShrubGeometry(321));
+    const m=addMesh(group,'coral-terrace-planter',bush,use(resources,vertexMaterial()),[xx,deck+.48,zz]);m.scale.setScalar(.66);
   }
-  for(let i=0;i<8;i++)boxes.box(metal,[-4.49,deck+.8+i*.09,1.70],[.06,.048,.67]);
   // Sign and marker at deck approach; bitmap generated solely from original text.
-  boxes.box(steel,[0,deck+2.79,3.16],[3.85,.44,.085]);
-  const panel=labelTexture(resources,'AURORA / 01','OBSERVATÓRIO DE CAMPO');
+  boxes.box(steel,[-2.50,deck+2.12,2.977],[2.64,.88,.085]);
+  const panel=labelTexture(resources,'A U R O R A','REFÚGIO DO MIRANTE','#efb6a3');
   if(panel){
     const signMat=use(resources,new THREE.MeshBasicMaterial({map:panel,transparent:true,depthWrite:true,depthTest:true}));
-    addMesh(group,'aurora-field-observatory-sign',use(resources,new THREE.PlaneGeometry(3.79,.43)),signMat,[0,deck+2.79,3.207]);
+    addMesh(group,'aurora-field-observatory-sign',use(resources,new THREE.PlaneGeometry(2.58,.83)),signMat,[-2.50,deck+2.12,3.024]);
   }
   const siteSignX=-1.85,siteSignZ=7.72,signGround=options.sample(x+siteSignX,z+siteSignZ).height-ground;
   rods.rod(steel,[siteSignX,signGround,siteSignZ],[siteSignX,signGround+1.44,siteSignZ],.045);
@@ -468,22 +469,22 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   const way=labelTexture(resources,'ESTAÇÃO ↑','TRILHA ALPINA');
   if(way){const m=use(resources,new THREE.MeshBasicMaterial({map:way,transparent:true,depthWrite:true}));addMesh(group,'trail-direction-sign',use(resources,new THREE.PlaneGeometry(.89,.40)),m,[siteSignX,signGround+1.20,siteSignZ+.047]);}
   // Original small kilometer/trail marker on the path from spawn.
-  const tx=(0-x)*.51+1.50,tz=(0-z)*.51,ty=options.sample(x+tx,z+tz).height-ground;
+  const tx=7.5,tz=11.8,ty=options.sample(x+tx,z+tz).height-ground;
   rods.rod(metal,[tx,ty,tz],[tx,ty+1.05,tz],.034);
   boxes.box(accent,[tx,ty+.89,tz],[.28,.28,.045]);
   boxes.flush('habitat-batched-hardware');rods.flush('habitat-batched-structure');
-  return {group,deckY,windows:glass};
+  return {group,deckY,windows:glass,panes};
 }
 
 interface Candidate {x:number;z:number;height:number;scale:number;rotation:number;species:number;color:number;radius:number}
 const TREE_CELL=7.1,ROCK_CELL=6.2,FLOWER_CELL=3.25;
 const emptyCandidate=():Candidate=>({x:0,z:0,height:0,scale:1,rotation:0,species:0,color:0,radius:0});
 function inPreserve(x:number,z:number,hx:number,hz:number){
-  return Math.hypot(x,z)<10.0||(Math.abs(x-hx)<10.2&&Math.abs(z-hz)<10.4);
+  return Math.hypot(x-hx,z-hz)<23;
 }
 /** Deterministically sampled placement avoids water, paths, the camp and spawn. */
 export function sampleAlpineTreeCell(cx:number,cz:number,options:EarthWorldModelOptions,out:Candidate=emptyCandidate()):Candidate|null{
-  const hx=options.habitatX??14,hz=options.habitatZ??-30;
+  const hx=options.habitatX??EARTH_HABITAT_X,hz=options.habitatZ??EARTH_HABITAT_Z;
   const x=(cx+.13+.74*hash(cx,cz,11))*TREE_CELL,z=(cz+.13+.74*hash(cx,cz,21))*TREE_CELL;
   if(inPreserve(x,z,hx,hz))return null;
   const s=options.sample(x,z);
@@ -558,7 +559,7 @@ function createContactOcclusion(group:THREE.Group,resources:Disposable[],capacit
 export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorldModelHandle{
   const group=new THREE.Group();group.name='earth-alpine-valley-models';
   const resources:Disposable[]=[],software=options.softwareGl===true||(typeof window!=='undefined'&&window.innerWidth<900&&window.matchMedia?.('(pointer:coarse)').matches===true);
-  const hx=options.habitatX??14,hz=options.habitatZ??-30;
+  const hx=options.habitatX??EARTH_HABITAT_X,hz=options.habitatZ??EARTH_HABITAT_Z;
   const habitat=buildHabitat(options,hx,hz,resources);group.add(habitat.group);
   const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial());
   // Geometry detail only for the near field; silhouettes preserve distant forest
@@ -569,9 +570,9 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const decidFar=makePool(group,resources,'alpine-deciduous-distant-instanced',createDeciduousGeometry(91,true),foliageMaterial,software?220:480);
   const rock=makePool(group,resources,'terrain-granite-boulders-instanced',createAlpineBoulderGeometry(221),material,software?175:390);
   const shrub=makePool(group,resources,'terrain-alpine-shrubs-instanced',createShrubGeometry(182),foliageMaterial,software?140:320);
-  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xffdc7a),material,software?65:170);
-  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xa4a2e2),material,software?65:170);
-  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xeef2cf),material,software?65:170);
+  const flowerA=makePool(group,resources,'meadow-yellow-wildflowers-instanced',createFlowerGeometry(12,0xeec9a2),material,software?65:170);
+  const flowerB=makePool(group,resources,'meadow-lilac-wildflowers-instanced',createFlowerGeometry(29,0xd98895),material,software?65:170);
+  const flowerC=makePool(group,resources,'meadow-white-wildflowers-instanced',createFlowerGeometry(45,0xf6e4ca),material,software?65:170);
   const pools=[pineNear,pineFar,decidNear,decidFar,rock,shrub,flowerA,flowerB,flowerC];
   const occlusion=createContactOcclusion(group,resources,software?180:420);
   const shadowDummy=new THREE.Object3D(),shadowNormal=new THREE.Vector3(),worldUp=new THREE.Vector3(0,1,0);
@@ -625,13 +626,12 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     snapX=centerX;snapZ=centerZ;
     // The raised cabin/deck remains softly grounded on its graded pad.
     if(Math.hypot(hx-snapX,hz-snapZ)<farRadius+12){
-      addShadow(hx,hz+.52,DECK_HALF+1.1,(DECK_FRONT-DECK_BACK)*.5+.85,.35,1);
+      addShadow(hx+DECK_CENTER,hz+.52,DECK_HALF+1.1,(DECK_FRONT-DECK_BACK)*.5+.85,.35,1);
       for(let i=0;i<4;i++)for(let j=0;j<3;j++){
-        addShadow(hx-4.55+i*3.03,hz-2.85+j*3.47,.55,.51,.38);
+        addShadow(hx-4.8+i*4.30,hz-3.15+j*3.60,.55,.51,.38);
       }
       addShadow(hx,hz+5.8,1.3,1.25,.26,1);
-      addShadow(hx-6.5,hz-.65,1.06,.89,.25);
-      addShadow(hx+6.45,hz-.65,1.06,.89,.25);
+      addShadow(hx+SOLAR_X,hz+SOLAR_Z,1.06,.89,.25);
     }
     const treeCells=Math.ceil(farRadius/TREE_CELL)+1,tx=Math.floor(centerX/TREE_CELL),tz=Math.floor(centerZ/TREE_CELL);
     // Generate near candidates first, preventing distant cells from consuming
@@ -667,7 +667,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     const flowerCells=Math.ceil(flowerRadius/FLOWER_CELL)+1,fx=Math.floor(centerX/FLOWER_CELL),fz=Math.floor(centerZ/FLOWER_CELL);
     for(let dz=-flowerCells;dz<=flowerCells;dz++)for(let dx=-flowerCells;dx<=flowerCells;dx++){
       const cx=fx+dx,cz=fz+dz,x=(cx+.12+hash(cx,cz,93)*.76)*FLOWER_CELL,z=(cz+.12+hash(cx,cz,94)*.76)*FLOWER_CELL;
-      if(Math.hypot(x-centerX,z-centerZ)>flowerRadius||(Math.abs(x-hx)<6.2&&Math.abs(z-hz)<8.8))continue;
+      if(Math.hypot(x-centerX,z-centerZ)>flowerRadius||inPreserve(x,z,hx,hz))continue;
       const s=options.sample(x,z),r=hash(cx,cz,95);
       if(s.waterDepth>.02||s.trailWeight>.16||s.snow>.2||s.rockiness>.68||r>.58-s.forest*.25)continue;
       const idx=6+Math.floor(hash(cx,cz,96)*3),scale=.64+hash(cx,cz,98)*.64;
@@ -683,7 +683,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   }
   function walkableHeight(x:number,z:number):number|null{
     const dx=x-hx,dz=z-hz;
-    if(Math.abs(dx)<=DECK_HALF&&dz>=DECK_BACK&&dz<=DECK_FRONT)return habitat.deckY;
+    if(dx>=DECK_LEFT&&dx<=DECK_RIGHT&&dz>=DECK_BACK&&dz<=DECK_FRONT)return habitat.deckY;
     if(Math.abs(dx)<=STAIRS_HALF&&dz>DECK_FRONT&&dz<=STAIRS_END){
       const steps=7,stepD=(STAIRS_END-DECK_FRONT)/steps;
       const i=Math.min(steps-1,Math.floor((dz-DECK_FRONT)/stepD));
@@ -695,11 +695,15 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   function isBlocked(x:number,z:number){
     if(disposed)return false;
     const dx=x-hx,dz=z-hz;
-    // Walls, independently grounded solar arrays and exterior deck railings.
-    if(Math.abs(dx)<HABITAT_BODY_X+.23&&Math.abs(dz)<HABITAT_BODY_Z+.23)return true;
-    if(Math.abs(Math.abs(dx)-6.45)<1.2&&Math.abs(dz+.65)<1.17)return true;
-    if(Math.abs(Math.abs(dx)-DECK_HALF)<.14&&dz>DECK_BACK-.09&&dz<DECK_FRONT+.1)return true;
-    if(Math.abs(dz-DECK_FRONT)<.17&&Math.abs(dx)>STAIRS_HALF+.14&&Math.abs(dx)<DECK_HALF+.13)return true;
+    // Walk-through southern door, perimeter walls, actual furnishing footprints.
+    const inRect=(cx:number,cz:number,rx:number,rz:number)=>Math.abs(dx-cx)<rx&&Math.abs(dz-cz)<rz;
+    if(inRect(-HABITAT_BODY_X,0,.19,2.95)||inRect(HABITAT_BODY_X,0,.19,2.95)||inRect(0,-HABITAT_BODY_Z,4.45,.19))return true;
+    if(Math.abs(dz-HABITAT_BODY_Z)<.19&&Math.abs(dx)>STAIRS_HALF-.10&&Math.abs(dx)<HABITAT_BODY_X+.1)return true;
+    if(inRect(-3.42,-.5,.79,1.72)||inRect(.05,-1.55,1.22,.64)||inRect(-2.23,-2.62,1.5,.33))return true;
+    if(inRect(SOLAR_X,SOLAR_Z,1.16,1.17)||inRect(6.1,-1.65,.46,.87)||inRect(6.1,1.38,.46,.87))return true;
+    if((Math.abs(dx-DECK_LEFT)<.14||Math.abs(dx-DECK_RIGHT)<.14)&&dz>DECK_BACK-.09&&dz<DECK_FRONT+.1)return true;
+    if(Math.abs(dz-DECK_BACK)<.14&&dx>DECK_LEFT-.1&&dx<DECK_RIGHT+.1)return true;
+    if(Math.abs(dz-DECK_FRONT)<.17&&Math.abs(dx)>STAIRS_HALF-.06&&dx>DECK_LEFT-.13&&dx<DECK_RIGHT+.13)return true;
     for(let i=0;i<nCollider;i+=3){
       const xx=x-colliders[i],zz=z-colliders[i+1];if(xx*xx+zz*zz<colliders[i+2]**2)return true;
     }
@@ -716,9 +720,10 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     // transparent depth-tested decal between water and foreground models.
     occlusion.mesh.renderOrder=7.85;
     habitat.group.position.x=hx-walkX;habitat.group.position.z=hz-walkZ;
-    habitat.windows.emissiveIntensity=.035+(1-clamp(light))*.62;
+    habitat.windows.emissiveIntensity=.035+(1-clamp(light))*.27;
+    for(const pane of habitat.panes)pane.renderOrder=8.2;
   }
-  update(0,0);
+  update(hx+10,hz+12);
   return {group,update,isBlocked,walkableHeight,dispose(){
     if(disposed)return;disposed=true;group.removeFromParent();
     resources.forEach(r=>r.dispose());group.clear();

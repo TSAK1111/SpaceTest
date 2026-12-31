@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {EARTH_WATER_LEVEL,EARTH_WAYPOINTS,earthRiverCenter,earthRiverHalfWidth,earthRiverDistance,earthTerrainHeight,earthTrailCenter,earthWaterDepth,sampleEarthTerrain} from './earthTerrain';
+import {EARTH_WATER_LEVEL,EARTH_WAYPOINTS,EARTH_HABITAT_X,EARTH_HABITAT_Z,EARTH_SPAWN_X,EARTH_SPAWN_Z,EARTH_SUMMIT_HEIGHT,earthSummitTrailCenter,earthRiverCenter,earthRiverHalfWidth,earthRiverDistance,earthTerrainHeight,earthTrailCenter,earthWaterDepth,sampleEarthTerrain} from './earthTerrain';
 
 test('Earth terrain and all biome masks are deterministic and finite',()=>{
   for(const [x,z] of [[0,0],[14,-30],[55,-70],[-880,215],[1300,-1800]]){
@@ -27,13 +27,50 @@ test('grass and forests do not spawn underwater or in graded trail',()=>{
     const path=sampleEarthTerrain(earthTrailCenter(z),z);assert.ok(path.trailWeight>.95);assert.ok(path.grassDensity<.01);
   }
 });
-test('refuge pad is flat dry, and valley reaches dramatic mountain elevations',()=>{
-  for(let x=8;x<=20;x+=2)for(let z=-34;z<=-26;z+=2)assert.ok(Math.abs(earthTerrainHeight(x,z)-5.05)<.15);
-  assert.ok(earthTerrainHeight(0,0)>EARTH_WATER_LEVEL+1);
+test('summit habitat, deck footprint and entry spawn stay flat and dry',()=>{
+  for(let x=-5;x<=9;x+=2)for(let z=-5;z<=7;z+=2){
+    assert.ok(Math.abs(earthTerrainHeight(EARTH_HABITAT_X+x,EARTH_HABITAT_Z+z)-EARTH_SUMMIT_HEIGHT)<.20);
+    assert.equal(earthWaterDepth(EARTH_HABITAT_X+x,EARTH_HABITAT_Z+z),0);
+  }
+  assert.equal(earthTerrainHeight(EARTH_SPAWN_X,EARTH_SPAWN_Z),EARTH_SUMMIT_HEIGHT);
   let highest=0,lowest=Infinity;
-  for(let x=-450;x<=500;x+=12)for(let z=-480;z<=480;z+=12){const h=earthTerrainHeight(x,z);highest=Math.max(highest,h);lowest=Math.min(lowest,h);}
-  assert.ok(highest>170);assert.ok(lowest<0);
+  for(let x=-650;x<=760;x+=12)for(let z=-480;z<=480;z+=12){const h=earthTerrainHeight(x,z);highest=Math.max(highest,h);lowest=Math.min(lowest,h);}
+  assert.ok(highest>350);assert.ok(lowest<0);
+});
+test('the summit panorama has a clear eye-height ray to the jade lake and river',()=>{
+  const eye=EARTH_SUMMIT_HEIGHT+1.75;
+  for(const z of [-205,-175,-120,-65,0]){
+    const x=earthRiverCenter(z),dx=x-EARTH_SPAWN_X,dz=z-EARTH_SPAWN_Z,length=Math.hypot(dx,dz);
+    for(let d=1;d<length-1;d++){
+      const t=d/length,rayY=eye+(EARTH_WATER_LEVEL-eye)*t;
+      assert.ok(rayY>earthTerrainHeight(EARTH_SPAWN_X+dx*t,EARTH_SPAWN_Z+dz*t),`blocked at ${z} / ${d}`);
+    }
+  }
+});
+test('winding summit footpath descends continuously without impassable steps',()=>{
+  let prev={x:-205,z:earthSummitTrailCenter(-205),h:earthTerrainHeight(-205,earthSummitTrailCenter(-205))};
+  for(let x=-204;x<=earthTrailCenter(-120);x++){
+    const z=earthSummitTrailCenter(x),h=earthTerrainHeight(x,z);
+    assert.ok(Math.abs(h-prev.h)/Math.hypot(x-prev.x,z-prev.z)<1.05);
+    assert.ok(sampleEarthTerrain(x,z).trailWeight>.90);
+    prev={x,z,h};
+  }
+  assert.ok(prev.h<12);
 });
 test('all recommended Earth landmarks are on traversable dry land',()=>{
   for(const p of EARTH_WAYPOINTS)assert.equal(earthWaterDepth(p.x,p.z),0,p.label);
+});
+test('cabin approach is cream trail mask and meadow never grows through deck or stairs',()=>{
+  for(const [x,z] of [[-205,-108],[-210,-109.4],[-215,-112.75]]){
+    const sample=sampleEarthTerrain(x,z);
+    assert.ok(sample.trailWeight>.95);
+    assert.ok(sample.grassDensity<.01);
+    assert.ok(sample.height>180);
+  }
+  for(let x=-220;x<=-207;x++)for(let z=-123;z<=-116;z++){
+    assert.equal(sampleEarthTerrain(x,z).grassDensity,0);
+  }
+  for(const [x,z] of [[-201,-103],[-218,-109],[-224,-124]]){
+    assert.ok(sampleEarthTerrain(x,z).grassDensity>.4);
+  }
 });

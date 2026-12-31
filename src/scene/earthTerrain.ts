@@ -15,10 +15,11 @@ export interface EarthTerrainSample {
   grassDensity: number;
 }
 export const EARTH_WATER_LEVEL = 0.8;
-export const EARTH_HABITAT_X = 14;
-export const EARTH_HABITAT_Z = -30;
-export const EARTH_SPAWN_X = 0;
-export const EARTH_SPAWN_Z = 0;
+export const EARTH_HABITAT_X = -215;
+export const EARTH_HABITAT_Z = -120;
+export const EARTH_SPAWN_X = -205;
+export const EARTH_SPAWN_Z = -108;
+export const EARTH_SUMMIT_HEIGHT = 184;
 
 const clamp01 = (t:number) => Math.max(0,Math.min(1,t));
 const smooth = (a:number,b:number,v:number) => { const t=clamp01((v-a)/(b-a));return t*t*(3-2*t); };
@@ -48,41 +49,88 @@ export function earthRiverHalfWidth(z:number):number {
 export function earthRiverDistance(x:number,z:number):number {
   return Math.abs(x-earthRiverCenter(z))-earthRiverHalfWidth(z);
 }
-/** Path follows the western bank, connecting spawn, refuge and lake shore. */
+/** Valley footpath follows the western bank, joining the summit switchback. */
 export function earthTrailCenter(z:number):number {
-  const connector = 25*Math.exp(-Math.pow((z+2)/41,2));
-  return earthRiverCenter(z)-earthRiverHalfWidth(z)-20-connector+1.8*Math.sin(z*.045);
+  return earthRiverCenter(z)-earthRiverHalfWidth(z)-20+1.8*Math.sin(z*.045);
 }
-/** A short graded spur joins the main trail to the refuge entrance. */
-function campSpurCenter(z:number):number{
-  return mix(earthTrailCenter(z),14,1-smooth(-30,-8,z));
+const SUMMIT_TRAIL_START=-205;
+const SUMMIT_TRAIL_END=earthTrailCenter(-120);
+/** The descending footpath is wound across the broad eastern face. */
+export function earthSummitTrailCenter(x:number):number {
+  const t=clamp01((x-SUMMIT_TRAIL_START)/(SUMMIT_TRAIL_END-SUMMIT_TRAIL_START));
+  return EARTH_HABITAT_Z+37*Math.sin(t*Math.PI*3)*Math.sin(t*Math.PI);
+}
+function summitTrailWeight(x:number,z:number):number {
+  if(x<SUMMIT_TRAIL_START-7||x>SUMMIT_TRAIL_END+7)return 0;
+  const center=earthSummitTrailCenter(x);
+  const slope=(earthSummitTrailCenter(x+.5)-earthSummitTrailCenter(x-.5));
+  const d=Math.abs(z-center)/Math.sqrt(1+slope*slope);
+  return (1-smooth(1.5,4.0,d))*smooth(SUMMIT_TRAIL_START-7,SUMMIT_TRAIL_START,x)*(1-smooth(SUMMIT_TRAIL_END,SUMMIT_TRAIL_END+7,x));
+}
+function segmentDistance(x:number,z:number,ax:number,az:number,bx:number,bz:number):number{
+  const dx=bx-ax,dz=bz-az,t=clamp01(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz));
+  return Math.hypot(x-ax-dx*t,z-az-dz*t);
+}
+/** Cream walking approach leading from the panorama spawn to the real stairs. */
+function cabinApproachWeight(x:number,z:number):number{
+  const d=Math.min(
+    segmentDistance(x,z,EARTH_SPAWN_X,EARTH_SPAWN_Z,-210,-109.4),
+    segmentDistance(x,z,-210,-109.4,-215,-112.75)
+  );
+  return 1-smooth(1.20,2.45,d);
+}
+function valleyTrailWeight(x:number,z:number):number{
+  return 1-smooth(1.2,3.1,Math.abs(x-earthTrailCenter(z)));
 }
 function earthTrailWeight(x:number,z:number,riverDistance:number):number{
   if(riverDistance<=3)return 0;
-  const primary=1-smooth(1.0,2.7,Math.abs(x-earthTrailCenter(z)));
-  const spur=(1-smooth(1.0,2.5,Math.abs(x-campSpurCenter(z))))*smooth(-35,-29,z)*(1-smooth(-9,-4,z));
-  return Math.max(primary,spur);
+  return Math.max(valleyTrailWeight(x,z),summitTrailWeight(x,z),cabinApproachWeight(x,z));
 }
+/** Flat shelter/deck area, then softly feathered mountain shoulder. */
 function habitatWeight(x:number,z:number):number {
-  const dx=(x-EARTH_HABITAT_X)/9.8,dz=(z-EARTH_HABITAT_Z)/8.2;
-  return 1-smooth(.86,1.7,Math.hypot(dx,dz));
+  const dx=(x-EARTH_HABITAT_X)/15,dz=(z-EARTH_HABITAT_Z)/13;
+  return 1-smooth(.92,1.40,Math.hypot(dx,dz));
 }
+function summitGrade(x:number):number {
+  const t=clamp01((x-SUMMIT_TRAIL_START)/(SUMMIT_TRAIL_END-SUMMIT_TRAIL_START));
+  const eased=t*.88+t*t*(3-2*t)*.12;
+  return mix(EARTH_SUMMIT_HEIGHT,5.3,eased);
+}
+// Hand-placed mountain silhouettes from broad, asymmetric triangular ridges.
+// The distant ranges rise beyond the gentle watercourse, not in the vista.
+const PEAKS=[
+  [245,-275,141,170,310],[322,-65,155,142,373],[361,146,156,181,335],
+  [515,-395,235,190,455],[590,28,204,252,430],[695,345,273,265,395],
+  [-385,-335,197,240,322],[-455,120,225,215,377],[-570,-160,260,240,405],
+] as const;
 function valleyBase(x:number,z:number):number {
-  const localCenter=earthRiverCenter(z);
-  const side=x-localCenter;
-  const lateral=Math.abs(side);
-  const valley=3.8+noise(x*.015,z*.015,391)*2.1+fbm(x*.042,z*.042,623,2)*1.3;
-  // Two asymmetric chains of ridges: broad uplift, intersecting diagonal spurs,
-  // finer ridged fractal peaks, with a valley opening along the river corridor.
-  const shoulder=smooth(63,210,lateral);
+  const localCenter=earthRiverCenter(z), side=x-localCenter,lateral=Math.abs(side);
+  const valley=4.15+noise(x*.015,z*.015,391)*1.65+fbm(x*.042,z*.042,623,2)*.95;
+  const shoulder=smooth(55,210,lateral);
   const broad=fbm(x*.0027 + z*.0012,z*.0038,853,3);
   const spur=1-Math.abs(fbm(x*.0064-z*.0024,z*.0068+x*.0014,1729,3)*2-1);
   const crest=Math.pow(Math.max(0,spur),2.4);
-  const chain=side<0 ? 1.10 : .92;
-  // Mountains reach 120–240m with a snowline; valley flanks are gentler.
-  const mountain=shoulder*chain*(52 + broad*112 + crest*108);
-  const escarpment=smooth(100,250,lateral)*noise(x*.024,z*.024,1129)*11;
-  return valley+mountain+escarpment;
+  const chain=side<0 ? 1.03 : .92;
+  const mountain=shoulder*chain*(45 + broad*87 + crest*92);
+  const escarpment=smooth(90,250,lateral)*noise(x*.024,z*.024,1129)*8;
+  let h=valley+mountain+escarpment;
+  for(const [cx,cz,sx,sz,height] of PEAKS){
+    const px=(x-cx)/sx,pz=(z-cz)/sz;
+    // Diamond-folded faces; a slight angular second ridge prevents cones.
+    const d=Math.abs(px+.23*pz)+Math.abs(pz-.18*px)*.84;
+    const ridge=Math.max(0,1-d*.82);
+    if(ridge>0)h=Math.max(h,valley+height*ridge+6*noise(x*.039,z*.039,1221));
+  }
+  // Sculpt a continuous eastern descent from the summit. The flatter
+  // valley is exposed from the lip; adjacent cliffs curve out of the vista.
+  if(x< SUMMIT_TRAIL_END+24 && x>EARTH_HABITAT_X-55){
+    const corridor=(1-smooth(57,122,Math.abs(z-EARTH_HABITAT_Z)))*
+      smooth(EARTH_HABITAT_X-55,EARTH_HABITAT_X-23,x)*
+      (1-smooth(SUMMIT_TRAIL_END-8,SUMMIT_TRAIL_END+24,x));
+    const slope=summitGrade(x)+noise(x*.051,z*.051,893)*2.1*(1-habitatWeight(x,z));
+    h=mix(h,slope,corridor);
+  }
+  return h;
 }
 /** Continuous bank cross-section, exact shoreline at distance==0. */
 function rawHeight(x:number,z:number,riverDistance:number,halfWidth:number):number {
@@ -96,17 +144,19 @@ function rawHeight(x:number,z:number,riverDistance:number,halfWidth:number):numb
 function computeHeight(x:number,z:number,rd:number,halfWidth:number,trail:number):number{
   let h=rawHeight(x,z,rd,halfWidth);
   if(rd>3 && trail>0.01){
-    const main=earthTrailCenter(z),spur=campSpurCenter(z);
-    const trailX=(z>-35&&z<-4&&Math.abs(x-spur)<Math.abs(x-main))?spur:main;
-    const trailRd=earthRiverDistance(trailX,z);
-    // A graded path sharing the same elevation field, not a flattened plane.
-    const grade=rawHeight(trailX,z,trailRd,halfWidth);
-    h=mix(h,grade,trail*.78);
+    const summit=summitTrailWeight(x,z);
+    if(summit>.001) h=mix(h,summitGrade(x),summit*.78);
+    else if(valleyTrailWeight(x,z)>.001) {
+      const main=earthTrailCenter(z);
+      const trailRd=earthRiverDistance(main,z);
+      h=mix(h,rawHeight(main,z,trailRd,halfWidth),valleyTrailWeight(x,z)*.78);
+    }
   }
-  if(rd>3){
-    h=mix(h,5.05,habitatWeight(x,z));
-    const spawnDist=Math.hypot(x,z);
-    h=mix(h,5.0,1-smooth(4.0,12.0,spawnDist));
+  if(rd>3) {
+    h=mix(h,EARTH_SUMMIT_HEIGHT,habitatWeight(x,z));
+    h=mix(h,summitGrade(x),summitTrailWeight(x,z));
+    // A tiny approach pad at the player spawn, ending directly at the vista.
+    h=mix(h,EARTH_SUMMIT_HEIGHT,1-smooth(.75,2.0,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z)));
   }
   return h;
 }
@@ -127,13 +177,21 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
   const width=earthRiverHalfWidth(z),rd=Math.abs(x-earthRiverCenter(z))-width;
   const trail=earthTrailWeight(x,z,rd);
   const height=computeHeight(x,z,rd,width,trail);
-  const snow=smooth(132,182,height + (noise(x*.014,z*.014,8801)-.5)*24);
-  const rockiness=smooth(42,125,height)*(.43+noise(x*.036,z*.036,3361)*.57);
+  const snow=smooth(255,350,height + (noise(x*.014,z*.014,8801)-.5)*24);
+  const rockiness=smooth(52,155,height)*(.43+noise(x*.036,z*.036,3361)*.57);
   const soilWet=smooth(0,16,rd);
   const grove=fbm(x*.023,z*.023,2821,3);
-  const baseMask=1-habitatWeight(x,z);
-  const forest=clamp01(smooth(.42,.68,grove)*soilWet*(1-snow)*(1-rockiness*.72)*(1-trail)*baseMask);
-  const grassDensity=clamp01(smooth(2.6,13,rd)*(1-trail)*(1-snow)*(1-rockiness*.84)*baseMask*(.48+noise(x*.11,z*.11,871)*.52));
+  const baseMask=smooth(25,48,Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z));
+  const forest=clamp01(smooth(.42,.68,grove)*soilWet*(1-snow)*(1-rockiness*.82)*(1-trail)*baseMask);
+  // Exclude exact deck/stairs rather than a large circular empty patch.
+  const deckDistance=Math.hypot(Math.max(-220.3-x,0,x+206.2),Math.max(-123.8-z,0,z+115.2));
+  const stairDistance=Math.hypot(Math.max(-217.05-x,0,x+212.95),Math.max(-116-z,0,z+112.1));
+  const builtMask=smooth(.35,1.65,Math.min(deckDistance,stairDistance));
+  const spawnMask=smooth(1.4,2.9,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z));
+  const grassMask=builtMask*spawnMask;
+  const baseGrass=smooth(2.6,13,rd)*(1-trail)*(1-snow)*(1-rockiness*.66)*grassMask*(.48+noise(x*.11,z*.11,871)*.52);
+  const summitPatch=(1-smooth(23,47,Math.hypot(x-EARTH_HABITAT_X,z-EARTH_HABITAT_Z)))*(.42+.30*noise(x*.18,z*.18,8393));
+  const grassDensity=clamp01(Math.max(baseGrass,summitPatch*grassMask*(1-trail)));
   const value=out ?? {} as EarthTerrainSample;
   value.height=height;value.waterLevel=EARTH_WATER_LEVEL;
   value.waterDepth=rd<0 ? Math.max(0,EARTH_WATER_LEVEL-height) : 0;
@@ -143,8 +201,9 @@ export function sampleEarthTerrain(x:number,z:number,out?:EarthTerrainSample):Ea
 const grassSample={} as EarthTerrainSample;
 export function earthGrassDensity(x:number,z:number):number { return sampleEarthTerrain(x,z,grassSample).grassDensity; }
 export const EARTH_WAYPOINTS = [
-  {id:'camp',label:'Refúgio alpino',x:14,z:-21},
-  {id:'river',label:'Mirante do rio',x:earthRiverCenter(-65)-earthRiverHalfWidth(-65)-8,z:-65},
-  {id:'lake',label:'Margem do lago',x:earthRiverCenter(-205)-earthRiverHalfWidth(-205)-7,z:-205},
-  {id:'highland',label:'Trilha das encostas',x:-92,z:-110}
+  {id:'camp',label:'Refúgio da serra',x:EARTH_HABITAT_X+4,z:EARTH_HABITAT_Z+11},
+  {id:'vista',label:'Mirante do horizonte',x:-191,z:-118},
+  {id:'highland',label:'Trilha das encostas',x:-112,z:earthSummitTrailCenter(-112)},
+  {id:'river',label:'Margem do rio',x:earthRiverCenter(-65)-earthRiverHalfWidth(-65)-8,z:-65},
+  {id:'lake',label:'Lago de jade',x:earthRiverCenter(-205)-earthRiverHalfWidth(-205)-7,z:-205},
 ] as const;

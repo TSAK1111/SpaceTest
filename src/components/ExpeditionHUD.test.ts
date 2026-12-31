@@ -56,3 +56,17 @@ test('ref-backed telemetry renders honest empty spans and optional controls appe
   assert.match(html, />Dia<\/button>/);
   assert.doesNotMatch(render(), /Modo foto|Ocultar interface/);
 });
+
+test('field journal keeps secondary readouts accessible but initially collapsed', () => {
+  const html = render({
+    waypoint:{name:'Cume alpino',description:'Observe a paisagem do cume.',count:3,total:4},
+    telemetryRefs:{stats:createRef<HTMLSpanElement>(),phase:createRef<HTMLSpanElement>(),stamina:createRef<HTMLSpanElement>()}
+  });
+  assert.match(html, /Cume alpino/);
+  assert.match(html, /<details class="expedition-hud__field-details"><summary>/);
+  assert.match(html, /Dados de campo/);
+  assert.match(html, /Observe a paisagem do cume/);
+  assert.match(html, /Altura local, velocidade e percurso/);
+  assert.match(html, /Estado da caminhada/);
+  assert.match(html, /<svg class="expedition-hud__field-mark"/);
+});

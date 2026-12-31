@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import { SurfaceWorldProfile } from './surfaceProfiles';
 import { getExplorationMode } from './surfaceTraversal';
 import { createSurfaceAmbience, surfaceStormPulse } from './surfaceAmbience';
-import { EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, type EarthTerrainSample } from './earthTerrain';
+import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, type EarthTerrainSample } from './earthTerrain';
 import { createEarthWorldModels } from './EarthWorldModels';
 import { createEarthAtmosphereFX } from './EarthAtmosphereFX';
 
@@ -491,7 +491,7 @@ export function createRealSurfaceHorizon(
   let earthWaterIndex: THREE.BufferAttribute | null = null;
   const earthSample = {} as EarthTerrainSample;
   const waterSky = new THREE.Color();
-  const waterDayColor = new THREE.Color(0.38,0.64,0.85);
+  const waterDayColor = new THREE.Color(0.34,0.70,0.65);
   const reducedMotion = typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const stormState = { strength:0, bearing:0 };
   const stormHeading = new THREE.Vector2(1,0);
@@ -588,20 +588,27 @@ export function createRealSurfaceHorizon(
           pos.setXYZ(idx,lx,field.height,lz);
           const moisture=THREE.MathUtils.smoothstep(field.riverDistance,0,20);
           const detail=smoothNoise(wx*.038,wz*.038,117);
-          // Reflectance palettes: young meadow, damp moss, gravel shore,
-          // granite ribs, snow and graded mountain trail.
-          let r=THREE.MathUtils.lerp(.105,.19,detail),g=THREE.MathUtils.lerp(.24,.36,detail),b=THREE.MathUtils.lerp(.035,.082,detail);
-          const wood=field.forest*.55;
-          r=THREE.MathUtils.lerp(r,.06,wood);g=THREE.MathUtils.lerp(g,.14,wood);b=THREE.MathUtils.lerp(b,.045,wood);
-          const shore=1-moisture;
-          r=THREE.MathUtils.lerp(r,.30,shore);g=THREE.MathUtils.lerp(g,.255,shore);b=THREE.MathUtils.lerp(b,.155,shore);
+          // Original watercolor pigments: cool jade valleys, warm rose
+          // mountain masses and cream ridgelines. Blends follow terrain forms
+          // rather than monochrome post-process tint.
+          const mountain=THREE.MathUtils.smoothstep(field.height,24,118);
+          const high=THREE.MathUtils.smoothstep(field.height,160,330);
           const rock=field.rockiness;
-          r=THREE.MathUtils.lerp(r,.31,rock);g=THREE.MathUtils.lerp(g,.33,rock);b=THREE.MathUtils.lerp(b,.315,rock);
-          r=THREE.MathUtils.lerp(r,.72,field.snow);g=THREE.MathUtils.lerp(g,.78,field.snow);b=THREE.MathUtils.lerp(b,.84,field.snow);
           const trail=field.trailWeight;
-          r=THREE.MathUtils.lerp(r,.30,trail);g=THREE.MathUtils.lerp(g,.235,trail);b=THREE.MathUtils.lerp(b,.145,trail);
-          const wet=THREE.MathUtils.clamp(field.waterDepth*.24,0,.6);
-          col.setXYZ(idx,r*(1-wet),g*(1-wet),b*(1-wet*.72));
+          const pigment=THREE.MathUtils.smoothstep(detail,.15,.83);
+          let r=THREE.MathUtils.lerp(.40,.61,pigment),g=THREE.MathUtils.lerp(.65,.76,pigment),b=THREE.MathUtils.lerp(.54,.62,pigment);
+          const wood=field.forest*.52;
+          r=THREE.MathUtils.lerp(r,.13,wood);g=THREE.MathUtils.lerp(g,.37,wood);b=THREE.MathUtils.lerp(b,.35,wood);
+          const shore=(1-moisture)*.72;
+          r=THREE.MathUtils.lerp(r,.89,shore);g=THREE.MathUtils.lerp(g,.81,shore);b=THREE.MathUtils.lerp(b,.66,shore);
+          const roseR=THREE.MathUtils.lerp(.74,.91,pigment),roseG=THREE.MathUtils.lerp(.39,.59,pigment),roseB=THREE.MathUtils.lerp(.45,.57,pigment);
+          r=THREE.MathUtils.lerp(r,roseR,mountain);g=THREE.MathUtils.lerp(g,roseG,mountain);b=THREE.MathUtils.lerp(b,roseB,mountain);
+          r=THREE.MathUtils.lerp(r,.94,high*.68);g=THREE.MathUtils.lerp(g,.71,high*.68);b=THREE.MathUtils.lerp(b,.61,high*.68);
+          r=THREE.MathUtils.lerp(r,.98,field.snow*.72);g=THREE.MathUtils.lerp(g,.88,field.snow*.72);b=THREE.MathUtils.lerp(b,.75,field.snow*.72);
+          const pathR=THREE.MathUtils.lerp(.84,.97,mountain),pathG=THREE.MathUtils.lerp(.78,.83,mountain),pathB=THREE.MathUtils.lerp(.63,.71,mountain);
+          r=THREE.MathUtils.lerp(r,pathR,trail*.96);g=THREE.MathUtils.lerp(g,pathG,trail*.96);b=THREE.MathUtils.lerp(b,pathB,trail*.96);
+          const wet=THREE.MathUtils.clamp(field.waterDepth*.24,0,.7);
+          col.setXYZ(idx,THREE.MathUtils.lerp(r,.19,wet),THREE.MathUtils.lerp(g,.50,wet),THREE.MathUtils.lerp(b,.48,wet));
           biome.setXYZW(idx,field.grassDensity,rock,field.snow,trail);
           idx++;
           continue;
@@ -1205,29 +1212,40 @@ export function createRealSurfaceHorizon(
           vec3 col = vColor * detail * diffuse + uAmbientTint * (0.45 + (1.0 - uLightFactor) * 0.65);
 
           if (uEarth > 0.5) {
-            // Filtered world-space micro-detail: grass clippings, worn trail
-            // gravel and diagonally layered granite strata. No screen shimmer.
-            float coarse=noise(wuv*.17);
-            float foliage=noise(wuv*2.8+17.1)*.70+noise(wuv*5.9-5.3)*.30;
-            float detailWeight=1.0-smoothstep(.12,.55,footprint);
-            float mottling=mix(.83,1.18,coarse);
-            mottling*=1.0 + (foliage-.5)*.35*detailWeight*(vBiome.x+.4*vBiome.w);
-            float strata=sin(vLocalPos.y*.54+wuv.x*.048+wuv.y*.038+coarse*3.0);
-            mottling*=1.0 + strata*.105*vBiome.y;
-            float gravel=smoothstep(.68,.9,foliage)*vBiome.w*detailWeight;
-            vec3 albedo=vColor*mottling+vec3(.16,.15,.12)*gravel*.17;
-            // Directional sunlight and ambient skylight make steep ridges,
-            // dales and shadow-facing mountains visibly distinct.
-            float shade=.32 + .80*ndl*mix(.65,1.0,uCloudShadow);
-            col=albedo*shade*uLightFactor*uEarthSunColor+uAmbientTint*(.18+.22*(1.0-ndl));
-            col+=vec3(.05,.07,.10)*vBiome.z*(1.0-ndl)*uLightFactor;
-            // Dark-adapted diffuse moonlight: a small cool illumination floor
-            // plus angled fill retains the contours of trails, banks and snow
-            // without producing a daytime-looking scene or a second sun disk.
+            // Wash pigments with soft granulation and broad planar faces,
+            // not realistic PBR dirt. Derivatives expose folded geometric
+            // ridges at distance while keeping the nearby trail continuous.
+            float coarse=noise(wuv*.032+19.0);
+            float wash=noise(wuv*.009+vLocalPos.y*.013)*.68+coarse*.32;
+            float paper=noise(wuv*.83+8.3);
+            float detailWeight=1.0-smoothstep(.12,.75,footprint);
+            float granulation=(paper-.5)*.072*detailWeight;
+            vec3 face=normalize(cross(dFdx(vLocalPos),dFdy(vLocalPos)));
+            if(dot(face,n)<0.0)face=-face;
+            vec3 artN=normalize(mix(n,face,.64*vBiome.y));
+            vec3 painterLight=normalize(vec3(-.77,.49,-.40));
+            float faceShade=clamp(dot(artN,painterLight)*.5+.5,0.0,1.0);
+            float facet=smoothstep(.24,.52,faceShade)*.18+smoothstep(.63,.78,faceShade)*.13;
+            float inkShade=clamp(.13+.65*faceShade+facet,0.0,1.0);
+            float rock=vBiome.y;
+            vec3 paperAlbedo=vColor*(.91+wash*.155+granulation);
+            vec3 shadowPigment=mix(vec3(.21,.36,.39),vec3(.31,.16,.31),smoothstep(25.0,125.0,vLocalPos.y));
+            vec3 pigment=mix(shadowPigment,paperAlbedo,.29+.71*inkShade);
+            pigment=mix(pigment,paperAlbedo*.98,vBiome.w*.86);
+            // Quiet irregular brush/streak boundaries in steep faces.
+            float strata=noise(vec2(wuv.x*.021+wuv.y*.009,vLocalPos.y*.085));
+            float washedEdge=smoothstep(.40,.49,strata)*(1.0-smoothstep(.49,.57,strata));
+            pigment=mix(pigment,pigment*vec3(.88,.78,.84),washedEdge*rock*.14);
+            float gravel=smoothstep(.65,.87,paper)*vBiome.w*detailWeight;
+            pigment+=vec3(.052,.045,.031)*gravel;
+            float sunTint=mix(.78,1.0,smoothstep(.05,.98,uLightFactor));
+            col=pigment*sunTint*mix(vec3(1.0),uEarthSunColor,.30)+vec3(.045,.027,.018)*(1.0-inkShade);
+            col=mix(col,vec3(.43,.27,.43),clamp((1.0-uLightFactor)*.20,0.0,.16));
+            // Moonlit ink-and-lavender, retaining enough contrast to navigate.
             vec3 moonDir=normalize(vec3(-sDir.x*.5+.28,.64,-sDir.z*.5-.36));
-            float moonFacing=max(0.0,dot(n,moonDir));
-            vec3 nightCol=albedo*vec3(.28,.40,.54)*(.61+.39*moonFacing);
-            nightCol+=vec3(.014,.022,.037)*(.70+.30*coarse);
+            float moonFacing=max(0.0,dot(artN,moonDir));
+            vec3 nightCol=pigment*vec3(.21,.27,.42)*(.64+.36*moonFacing);
+            nightCol+=vec3(.016,.023,.048)*(.70+.30*coarse);
             col=mix(col,nightCol,uEarthNight);
           }
           if (uIsIce > 0.5) {
@@ -1252,7 +1270,22 @@ export function createRealSurfaceHorizon(
           float dist = length(vLocalPos.xz);
           float fog = mix(smoothstep(95.0,580.0,dist),smoothstep(150.0,1250.0,dist),uEarth) * clamp(uFogStrength,0.02,0.98);
           // Fade far edge smoothly on airless worlds too so terrain ends organically
-          col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
+          if(uEarth>.5){
+            // Airborne cream pigment gathers in the valley; distinct rose and
+            // lilac mountain silhouettes remain visible through layered washes.
+            float rangeMist=smoothstep(120.0,1260.0,dist)*.62;
+            float valleyMist=(1.0-smoothstep(25.0,125.0,vLocalPos.y))*smoothstep(125.0,430.0,dist)*.22;
+            float aerial=1.0-(1.0-rangeMist)*(1.0-valleyMist);
+            float ridgeLayer=smoothstep(90.0,250.0,vLocalPos.y);
+            float dusty=smoothstep(300.0,900.0,dist)*ridgeLayer*(1.0-uEarthNight);
+            col=mix(col,vec3(.57,.45,.62),dusty*.48);
+            vec3 creamMist=mix(vec3(.88,.79,.69),uFogColor,.34);
+            vec3 lilacMist=mix(vec3(.70,.64,.74),uFogColor,.25);
+            vec3 mist=mix(mix(creamMist,lilacMist,ridgeLayer*.77),uFogColor,uEarthNight);
+            col=mix(col,mist,clamp(aerial,0.0,.94));
+          } else {
+            col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
+          }
 
           gl_FragColor = vec4(col, 1.0);
         }
@@ -1339,18 +1372,20 @@ export function createRealSurfaceHorizon(
             float facing=abs(dot(n,viewDir));
             float fresnel=.07+.86*pow(1.0-clamp(facing,0.0,1.0),4.5);
             float depthMix=smoothstep(.12,4.0,vWaterDepth);
-            vec3 shallow=vec3(.10,.38,.27);
-            vec3 deep=vec3(.024,.22,.24);
-            vec3 transmission=mix(shallow,deep,depthMix)*(.18+.82*uDay);
+            vec3 shallow=vec3(.43,.86,.72);
+            vec3 deep=vec3(.12,.54,.52);
+            vec3 transmission=mix(shallow,deep,depthMix)*(.23+.77*uDay);
             float horizonLight=clamp(1.0-facing,0.0,1.0);
-            vec3 reflection=uSky*(.72+.16*ripple1)+uFogColor*horizonLight*.12;
+            vec3 reflection=mix(uSky,vec3(.66,.87,.76),uDay*.58)*(.78+.11*ripple1)+uFogColor*horizonLight*.07;
+            float brush=sin(world.x*.21+world.y*2.5-uTime*.62+ripple1*.7);
+            float glint=smoothstep(.86,.99,brush)*(1.0-smoothstep(.2,1.25,footprint));
             vec3 col=mix(transmission,reflection,fresnel);
             float spec=pow(max(0.0,dot(reflect(-normalize(uSunDir),n),viewDir)),72.0);
-            col+=vec3(1.0,.84,.53)*spec*.44*uDay;
+            col+=vec3(.96,.94,.74)*(spec*.24+glint*.06)*uDay;
             float bankFoam=(1.0-smoothstep(.018,.26,vWaterDepth))*(.55+.45*sin(world.x*1.6+world.y*.34-uTime*.9));
-            col=mix(col,vec3(.63,.73,.64)*(.34+.66*uDay),bankFoam*.42);
+            col=mix(col,vec3(.93,.95,.79)*(.30+.70*uDay),bankFoam*.42);
             float dist=length(walker);
-            col=mix(col,uFogColor,smoothstep(120.0,1200.0,dist)*.78);
+            col=mix(col,uFogColor,smoothstep(120.0,1200.0,dist)*.54);
             gl_FragColor=vec4(col,clamp(.73+depthMix*.20+fresnel*.12,0.72,.97));
           }
         `,transparent:true,depthTest:true,depthWrite:true,side:THREE.DoubleSide,fog:false
@@ -1359,7 +1394,7 @@ export function createRealSurfaceHorizon(
       earthWaterMesh.name='earth-alpine-river-lake';
       earthWaterMesh.renderOrder=7.5;earthWaterMesh.frustumCulled=false;
       group.add(earthWaterMesh);disposables.push(waterGeo,waterMat);
-      earthModels=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:options.softwareGl,habitatX:LANDER_X,habitatZ:LANDER_Z});
+      earthModels=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:options.softwareGl,habitatX:EARTH_HABITAT_X,habitatZ:EARTH_HABITAT_Z});
       // Local models must share the post-sky depth pass.
       earthModels.group.traverse(obj=>{
         if((obj as THREE.Mesh).isMesh){
@@ -1804,8 +1839,8 @@ export function createRealSurfaceHorizon(
       }
 
       surfaceAmbience?.update(elapsed,walkX,walkZ,groundY,Math.min(1,dayF+duskF*.54+.15));
-      const dxL = LANDER_X - walkX;
-      const dzL = LANDER_Z - walkZ;
+      const dxL = (currentProfile.id==='earth'?EARTH_HABITAT_X:LANDER_X) - walkX;
+      const dzL = (currentProfile.id==='earth'?EARTH_HABITAT_Z:LANDER_Z) - walkZ;
       const landmarkDistM = Math.hypot(dxL, dzL);
       const landmarkBearingRad = Math.atan2(dxL, -dzL);
       const phaseLabel: 'Dia' | 'Crepúsculo' | 'Noite' =

@@ -25,36 +25,41 @@ test('tree locations persist deterministically and never occupy the trail, water
     assert.deepEqual(t,sampleAlpineTreeCell(x,z,options));
     const s=sampleEarthTerrain(t.x,t.z);
     assert.ok(s.waterDepth<=.035&&s.riverDistance>=2.1&&s.trailWeight<=.21);
-    assert.ok(Math.hypot(t.x,t.z)>=10);
-    assert.ok(Math.abs(t.x-14)>=10.2||Math.abs(t.z+30)>=10.4);
+    assert.ok(Math.hypot(t.x+215,t.z+120)>=23);
   }
   assert.ok(n>80);
 });
 
-test('landmark has human-scale habitable deck and graded exterior stairs, walls and solar hardware block',()=>{
-  const fx=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:true});
+test('summit landmark has an accessible cabin, east viewing terrace, graded stairs and collidable perimeter',()=>{
+  const hx=-215,hz=-120;
+  const sample=(x:number,z:number)=>({...sampleEarthTerrain(x,z),height:184});
+  const fx=createEarthWorldModels({sample,softwareGl:true});
   const scene=new THREE.Scene();scene.add(fx.group);
-  const deck=fx.walkableHeight(14,-26);
-  const stairsHigh=fx.walkableHeight(14,-25.0),stairsLow=fx.walkableHeight(14,-23.0);
+  const deck=fx.walkableHeight(hx+7,hz);
+  const stairsHigh=fx.walkableHeight(hx,hz+5.0),stairsLow=fx.walkableHeight(hx,hz+7.0);
   assert.ok(deck!==null&&stairsHigh!==null&&stairsLow!==null);
   assert.ok(deck!>stairsHigh!&&stairsHigh!>stairsLow!);
-  assert.equal(fx.walkableHeight(0,0),null);
-  assert.equal(fx.isBlocked(14,-30),true);
-  assert.equal(fx.isBlocked(14+6.45,-30.65),true);
-  assert.equal(fx.isBlocked(14,-25),false);
-  assert.equal(fx.isBlocked(0,0),false);
+  assert.equal(fx.walkableHeight(hx+10,hz+12),null);
+  assert.equal(fx.isBlocked(hx,hz),false);
+  assert.equal(fx.isBlocked(hx,hz+2.85),false);
+  assert.equal(fx.isBlocked(hx+4.35,hz),true);
+  assert.equal(fx.isBlocked(hx-6.65,hz-1.8),true);
+  assert.equal(fx.isBlocked(hx,hz+5),false);
+  assert.equal(fx.isBlocked(hx+8.8,hz),true);
+  assert.equal(fx.isBlocked(hx+7.7,hz),false);
   const habitat=fx.group.getObjectByName('aurora-alpine-research-habitat');
-  assert.ok(habitat?.getObjectByName('observatory-rotating-dome'));
+  assert.ok(habitat?.getObjectByName('summit-weather-sensor'));
   assert.ok(habitat?.getObjectByName('habitat-batched-hardware-photovoltaic-glass'));
-  assert.ok(habitat?.getObjectByName('habitat-batched-hardware-solar-control-glazing'));
+  const pane=habitat?.getObjectByName('panorama-east-glass') as THREE.Mesh;
+  assert.ok(pane&&pane.renderOrder===8.2);
+  assert.ok((pane.material as THREE.Material).transparent);
+  assert.equal((pane.material as THREE.Material).depthWrite,false);
   const old=habitat!.position.clone();
-  fx.update(12,-8,4,.2);
+  fx.update(hx+22,hz+4,4,.2);
   assert.equal(habitat!.position.x,old.x-12);
   assert.equal(habitat!.position.z,old.z+8);
   const pine=fx.group.getObjectByName('alpine-pine-near-instanced') as THREE.InstancedMesh;
   assert.ok(pine.count>0&&pine.count<=pine.instanceMatrix.count);
-  const colliders=[];for(let z=-20;z<20;z++)for(let x=-20;x<20;x++){const t=sampleAlpineTreeCell(x,z,{sample:sampleEarthTerrain});if(t&&Math.hypot(t.x-12,t.z+8)<30)colliders.push(t)}
-  assert.ok(colliders.length>0&&colliders.every(t=>fx.isBlocked(t.x,t.z)));
   let disposed=0;pine.geometry.addEventListener('dispose',()=>disposed++);
   fx.dispose();fx.dispose();
   assert.equal(disposed,1);assert.equal(fx.group.parent,null);

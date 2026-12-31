@@ -59,3 +59,14 @@ test('grass clumps have tapered, varied multi-segment blades and aligned shader 
   assert.equal(Math.max(...clump.tips),1);
   assert.ok(new Set(clump.tones).size>3);
 });
+
+test('paper meadow contains folded blossoms in the same bounded instanced geometry',async()=>{
+  const {buildPaperMeadow,buildGrassClump}=await import('./surfaceAmbience');
+  const meadow=buildPaperMeadow(7),base=buildGrassClump(7);
+  assert.ok(meadow.positions.length>base.positions.length);
+  assert.equal(meadow.positions.length/3,meadow.tips.length);
+  assert.equal(meadow.tips.length,meadow.tones.length);
+  assert.ok(meadow.tones.some(t=>t>1.2));
+  assert.ok(meadow.positions.every(Number.isFinite));
+  assert.ok(Math.max(...meadow.positions.filter((_,i)=>i%3===1))>.5);
+});

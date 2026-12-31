@@ -16,8 +16,8 @@ export interface SurfaceWalker {
   waterDepth: number; swimming: boolean; justJumped: boolean;
 }
 
-export const createSurfaceWalker = (): SurfaceWalker => ({
-  x: 0, z: 0, vx: 0, vz: 0, y: 0, vy: 0, grounded: true,
+export const createSurfaceWalker = (x = 0, z = 0): SurfaceWalker => ({
+  x, z, vx: 0, vz: 0, y: 0, vy: 0, grounded: true,
   stridePhase: 0, prevSinStride: 0, headBob: 0, distance: 0, altitude: 18,
   eyeHeight: 1.75, initialized: false,
   cameraY:0,landingOffset:0,coyote:0,jumpBuffer:0, stamina:1,sprinting:false,crouching:false,
