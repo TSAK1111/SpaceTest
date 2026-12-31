@@ -373,3 +373,23 @@ usada pela simulação, sem degraus ou travessias de água invisíveis.
 
 O planeta e sua escala orbital continuam disponíveis separadamente; os
 sistemas de exploração, inventário, clima e veículo são exclusivos da Terra.
+
+### Expedição aprimorada: estrada, chuva e inverno
+
+A lambreta tem aceleração, freio, marcha à ré, esterço em baixa velocidade
+e recuperação de contato ao contornar bordas, sem atravessar muros ou água.
+A estrada tem curvas suavizadas, cartway de aproximadamente 6,6 m e transições
+de inclinação graduais; a suspensão e o avatar acompanham o movimento.
+Chuva, neve e aderência do solo alteram o limite de velocidade e a frenagem.
+
+No celular, as **setas de direção** e os **pedais independentes de aceleração,
+freio e ré** funcionam simultaneamente. A barra inferior exibe quatro atalhos de
+itens; toque para selecionar, use o botão `Usar` ou as teclas **1–4** e **Q**
+no desktop. A mochila continua acessível com **I**.
+
+O seletor de clima inclui **Neve**. Flocos em múltiplas camadas têm profundidade
+e oclusão pelos abrigos; a cobertura se deposita gradualmente sobre o chão,
+vegetação e telhados e derrete com o retorno ao tempo claro. Chuva aumenta a
+umidade do solo, escurece materiais e cria reflexos e pequenas ondulações
+nas regiões molhadas. A densidade de partículas, distância dos detalhes e
+resolução continuam adaptativas para evitar desperdício de GPU.

@@ -534,12 +534,16 @@ export function createRealSurfaceHorizon(
   // tessellation near the explorer and coarser deterministic distant peaks.
   let terrainSize = 1200;
   let terrainSegments = 96;
+  // Rebuilding the CPU field at a 12 m snap can cause periodic frame drops
+  // during fast land travel. Earth retains a denser central mesh but uses a
+  // wider snap interval; other planets retain their original geometry cadence.
   const TERRAIN_STEP = 12;
+  const EARTH_TERRAIN_STEP = 18;
   let terrainAxis: Float32Array<ArrayBufferLike> = new Float32Array(terrainSegments+1);
   const configureTerrain = (earth:boolean) => {
     terrainSize = earth ? 2400 : 1200;
     terrainSegments = earth ? (options.softwareGl ? 108 : 128) : 96;
-    const near = earth ? 0.048 : 0.115;
+    const near = earth ? 0.040 : 0.115;
     terrainAxis = Float32Array.from({length:terrainSegments+1},(_,i)=>{
       const t=i*2/terrainSegments-1;
       return terrainSize*.5 * (near*t + (1-near)*t*t*t);
@@ -1141,7 +1145,7 @@ export function createRealSurfaceHorizon(
         uEarthSunColor: { value: new THREE.Color(1,.96,.87) },
         uEarthNight: { value: 0.0 },
         uEarthLantern:{value:0},uLanternHeight:{value:0},uEarthMoonDir:{value:new THREE.Vector3(-.48,.36,-.80)},
-        uEarthWet:{value:0},uEarthVisibility:{value:1400},uEarthWeatherFog:{value:0},uEarthDetail:{value:1},
+        uEarthWet:{value:0},uEarthRain:{value:0},uEarthSnowCover:{value:0},uEarthVisibility:{value:1400},uEarthWeatherFog:{value:0},uEarthDetail:{value:1},
         uObserverHeight:{value:1.75},uWalkDelta:{value:new THREE.Vector2()},
         uCloudShadow: { value: 1.0 }
       },
@@ -1178,6 +1182,8 @@ export function createRealSurfaceHorizon(
         uniform float uEarthNight;
         uniform float uEarthLantern;uniform float uLanternHeight;uniform vec3 uEarthMoonDir;
         uniform float uEarthWet;
+        uniform float uEarthRain;
+        uniform float uEarthSnowCover;
         uniform float uEarthVisibility;
         uniform float uEarthWeatherFog;
         uniform float uEarthDetail;
@@ -1245,7 +1251,7 @@ export function createRealSurfaceHorizon(
             float sunFacing=max(0.0,dot(artN,sDir));
             // Soft outdoor bounce keeps the green meadow luminous without
             // washing out the natural sunlit and shadowed slopes.
-            float formLight=.77+.23*sunFacing;
+            float formLight=.64+.36*sunFacing;
             float shade=clamp(.84+.16*uCloudShadow,0.0,1.0);
             vec3 terrainAlbedo=vColor*(.97+coarse*.055+grain);
             // Exposed mineral on steep faces is neutral slate/granite,
@@ -1259,14 +1265,15 @@ export function createRealSurfaceHorizon(
             terrainAlbedo+=vec3(.035,.029,.024)*max(0.0,grain*12.0)*vBiome.w;
             // Layered earth pigment and material relief. All detail is derived
             // from continuous world coordinates and filtered against pixel footprint.
-            EarthGroundDetail groundDetail=earthGroundDetail(wuv,terrainAlbedo,artN,vBiome,footprint,uEarthDetail,uEarthWet);
+            EarthGroundDetail groundDetail=earthGroundDetail(wuv,terrainAlbedo,artN,vBiome,footprint,uEarthDetail,uEarthWet,uEarthSnowCover,uEarthRain,uTime);
             terrainAlbedo=groundDetail.albedo;
             artN=groundDetail.normal;
             sunFacing=max(0.0,dot(artN,sDir));
-            formLight=.77+.23*sunFacing;
+            formLight=.64+.36*sunFacing;
             // Rain-darkened soil and local water film on level compacted surfaces.
-            float wet=uEarthWet*(.30+.70*(1.0-vBiome.x));
-            terrainAlbedo*=mix(1.0,.70,wet);
+            float wet=uEarthWet*(.46+.54*(1.0-vBiome.x))*(1.-groundDetail.snowMask*.8);
+            terrainAlbedo*=mix(1.0,.60,wet);
+            terrainAlbedo*=1.-groundDetail.wetFilm*.23;
             vec3 pigment=terrainAlbedo*formLight*shade;
             float daylight=mix(.78,1.12,smoothstep(.04,.98,uLightFactor));
             col=pigment*daylight*mix(vec3(1.0),uEarthSunColor,.16)+vec3(.022,.031,.018)*(1.0-formLight);
@@ -1276,8 +1283,14 @@ export function createRealSurfaceHorizon(
               float exponent=mix(66.,10.,groundDetail.roughness);
               float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),exponent)*smoothstep(.76,1.0,artN.y);
               float fresnel=pow(1.-max(0.,dot(eyeDir,artN)),4.);
-              col+=vec3(.15,.17,.17)*wetSpec*wet*(.20+.80*vBiome.w);
-              col+=mix(vec3(.025,.033,.035),uFogColor*.085,fresnel)*groundDetail.wetFilm;
+              col+=vec3(.21,.25,.26)*wetSpec*wet*(.26+.74*vBiome.w);
+              // Sky reflection on actual road/soil water film is visible even
+              // under the cloud deck, with a broad Fresnel rather than noise.
+              vec3 wetSky=mix(uFogColor,vec3(.56,.65,.69),.28);
+              float filmMix=groundDetail.wetFilm*(.12+.53*fresnel);
+              col=mix(col,wetSky*(.70+.14*wetSpec),filmMix);
+              col+=vec3(.18,.24,.28)*groundDetail.rainRipple;
+              col+=vec3(.029,.045,.065)*groundDetail.wetFilm*(1.-fresnel);
             }
             // Moonlit ink-and-lavender, retaining enough contrast to navigate.
             vec3 moonDir=normalize(uEarthMoonDir);
@@ -1285,6 +1298,9 @@ export function createRealSurfaceHorizon(
             vec3 nightCol=pigment*vec3(.21,.27,.42)*(.64+.36*moonFacing);
             nightCol+=vec3(.016,.023,.048)*(.70+.30*coarse);
             col=mix(col,nightCol,uEarthNight);
+            // Snow scatters sky light in both day and moonlight; preserve
+            // terrain form and road traces instead of bleaching all detail.
+            col+=vec3(.035,.052,.075)*groundDetail.snowMask*(1.-sunFacing)*(.28+.72*(1.-uEarthNight));
             // The collected handheld lantern illuminates real local terrain,
             // falling off with distance and surface angle, not a screen tint.
             vec3 lampVector=vec3(-localXZ.x,uLanternHeight-vLocalPos.y,-localXZ.y);
@@ -1386,7 +1402,7 @@ export function createRealSurfaceHorizon(
           uSunDir:{value:new THREE.Vector3(0,.6,-1)},uSky:{value:waterDayColor.clone()},
           uFogColor:{value:dayHorizon.clone()},uDay:{value:1},
           uWalkOffset:{value:new THREE.Vector2()},uWalkDelta:{value:new THREE.Vector2()},
-          uObserverHeight:{value:7},uRain:{value:0},uWeatherFog:{value:0},uVisibility:{value:1400}},
+          uObserverHeight:{value:7},uRain:{value:0},uSnow:{value:0},uWeatherFog:{value:0},uVisibility:{value:1400}},
         vertexShader:`
           uniform float uLevel;
           varying vec3 vGround;
@@ -1408,6 +1424,7 @@ export function createRealSurfaceHorizon(
           uniform vec2 uWalkDelta;
           uniform float uObserverHeight;
           uniform float uRain;
+          uniform float uSnow;
           uniform float uWeatherFog;
           uniform float uVisibility;
           varying vec3 vGround;
@@ -1436,6 +1453,7 @@ export function createRealSurfaceHorizon(
             float brush=sin(world.x*.21+world.y*2.5-uTime*.62+ripple1*.7);
             float glint=smoothstep(.94,.995,brush)*(1.0-smoothstep(.13,.88,footprint));
             vec3 col=mix(transmission,reflection,fresnel);
+            col=mix(col,col*vec3(.84,.93,1.08)+vec3(.025,.032,.05),uSnow*.68);
             // Seeded raindrop rings in fixed world cells; anti-aliased and
             // filtered away beyond the useful detail distance.
             if(uRain>.004&&rippleFade>.01){
@@ -1748,7 +1766,7 @@ export function createRealSurfaceHorizon(
       localLanternLight.intensity=lanternActive?5.8*(.36+.64*nightF):0;
       const liveWeather=weather??clearWeather;
       const visibility=earthWeatherVisibility(liveWeather);
-      const weatherFog=Math.min(1,liveWeather.fog*1.16+liveWeather.rain*.67);
+      const weatherFog=Math.min(1,liveWeather.fog*1.16+liveWeather.rain*.67+(liveWeather.snow??0)*.24);
       if (earthAtmosphere) {
         const budget=capBudget(graphics?.weather??quality??'high');
         const eyeY=observerHeight??groundY+1.75;
@@ -1780,8 +1798,9 @@ export function createRealSurfaceHorizon(
       }
 
       // Snap and seamlessly shift infinite terrain mesh around walker (zero visible walls or seams!)
-      const snapX = Math.round(walkX / TERRAIN_STEP) * TERRAIN_STEP;
-      const snapZ = Math.round(walkZ / TERRAIN_STEP) * TERRAIN_STEP;
+      const terrainStep=currentProfile.id==='earth'?EARTH_TERRAIN_STEP:TERRAIN_STEP;
+      const snapX = Math.round(walkX / terrainStep) * terrainStep;
+      const snapZ = Math.round(walkZ / terrainStep) * terrainStep;
       if (snapX !== lastGridSnapX || snapZ !== lastGridSnapZ) {
         lastGridSnapX = snapX;
         lastGridSnapZ = snapZ;
@@ -1799,12 +1818,12 @@ export function createRealSurfaceHorizon(
         u.uSky.value.copy(waterSky);u.uDay.value=Math.min(1,dayF+duskF*.55+.08);
         u.uWalkOffset.value.set(snapX,snapZ);u.uWalkDelta.value.set(snapX-walkX,snapZ-walkZ);
         u.uObserverHeight.value=observerHeight ?? groundY+1.75;
-        u.uRain.value=liveWeather.rain;u.uWeatherFog.value=weatherFog;u.uVisibility.value=visibility;
+        u.uRain.value=liveWeather.rain;u.uSnow.value=liveWeather.snow??0;u.uWeatherFog.value=weatherFog;u.uVisibility.value=visibility;
       }
       const weatherWind=Math.min(1,Math.hypot(liveWeather.windX,liveWeather.windZ)/11);
       const vegetation=capBudget(graphics?.vegetation??quality??'high');
       const localShadows=graphics?.shadows??true;
-      earthModels?.update(walkX,walkZ,elapsed,Math.min(1,dayF+duskF*.58+.15),weatherWind,liveWeather.wet,vegetation,localShadows);
+      earthModels?.update(walkX,walkZ,elapsed,Math.min(1,dayF+duskF*.58+.15),weatherWind,liveWeather.wet,vegetation,localShadows,liveWeather.snowCover??0);
 
       // Shift instanced geological props & landing beacon smoothly opposite the walker
       if (propGroup) {
@@ -1923,7 +1942,7 @@ export function createRealSurfaceHorizon(
           terrainMat.uniforms.uEarthLantern.value=lanternActive?1:0;terrainMat.uniforms.uLanternHeight.value=lampHeight;
           terrainMat.uniforms.uEarthMoonDir.value.copy(earthAtmosphere.moonDirection);
           terrainMat.uniforms.uCloudShadow.value=light.cloudShadow;
-          terrainMat.uniforms.uEarthWet.value=liveWeather.wet;terrainMat.uniforms.uEarthVisibility.value=visibility;
+          terrainMat.uniforms.uEarthWet.value=liveWeather.wet;terrainMat.uniforms.uEarthRain.value=liveWeather.rain;terrainMat.uniforms.uEarthSnowCover.value=liveWeather.snowCover??0;terrainMat.uniforms.uEarthVisibility.value=visibility;
           terrainMat.uniforms.uEarthDetail.value=quality==='low'||options.softwareGl ? .3:quality==='medium'?.65:1;
           terrainMat.uniforms.uEarthWeatherFog.value=weatherFog;
           terrainMat.uniforms.uObserverHeight.value=observerHeight??groundY+1.75;
@@ -1943,7 +1962,8 @@ export function createRealSurfaceHorizon(
 
       surfaceAmbience?.update(elapsed,walkX,walkZ,groundY,Math.min(1,dayF+duskF*.54+.15),
         currentProfile.id==='earth'?weatherWind:undefined,currentProfile.id==='earth'?liveWeather.wet:undefined,
-        currentProfile.id==='earth'?vegetation:undefined);
+        currentProfile.id==='earth'?vegetation:undefined,
+        currentProfile.id==='earth'?liveWeather.snow:undefined,currentProfile.id==='earth'?liveWeather.snowCover:undefined);
       const dxL = (currentProfile.id==='earth'?EARTH_HABITAT_X:LANDER_X) - walkX;
       const dzL = (currentProfile.id==='earth'?EARTH_HABITAT_Z:LANDER_Z) - walkZ;
       const landmarkDistM = Math.hypot(dxL, dzL);

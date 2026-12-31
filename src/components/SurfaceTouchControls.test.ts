@@ -23,3 +23,12 @@ test('walking and hover keep original mobile actions',()=>{
   assert.match(render(false,true),/Descer sonda/);
   assert.match(render(false,true),/Subir/);
 });
+
+test('dedicated scooter mode has five independent controls and no joystick',()=>{
+ const html=renderToStaticMarkup(createElement(SurfaceTouchControls,{
+   visible:true,onMoveChange:noop,onJump:noop,sprintActive:false,onToggleSprint:noop,onZoomStep:noop,riding:true,onVehicleControl:noop
+ }));
+ for(const control of ['left','right','throttle','reverse','brake']) assert.match(html,new RegExp(`data-vehicle-control="${control}"`));
+ assert.doesNotMatch(html,/touch-joystick|touch-jump|touch-sprint/);
+ assert.match(html,/aria-label="Pedais"/);
+});

@@ -10,6 +10,8 @@ export interface EarthAmbientState {
   riverDistance?: number;
   riverPan?: number;
   waterDepth?: number;
+  snowfall?: number; // airborne flakes (quiet, not rain impacts)
+  snowCover?: number; // existing ground accumulation
 }
 
 const unit = (n:number | undefined, fallback=0) =>
@@ -20,17 +22,22 @@ export function earthAmbientMix(state:EarthAmbientState) {
   const forest=unit(state.forest,.4), inside=state.sheltered===true;
   const dist=Number.isFinite(state.riverDistance)?Math.max(0,state.riverDistance!):1000;
   const water=unit(state.waterDepth);
-  const calm=(1-rain)**2;
+  const snow=unit(state.snowfall), cover=unit(state.snowCover);
+  const winter=Math.max(snow,cover*.88);
+  // Snow is quiet; absorption of high frequencies and reduced wildlife,
+  // rather than a fabricated loud hiss for every snowflake.
+  const calm=(1-rain)**2*(1-winter*.78);
   const proximity=1/(1+(dist/18)**1.8);
   return {
-    wind:.035+wind*.22,
-    leaves:(.035+forest*.15)*(.22+wind*.78),
+    wind:.035+wind*.22+snow*(.022+wind*.055),
+    leaves:(.035+forest*.15)*(.22+wind*.78)*(1-cover*.52)*(1-snow*.24),
     river:(.025+water*.08)*proximity + .19*proximity,
-    rain:.32*rain,
-    patter:.10*rain*(inside?1.65:1),
+    rain:.32*rain*(1-snow*.88),
+    patter:.10*rain*(inside?1.65:1)*(1-snow*.85),
     birds:(.23+forest*.77)*daylight*calm*(inside?.32:1),
-    insects:(.2+forest*.8)*(1-daylight)**1.2*calm*(inside?.24:1),
-    cutoff:inside?850:11000,
+    insects:(.2+forest*.8)*(1-daylight)**1.2*calm*(1-winter*.98)*(inside?.24:1),
+    cutoff:inside?850-cover*180:11000-cover*5700-snow*2300,
+    windCutoff:320+snow*160,
     exteriorGain:inside?.35:1,
     riverPan:Number.isFinite(state.riverPan)?Math.max(-1,Math.min(1,state.riverPan!)):0,
   };
@@ -193,7 +200,8 @@ export class EarthAmbientAudio {
     for(const name of ['wind','leaves','river','rain','patter'] as const){
       this.layers[name].gain.gain.setTargetAtTime(mix[name]*(name==='wind'||name==='leaves'?this.gustWave:1),now,.3);
     }
-    this.layers.leaves.filter.frequency.setTargetAtTime(1500+1150*gust,now,.45);
+    this.layers.wind.filter.frequency.setTargetAtTime(mix.windCutoff*(.82+gust*.23),now,.58);
+    this.layers.leaves.filter.frequency.setTargetAtTime((1500+1150*gust)*(1-unit(state.snowCover)*.35),now,.45);
     this.layers.river.panner?.pan.setTargetAtTime(mix.riverPan,now,.3);
     if(now>=this.nextBird){
       this.nextBird=now+1.5+this.random()*5;

@@ -32,7 +32,7 @@ export interface ExpeditionWaypoint {
   total: number;
 }
 
-export type ExpeditionWeatherMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'auto';
+export type ExpeditionWeatherMode = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow' | 'auto';
 export type ExpeditionViewMode = 'FIRST_PERSON' | 'REAR' | 'FRONT';
 
 const WEATHER_LABELS: Record<ExpeditionWeatherMode, string> = {
@@ -41,6 +41,7 @@ const WEATHER_LABELS: Record<ExpeditionWeatherMode, string> = {
   rain: 'Chuva',
   storm: 'Temporal',
   fog: 'Neblina',
+  snow: 'Neve',
   auto: 'Automático'
 };
 
@@ -164,14 +165,14 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
                 <circle cx="16" cy="5" r="1.15" fill="currentColor" />
               </svg>
               <div>
-                <span className="expedition-hud__eyebrow">Caderno de campo / Terra</span>
+                <span className="expedition-hud__eyebrow">Terra · Exploração</span>
                 <h2>{location || 'Terra'}</h2>
                 {biome && <p className="expedition-hud__biome"><Mountain size={12} strokeWidth={1.8} aria-hidden="true" /> {biome}</p>}
               </div>
             </div>
             <div className="expedition-hud__heading">
               <Readout spanRef={telemetryRefs.compass} label="Direção atual" icon={<Compass size={19} strokeWidth={1.6}/>} className="expedition-hud__heading-value" />
-              <span className="expedition-hud__edition" aria-hidden="true">EXPEDIÇÃO</span>
+              <span className="expedition-hud__edition" aria-hidden="true">NAVEGAÇÃO</span>
             </div>
           </header>
 
@@ -183,7 +184,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
             <Readout spanRef={telemetryRefs.wetness} label="Umidade da roupa" prefix="Umidade" />
           </div>
 
-          {riding && <div className="expedition-hud__driving" aria-label="Comandos da lambreta"><strong>Lambretinha</strong><span>{touch ? "Joystick: acelerar / direção · Frear" : "W/S acelerar/frear · A/D direção · Espaço frear · E desmontar"}</span></div>}
+          {riding && <div className="expedition-hud__driving" aria-label="Comandos da lambreta"><strong>Lambretinha</strong><span>{touch ? "Setas: direção · Pedais: acelerar, ré e frear" : "W/S acelerar/frear · A/D direção · Espaço frear · E desmontar"}</span></div>}
 
           {waypoint && (
             <section className="expedition-hud__waypoint" aria-label="Rota de exploração">
@@ -337,11 +338,11 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
       <div className="expedition-hud__bottom">
         <div className="expedition-hud__hints" aria-label="Comandos de navegação">
           {riding ? (
-            touch ? <><span>Joystick <b>acelerar / direção</b></span><span><b>Frear · Desmontar</b></span></> : <><span><kbd>W/S</kbd> acelerar/frear</span><span><kbd>A/D</kbd> direção</span><span><kbd>Espaço</kbd> frear</span><span><kbd>E</kbd> desmontar</span><span><kbd>V</kbd> câmera</span><span><kbd>I</kbd> mochila</span></>
+            touch ? <><span>Setas <b>direção</b></span><span><b>Pedais · Desmontar</b></span></> : <><span><kbd>W/S</kbd> acelerar/frear</span><span><kbd>A/D</kbd> direção</span><span><kbd>Espaço</kbd> frear</span><span><kbd>E</kbd> desmontar</span><span><kbd>V</kbd> câmera</span><span><kbd>I</kbd> mochila</span><span><kbd>1–4</kbd> item</span><span><kbd>Q</kbd> usar</span></>
           ) : touch ? (
             <><span>Joystick <b>mover</b></span><span>Arraste <b>olhar</b></span><span>Pinça <b>zoom</b></span><span><b>Correr · Pular · Agachar</b></span></>
           ) : (
-            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> {onViewModeChange ? 'câmera' : 'visão FPS'}</span>{onViewModeChange && <span><kbd>F</kbd> mouse</span>}{inventory && <><span><kbd>I</kbd> mochila</span><span><kbd>E</kbd> interagir</span></>}<span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
+            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> {onViewModeChange ? 'câmera' : 'visão FPS'}</span>{onViewModeChange && <span><kbd>F</kbd> mouse</span>}{inventory && <><span><kbd>I</kbd> mochila</span><span><kbd>1–4</kbd> item</span><span><kbd>Q</kbd> usar</span><span><kbd>E</kbd> interagir</span></>}<span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
           )}
         </div>
       </div>

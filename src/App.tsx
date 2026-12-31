@@ -83,7 +83,7 @@ import { TextureGen, loadRealPlanetTexture, createRockyPlanetTextures } from './
 import { PlanetIcon } from './components/PlanetIcon';
 import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
-import { SurfaceTouchControls } from './components/SurfaceTouchControls';
+import { SurfaceTouchControls, type VehicleControl } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, stepSurfaceWalker, updateSurfaceLook, type SurfaceMovementInput, type SurfaceTraversalSample } from './scene/surfaceTraversal';
 import { sampleEarthTerrain, EARTH_SPAWN_X, EARTH_SPAWN_Z, earthRiverCenter, earthRoadSample } from './scene/earthTerrain';
 import { EARTH_PANORAMA_VIEW, createEarthExpeditionWalker, EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome, readExpeditionState, saveExpeditionState, stepEarthExpeditionFrame } from './scene/surfaceExpedition';
@@ -289,13 +289,18 @@ export default function App() {
   const [earthInventoryOpen,setEarthInventoryOpen]=useState(false);
   const earthInventoryOpenRef=useRef(false);
   const [earthInventorySelected,setEarthInventorySelected]=useState<string>('water');
+  const earthInventorySelectedRef=useRef('water');
+  const selectEarthInventoryItem=useCallback((id:string)=>{earthInventorySelectedRef.current=id;setEarthInventorySelected(id);},[]);
   type EarthGameInteraction=EarthInteraction|{kind:'scooter';id:'scooter';label:string;detail:string;enabled:boolean;distance:number};
   const [earthInteraction,setEarthInteraction]=useState<EarthGameInteraction|null>(null);
   const earthInteractionRef=useRef<EarthGameInteraction|null>(null);
   const scooterRef=useRef(createEarthScooterState());
   const scooterBrakeRef=useRef(false);
+  const scooterControlsRef=useRef<Record<VehicleControl,boolean>>({throttle:false,reverse:false,left:false,right:false,brake:false});
+  const clearScooterControls=useCallback(()=>{scooterBrakeRef.current=false;scooterControlsRef.current={throttle:false,reverse:false,left:false,right:false,brake:false};},[]);
+  const handleScooterControl=useCallback((control:VehicleControl,pressed:boolean)=>{scooterControlsRef.current[control]=pressed;},[]);
   const [earthRiding,setEarthRiding]=useState(false);
-  useEffect(()=>{if(!earthRiding)scooterBrakeRef.current=false;},[earthRiding]);
+  useEffect(()=>{if(!earthRiding)clearScooterControls();},[earthRiding,clearScooterControls]);
   const [earthNotice,setEarthNotice]=useState('');
   const earthNoticeTimer=useRef<number|null>(null);
   const surfaceWetnessTextRef=useRef<HTMLSpanElement|null>(null);
@@ -783,6 +788,7 @@ export default function App() {
     if(open&&(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE'))return;
     earthInventoryOpenRef.current=open;setEarthInventoryOpen(open);
     if(open){
+      clearScooterControls();
       if(document.pointerLockElement===canvasRef.current)document.exitPointerLock?.();
       freeFlyRef.current.keys={};touchMoveRef.current.x=touchMoveRef.current.y=0;
       surfaceJumpQueuedRef.current=false;touchSprintRef.current=false;setTouchSprintActive(false);
@@ -798,6 +804,11 @@ export default function App() {
   const applyEarthAction=useCallback((result:EarthActionResult,source:'pickup'|'use'|'station')=>{
     if(result.state!==earthInventoryRef.current){
       earthInventoryRef.current=result.state;setEarthInventory(result.state);saveEarthInventory(result.state);
+      const selected=earthInventorySelectedRef.current;
+      if(!isEarthItemId(selected)||!(result.state.items[selected]??0)){
+        const next=['water','ration','berries','lantern'].find(id=>isEarthItemId(id)&&(result.state.items[id]??0)>0)??Object.keys(result.state.items)[0];
+        if(next)selectEarthInventoryItem(next);
+      }
     }
     if(result.stamina!==undefined){
       surfaceWalkRef.current.stamina=result.stamina;
@@ -808,7 +819,7 @@ export default function App() {
     else if(result.kind==='sample')audioRef.current?.playEarthPickup('sample');
     else if(source==='pickup'&&result.kind&&result.kind!=='rest')audioRef.current?.playEarthPickup(result.kind);
     else if(result.kind)audioRef.current?.playEarthUse(result.kind);
-  },[showEarthNotice]);
+  },[showEarthNotice,selectEarthInventoryItem]);
   const useInventoryItem=useCallback((id:string)=>{
     if(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE'||!isEarthItemId(id))return;
     applyEarthAction(useEarthItem(earthInventoryRef.current,id,surfaceWalkRef.current.stamina),'use');
@@ -834,12 +845,12 @@ export default function App() {
       if(scooter.occupied){
         const spot=findScooterDismount(scooter,t);
         if(!spot){showEarthNotice('Freie e pare em uma área livre antes de desmontar.');audioRef.current?.playEarthDenied();return;}
-        scooter.occupied=false;scooter.speed=0;setEarthRiding(false);
+        scooter.occupied=false;scooter.speed=0;scooter.throttle=0;scooter.reverseHold=0;clearScooterControls();setEarthRiding(false);
         w.x=spot.x;w.z=spot.z;w.y=spot.y;w.cameraY=spot.y;w.vx=w.vz=w.vy=0;w.grounded=true;w.initialized=true;
         showEarthNotice('Lambretinha estacionada.');audioRef.current?.playEarthUse('tool');
       }else{
         if(!near.enabled){showEarthNotice('Não há espaço seguro para montar aqui.');audioRef.current?.playEarthDenied();return;}
-        scooter.occupied=true;scooter.speed=0;scooter.y=t.heightAt(scooter.x,scooter.z);setEarthRiding(true);
+        scooter.occupied=true;scooter.speed=0;scooter.throttle=0;scooter.reverseHold=0;scooter.blockedTime=0;scooter.steer=0;clearScooterControls();touchMoveRef.current.x=touchMoveRef.current.y=0;scooter.y=t.heightAt(scooter.x,scooter.z);setEarthRiding(true);
         w.x=scooter.x;w.z=scooter.z;w.y=scooter.y;w.cameraY=scooter.y;w.eyeHeight=1.43;w.vx=w.vz=w.vy=0;w.grounded=true;w.initialized=true;
         changeEarthView('REAR');surfaceAzimuthRef.current=0;surfaceYawRef.current=scooter.yaw;characterHeadingRef.current=scooter.yaw;
         characterCameraRigRef.current=createCharacterCameraRig();
@@ -852,7 +863,7 @@ export default function App() {
       :interactEarthStation(earthInventoryRef.current,EARTH_STATIONS.find(s=>s.id===near.id)!,w.stamina);
     applyEarthAction(result,near.kind==='pickup'?'pickup':'station');
     if(result.ok&&near.kind==='pickup'){earthInteractionRef.current=null;setEarthInteraction(null);}
-  },[applyEarthAction,showEarthNotice,findGameInteraction,scooterTerrain,changeEarthView]);
+  },[applyEarthAction,showEarthNotice,findGameInteraction,scooterTerrain,changeEarthView,clearScooterControls]);
   const resetSurfaceWalker=useCallback(()=>{
     surfaceWalkRef.current=selectedBodyIdRef.current==='earth'?createEarthExpeditionWalker():createSurfaceWalker();
     surfaceJumpQueuedRef.current=false;
@@ -1957,6 +1968,21 @@ export default function App() {
       }
       if(cameraModeRef.current==='SURFACE'&&selectedBodyIdRef.current==='earth'){
         if(e.code==='KeyI'){e.preventDefault();if(!e.repeat)changeInventoryOpen(!earthInventoryOpenRef.current);return;}
+        if(/^Digit[1-4]$/.test(e.code)||/^Numpad[1-4]$/.test(e.code)){
+          e.preventDefault();if(!e.repeat){
+            const slot=Number(e.code.slice(-1))-1;
+            const owned=['water','ration','berries','lantern'].filter(id=>isEarthItemId(id)&&(earthInventoryRef.current.items[id]??0)>0);
+            const id=owned[slot];if(id){selectEarthInventoryItem(id);audioRef.current?.playHoloClick();}
+          }return;
+        }
+        if(e.code==='KeyQ'){
+          e.preventDefault();if(!e.repeat){
+            const state=earthInventoryRef.current;
+            const selected=earthInventorySelectedRef.current;
+            const id=isEarthItemId(selected)&&(state.items[selected]??0)>0?selected:['water','ration','berries','lantern'].find(key=>isEarthItemId(key)&&(state.items[key]??0)>0);
+            if(id)useInventoryItem(id);else{showEarthNotice('Nenhum suprimento utilizável.');audioRef.current?.playEarthDenied();}
+          }return;
+        }
         if(earthInventoryOpenRef.current){if(e.code==='Escape'){e.preventDefault();changeInventoryOpen(false);}return;}
         if(e.code==='KeyE'){e.preventDefault();if(!e.repeat)interactEarth();return;}
       }
@@ -2018,6 +2044,7 @@ export default function App() {
     };
 
     const releaseMovement = () => {
+      clearScooterControls();
       freeFlyRef.current.keys = {};
       touchMoveRef.current = { x: 0, y: 0 };
       touchSprintRef.current = false;
@@ -4241,7 +4268,7 @@ export default function App() {
         const explorationMode=getExplorationMode(surfProfile);
         const isWalk=explorationMode==='walk';
         if(!inputSuspended){
-          if(ks['KeyQ'])surfaceYawRef.current-=stepDelta*1.55*surfaceSensitivityRef.current;
+          if(!isEarth&&ks['KeyQ'])surfaceYawRef.current-=stepDelta*1.55*surfaceSensitivityRef.current;
           if(!isEarth&&ks['KeyE'])surfaceYawRef.current+=stepDelta*1.55*surfaceSensitivityRef.current;
         }
         let yaw=surfaceYawRef.current+surfaceAzimuthRef.current;
@@ -4255,7 +4282,7 @@ export default function App() {
         const kbStrafe=(ks['KeyD']||ks['ArrowRight']?1:0)-(ks['KeyA']||ks['ArrowLeft']?1:0);
         const input=surfaceMovementRef.current;
         input.forward=inputSuspended?0:kbFwd+tm.y;input.strafe=inputSuspended?0:kbStrafe+tm.x;input.yaw=movementYaw;
-        input.weatherWetness=weather?.wet??0;
+        input.weatherWetness=Math.max(weather?.wet??0,(weather?.snowCover??0)*.72);
         input.sprinting=!inputSuspended&&Boolean(ks['ShiftLeft']||ks['ShiftRight']||touchSprintRef.current);
         input.crouching=!inputSuspended&&Boolean(ks['ControlLeft']||ks['ControlRight']||ks['KeyC']||surfaceCrouchRef.current);
         input.gravityG=gravG;input.mode=explorationMode;input.realistic=isEarth;input.jumpRequested=!inputSuspended&&surfaceJumpQueuedRef.current;
@@ -4267,16 +4294,18 @@ export default function App() {
         let impact=0;
         if(riding){
           const scooter=scooterRef.current,oldYaw=scooter.yaw;
-          const throttle=inputSuspended?0:input.forward;
-          const steering=inputSuspended?0:input.strafe;
-          const moved=stepEarthScooter(scooter,{throttle,steering,brake:inputSuspended||input.jumpRequested||Boolean(ks['Space'])||scooterBrakeRef.current,wetness:weather?.wet},stepDelta,scooterTerrain());
+          const held=scooterControlsRef.current;
+          const throttle=inputSuspended?0:THREE.MathUtils.clamp(input.forward+(held.throttle?1:0)-(held.reverse?1:0),-1,1);
+          const steering=inputSuspended?0:THREE.MathUtils.clamp(input.strafe+(held.right?1:0)-(held.left?1:0),-1,1);
+          const brake=inputSuspended||input.jumpRequested||Boolean(ks['Space'])||scooterBrakeRef.current||held.brake;
+          const moved=stepEarthScooter(scooter,{throttle,steering,brake,wetness:weather?.wet,snow:Math.max(weather?.snow??0,weather?.snowCover??0)},stepDelta,scooterTerrain());
           wk.x=scooter.x;wk.z=scooter.z;wk.y=scooter.y;
           wk.cameraY=THREE.MathUtils.damp(wk.cameraY,wk.y,10,stepDelta);wk.eyeHeight=THREE.MathUtils.damp(wk.eyeHeight,1.43,10,stepDelta);
           wk.vx=Math.sin(scooter.yaw)*scooter.speed;wk.vz=-Math.cos(scooter.yaw)*scooter.speed;wk.vy=0;
           wk.grounded=true;wk.swimming=false;wk.sprinting=false;wk.crouching=false;wk.waterDepth=0;wk.justJumped=false;wk.distance+=moved;wk.stamina=Math.min(1,wk.stamina+stepDelta*.08);
           const turn=Math.atan2(Math.sin(scooter.yaw-oldYaw),Math.cos(scooter.yaw-oldYaw));surfaceYawRef.current+=turn;yaw+=turn;movementYaw+=turn;
           characterHeadingRef.current=scooter.yaw;
-          if(!document.hidden&&!inputSuspended)audioRef.current?.updateEarthScooterAudio({speed:scooter.speed,throttle,occupied:true,sheltered:isEarthRainSheltered(wk.x,wk.z)});
+          if(!document.hidden&&!inputSuspended)audioRef.current?.updateEarthScooterAudio({speed:scooter.speed,throttle,occupied:true,sheltered:isEarthRainSheltered(wk.x,wk.z),wetness:Math.max(weather?.wet??0,(weather?.snowCover??0)*.7),brake,slip:scooter.slip??0});
           else audioRef.current?.updateEarthScooterAudio(null);
         }else{
           if(isEarth)audioRef.current?.updateEarthScooterAudio(null);
@@ -4290,7 +4319,7 @@ export default function App() {
           if(Math.hypot(wk.x-last.x,wk.z-last.z)>.45){sampleEarthTerrain(wk.x,wk.z,surfaceSampleRef.current);last.x=wk.x;last.z=wk.z;}
           const sample=surfaceSampleRef.current;
           const deckHeight=surfaceGroundAtRef.current(wk.x,wk.z)-sample.height;
-          footKind=wk.waterDepth>.075?'water':deckHeight>.12||isEarthRainSheltered(wk.x,wk.z)?'wood':sample.snow>.55?'ice':(weather?.wet??0)>.52&&sample.bareSoil>.27?'mud':sample.trailWeight>.40?'gravel':sample.rockiness>.5?'rock':'grass';
+          footKind=wk.waterDepth>.075?'water':deckHeight>.12||isEarthRainSheltered(wk.x,wk.z)?'wood':(weather?.snowCover??0)>.25||sample.snow>.55?'snow':(weather?.wet??0)>.52&&sample.bareSoil>.27?'mud':sample.trailWeight>.40?(weather?.wet??0)>.32?'wetGravel':'gravel':sample.rockiness>.5?'rock':(weather?.wet??0)>.32?'wetGrass':'grass';
         }
         if(wk.justJumped)audioRef.current?.playFootstep(footKind,false);
         if(impact>2.0)audioRef.current?.playJumpLand(Math.min(1,impact/10),footKind);
@@ -4364,7 +4393,7 @@ export default function App() {
           const riverSide=Math.sign(earthRiverCenter(wk.z)-wk.x);
           audioRef.current?.updateEarthWeatherAudio({rain:weather.rain,wind:Math.min(1,Math.hypot(weather.windX,weather.windZ)/11),lightning:weather.lightning,
             sheltered:isEarthRainSheltered(wk.x,wk.z),daylight:THREE.MathUtils.smoothstep(THREE.MathUtils.radToDeg(elevRad),-7,16),
-            forest:sample.forest,riverDistance:sample.riverDistance,riverPan:riverSide*Math.cos(movementYaw),waterDepth:wk.waterDepth});
+            forest:sample.forest,riverDistance:sample.riverDistance,riverPan:riverSide*Math.cos(movementYaw),waterDepth:wk.waterDepth,snowfall:weather.snow,snowCover:weather.snowCover});
         }
 
         // Stand at elevated latitude on ringed giants so their real 3D rings arch overhead across the sky
@@ -4415,7 +4444,7 @@ export default function App() {
             }
             if(isEarth){
               if(weather){
-                const labels:Record<EarthWeatherPreset,string>={clear:'Céu limpo',overcast:'Nublado',rain:'Chuva',thunder:'Tempestade',fog:'Neblina'};
+                const labels:Record<EarthWeatherPreset,string>={clear:'Céu limpo',overcast:'Nublado',rain:'Chuva',thunder:'Tempestade',fog:'Neblina',snow:'Neve'};
                 const label=labels[weather.activeMode];
                 if(label!==activeWeatherLabelRef.current){activeWeatherLabelRef.current=label;setEarthActiveWeather(label);}
               }
@@ -4444,7 +4473,7 @@ export default function App() {
               if(surfaceWetnessTextRef.current)surfaceWetnessTextRef.current.textContent=`${Math.round((weather?.wet??0)*100)}%`;
               if(surfaceWaterTextRef.current)surfaceWaterTextRef.current.textContent=wk.swimming?'A nado':wk.waterDepth>.075?`Vau ${wk.waterDepth.toFixed(1)} m`:'Solo seco';
               if(surfaceStaminaTextRef.current)surfaceStaminaTextRef.current.textContent=`${Math.round(wk.stamina*100)}%`;
-              if(surfaceStanceTextRef.current)surfaceStanceTextRef.current.textContent=riding?`Lambretinha · ${Math.round(horizSpeed*3.6)} km/h`:wk.swimming?'Nadando':!wk.grounded?'No ar':crouching?'Agachado':isSprint?'Correndo':horizSpeed>.18?'Caminhando':'Parado';
+              if(surfaceStanceTextRef.current)surfaceStanceTextRef.current.textContent=riding?(scooterRef.current.blockedTime!>.55?`Manobre ou dê ré · ${Math.round(horizSpeed*3.6)} km/h`:`Lambretinha · ${Math.round(horizSpeed*3.6)} km/h`):wk.swimming?'Nadando':!wk.grounded?'No ar':crouching?'Agachado':isSprint?'Correndo':horizSpeed>.18?'Caminhando':'Parado';
             }
             if (surfaceBaseDistRef.current) {
               surfaceBaseDistRef.current.innerText = `Base ${Math.round(telem.landmarkDistM)}m`;
@@ -7187,7 +7216,7 @@ export default function App() {
                       actionLabel:key==='lantern'?(earthInventory.lanternOn?'Desligar':'Ligar'):def.actionLabel,
                       active:key==='lantern'&&earthInventory.lanternOn};
                   }),
-                  quickbar:['water','ration','berries','lantern'],selectedId:earthInventorySelected,onSelect:setEarthInventorySelected,onUse:useInventoryItem,
+                  quickbar:['water','ration','berries','lantern'],selectedId:earthInventorySelected,onSelect:selectEarthInventoryItem,onUse:useInventoryItem,
                   open:earthInventoryOpen,onOpenChange:changeInventoryOpen,
                   interaction:earthInteraction?{label:earthInteraction.label,detail:earthInteraction.detail,enabled:earthInteraction.enabled}:undefined,
                   onInteract:interactEarth,notice:earthNotice,capacity:EARTH_INVENTORY_CAPACITY,used:earthInventoryUsed(earthInventory),
@@ -7254,6 +7283,7 @@ export default function App() {
             <SurfaceTouchControls
               riding={activeSurf.id==='earth'&&earthRiding}
               onBrakeChange={pressed=>{scooterBrakeRef.current=pressed;}}
+              onVehicleControl={handleScooterControl}
               visible={showTouchControls}
               onMoveChange={handleTouchMoveChange}
               onJump={triggerSurfaceJump}

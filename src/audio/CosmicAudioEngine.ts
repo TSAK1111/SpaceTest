@@ -11,9 +11,12 @@
 import { EarthAmbientAudio, type EarthAmbientState } from './earthAmbientAudio';
 import { EarthScooterAudio, type EarthScooterSoundState } from './earthScooterAudio';
 
-export type SurfaceFootstepKind = 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' | 'grass' | 'water' | 'gravel' | 'wood' | 'mud';
+export type SurfaceFootstepKind = 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' | 'grass' | 'water' | 'gravel' | 'wood' | 'mud' | 'snow' | 'wetGrass' | 'wetGravel';
 export function footstepTimbre(kind: SurfaceFootstepKind) {
   switch (kind) {
+    case 'snow': return { heel:64, frequency:1560, variation:550, q:.92, noiseGain:.82, decay:.185, type:'bandpass' as BiquadFilterType };
+    case 'wetGrass': return { heel:69, frequency:1130, variation:520, q:.63, noiseGain:.76, decay:.185, type:'bandpass' as BiquadFilterType };
+    case 'wetGravel': return { heel:83, frequency:1050, variation:650, q:.79, noiseGain:.86, decay:.155, type:'bandpass' as BiquadFilterType };
     case 'wood': return { heel:104, frequency:560, variation:270, q:2.3, noiseGain:0.42, decay:0.10, type:'bandpass' as BiquadFilterType };
     case 'mud': return { heel:66, frequency:510, variation:380, q:.55, noiseGain:0.80, decay:0.20, type:'bandpass' as BiquadFilterType };
     case 'grass': return { heel:76, frequency:1800, variation:850, q:0.8, noiseGain:0.65, decay:0.145, type:'bandpass' as BiquadFilterType };
@@ -808,7 +811,7 @@ export class CosmicAudioEngine {
       bp.type = timbre.type;
       bp.frequency.setValueAtTime(timbre.frequency + Math.random() * timbre.variation, now);
       bp.Q.setValueAtTime(timbre.q, now);
-      if (kind === 'grass' || kind === 'water' || kind === 'mud') {
+      if (kind === 'grass' || kind === 'water' || kind === 'mud' || kind === 'snow' || kind === 'wetGrass' || kind === 'wetGravel') {
         bp.frequency.exponentialRampToValueAtTime(timbre.frequency * 0.65, now + timbre.decay);
       }
       const ng = this.ctx.createGain();

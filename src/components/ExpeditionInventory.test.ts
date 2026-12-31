@@ -39,3 +39,14 @@ test('empty inventory is honest and non-action samples do not display a use butt
   assert.match(render({open:true,items:[]}),/mochila está vazia/);
   assert.doesNotMatch(render({open:true,selectedId:'sample',onUse:()=>{}}),/expedition-inventory__use/);
 });
+
+test('bottom hotbar has four numbered slots, selected item and explicit use without opening the bag',()=>{
+  const html=render({selectedId:'lantern',onSelect:()=>{},onUse:()=>{}});
+  assert.match(html,/Barra de itens da expedição/);
+  assert.match(html,/Selecionar Lanterna/);
+  assert.match(html,/Slot 3 vazio/);
+  assert.match(html,/Slot 4 vazio/);
+  assert.match(html,/Usar Lanterna: Apagar/);
+  assert.match(html,/<kbd>Q<\/kbd>/);
+  assert.doesNotMatch(html,/role="dialog"/);
+});

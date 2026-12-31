@@ -104,3 +104,20 @@ test('three new stations have real stairs, clear doorways, wall collisions and t
   assert.ok(EARTH_LANDMARKS.ranger.x===EARTH_STATIONS[1].x);
   fx.dispose();assert.equal(fx.group.children.length,0);
 });
+
+test('science access ramp is continuously walkable, visible, and excludes real edge handrails',async()=>{
+  const {EARTH_STATIONS}=await import('./EarthWorldModels');
+  const station=EARTH_STATIONS.find(s=>s.id==='science')!;
+  const fx=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:true});
+  fx.update(station.x,station.z+7,5,.30,.9,.5,'high',true,.8);
+  const a=fx.walkableHeight(station.x,station.z+4.10)!;
+  const b=fx.walkableHeight(station.x,station.z+4.14)!;
+  const c=fx.walkableHeight(station.x,station.z+4.18)!;
+  assert.ok(a>b&&b>c&&Math.abs((a-b)-(b-c))<.002);
+  assert.equal(fx.isBlocked(station.x,station.z+4.18),false);
+  assert.equal(fx.isBlocked(station.x+.99,station.z+4.18),true);
+  assert.ok(fx.group.getObjectByName('science-wind-banner'));
+  const roof=fx.group.getObjectByName('science-architecture-science-roof') as THREE.InstancedMesh;
+  assert.equal((roof.material as THREE.Material).customProgramCacheKey(),'earth-roof-weather-v1');
+  fx.dispose();
+});

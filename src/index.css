@@ -1851,3 +1851,103 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
  .expedition-hud__eyebrow { font-size:9px; }
  .expedition-inventory__context[data-touch=true] { max-width:min(300px,80vw); }
 }
+
+
+/* Expedition v11 — instruments rather than cards. The landscape stays open;
+   field information is grouped in a very small mission strip and hotbar. */
+.expedition-hud { --exp-paper:#101b21db; --exp-line:#8ec6ca38; --exp-ink:#eff7f8; --exp-muted:#b7c9cb; --exp-accent:#8bd6cb; --exp-paper-solid:#142229; gap:4px; }
+.expedition-hud__top { grid-template-columns:minmax(205px, min(29vw,288px)) minmax(0,1fr); gap:7px; }
+.expedition-hud__mission { background:linear-gradient(145deg,#101b21d9,#101b219e); border:1px solid #92bdc536; border-radius:8px; box-shadow:0 3px 13px #02080c33; padding:6px 8px 4px; gap:3px; }
+.expedition-hud__identity-main { gap:6px; }
+.expedition-hud__identity h2 { font-size:clamp(15px,1.35vw,18px); line-height:1.15; }
+.expedition-hud__heading-value { font-size:12px; }
+.expedition-hud__field-mark { width:22px; height:29px; }
+.expedition-hud__heading .expedition-hud__edition { display:none; }
+.expedition-hud__waypoint { padding-top:3px; gap:1px; }
+.expedition-hud__waypoint-mark { width:22px; height:22px; }
+.expedition-hud__waypoint-title h3 { font-size:12px; }
+.expedition-hud__waypoint-readouts { padding-left:26px; }
+.expedition-hud__status { gap:3px 6px; }
+.expedition-hud__action,.expedition-hud__selector { background:#101b21db; border:1px solid #92bdc53b; border-radius:6px; box-shadow:0 2px 8px #02050925; }
+.expedition-hud__controls { gap:4px; }
+.expedition-hud__primary-options,.expedition-hud__actions { gap:4px; }
+.expedition-hud__hints { background:#101b219e; border-radius:5px; font-size:10px; }
+.expedition-hud:has(.expedition-inventory__belt) .expedition-hud__bottom { padding-bottom:54px; }
+.expedition-hud__driving { padding:3px 4px; background:#193d4490; border-radius:3px; }
+.expedition-inventory__objective { font-size:10px; line-height:1.25; }
+.expedition-inventory__belt {
+ position:fixed; left:50%; bottom:calc(52px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+ width:max-content; max-width:calc(100vw - 20px); z-index:29; padding:4px; gap:5px;
+ background:#0d181fdb; border:1px solid #9bc3c641; border-radius:8px; box-shadow:0 3px 16px #01040744;
+}
+.expedition-inventory__belt button,.expedition-inventory__slot { pointer-events:auto; background:#1b3038d9; color:var(--exp-ink); border:1px solid #8bbfc23e; border-radius:5px; }
+.expedition-inventory__belt button:hover { border-color:var(--exp-accent); }
+.expedition-inventory__toggle { width:44px; min-height:42px; padding:3px; justify-content:center; gap:3px; }
+.expedition-inventory__toggle kbd { font-size:9px; padding:1px 3px; }
+.expedition-inventory__slots { gap:4px; }
+.expedition-inventory__slot { width:45px; height:42px; min-height:42px; padding:8px 5px 7px; position:relative; display:grid; place-items:center; }
+.expedition-inventory__slot kbd { position:absolute; color:var(--exp-muted); top:2px; left:3px; font:9px/1 ui-monospace,monospace; }
+.expedition-inventory__slot[aria-pressed=true] { border-color:var(--exp-accent); background:#2a5359; box-shadow:inset 0 0 0 1px #8bd6cb66; }
+.expedition-inventory__slot--empty { background:#101b2166; color:#83a4a980; pointer-events:none; }
+.expedition-inventory__slot-count { right:4px; bottom:2px; font-size:10px; }
+.expedition-inventory__selection { min-width:82px; max-width:135px; display:flex; flex-direction:column; align-items:stretch; gap:2px; }
+.expedition-inventory__selection>span { color:var(--exp-muted); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-inline:3px; }
+.expedition-inventory__selection>small { color:var(--exp-muted); font-size:10px; }
+.expedition-inventory__belt .expedition-inventory__quick-use { display:flex; align-items:center; justify-content:center; gap:6px; min-height:24px; background:var(--exp-accent); color:#102329; font-weight:650; padding:3px 7px; }
+.expedition-inventory__quick-use kbd { font:9px/1 ui-monospace,monospace; color:#143f40; border:1px solid #285b5b80; border-radius:2px; padding:2px; }
+.expedition-inventory__capacity { font-size:9px; max-width:72px; }
+#surface-hud:has(> .expedition-hud .expedition-inventory__belt) #surface-touch-controls { bottom:calc(130px + env(safe-area-inset-bottom)); }
+.expedition-inventory__context[data-touch=true] { bottom:calc(250px + env(safe-area-inset-bottom)); }
+.surface-vehicle-controls {
+ position:absolute; inset:auto 12px 130px; z-index:30; display:flex; justify-content:space-between; align-items:end; pointer-events:none; touch-action:none;
+}
+.surface-vehicle-controls__steering,.surface-vehicle-controls__pedals { display:flex; align-items:end; gap:6px; pointer-events:none; }
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control {
+ pointer-events:auto; touch-action:none; user-select:none; min-width:48px; min-height:58px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:4px;
+ border:1px solid #afd6d466; border-radius:8px; color:#edf9f5; background:#132932cc; font:600 10px/1.15 Inter,system-ui,sans-serif;
+}
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--left,
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--right { min-width:60px; min-height:58px; }
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--throttle { background:#21574fdc; min-width:55px; min-height:72px; border-color:#8bd6cb99; }
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--brake { background:#512e30dc; border-color:#f2aaa276; }
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control[aria-pressed=true] { background:#8bd6cb; color:#092529; border-color:#d2fff2; }
+#surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--brake[aria-pressed=true] { background:#f2aaa2; color:#361a1a; border-color:#ffddd0; }
+.surface-vehicle-controls button:focus-visible { outline:2px solid #b4ffeb; outline-offset:2px; }
+@media (max-width:600px) {
+ .expedition-hud__mission { width:min(288px,100%); padding:5px 7px; }
+ .expedition-hud__top { grid-template-columns:minmax(0,1fr); gap:4px; }
+ .expedition-hud__identity h2 { font-size:15px; }
+ .expedition-hud__action--exit { width:44px; padding:0; margin-left:auto; }
+ .expedition-hud__action--exit>span { display:none; }
+ .expedition-hud__graphics-settings .expedition-hud__graphics-action { width:61px; }
+ .expedition-hud__primary-options .expedition-hud__selector { flex-basis:96px; }
+ .expedition-inventory__belt .expedition-inventory__capacity { display:none; }
+ .expedition-inventory__belt .expedition-inventory__slot { width:41px; min-width:41px!important; height:46px; }
+ .expedition-inventory__belt .expedition-inventory__toggle { min-width:44px; height:46px; }
+ .expedition-inventory__belt .expedition-inventory__quick-use { min-height:31px; font-size:11px; }
+ .expedition-inventory__selection { max-width:96px; min-width:67px; }
+ .expedition-hud[data-touch=true]:has(.expedition-inventory__belt) .expedition-hud__bottom { padding-bottom:0; }
+}
+@media(max-width:370px) {
+ .surface-vehicle-controls { inset-inline:8px; }
+ .surface-vehicle-controls__steering,.surface-vehicle-controls__pedals { gap:4px; }
+ #surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--left,
+ #surface-hud:has(> .expedition-hud) .surface-vehicle-controls .vehicle-control--right { min-width:51px; }
+ .expedition-inventory__belt { gap:3px; padding:3px; }
+ .expedition-inventory__slots { gap:3px; }
+}
+@media(max-height:540px) and (orientation:landscape) {
+ .expedition-hud__top { grid-template-columns:minmax(190px,31%) minmax(0,1fr); }
+ .expedition-hud__mission { max-height:calc(100dvh - 155px); overflow:auto; }
+ .expedition-inventory__context[data-touch=true] { bottom:112px; max-width:30vw; }
+ #surface-hud:has(> .expedition-hud .expedition-inventory__belt) #surface-touch-controls { bottom:100px; }
+ .expedition-inventory__belt { bottom:48px; }
+}
+
+/* Short displays leave room for the driving prompt and inset touch controls. */
+@media(max-width:420px) and (max-height:720px) and (orientation:portrait) {
+ .expedition-hud[data-riding=true] .expedition-inventory__context[data-touch=true] { bottom:calc(230px + env(safe-area-inset-bottom)); }
+}
+@media(max-height:540px) and (orientation:landscape) {
+ .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__mission { max-height:calc(100dvh - 210px); }
+}

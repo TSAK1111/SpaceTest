@@ -12,7 +12,7 @@ import {FACE_ATLAS_PNG} from './AvatarFaceScanTexture';
 export type EarthAvatarState='idle'|'walk'|'sprint'|'crouch'|'jump'|'fall'|'swim'|'ride';
 export interface EarthAvatarFrame {
   dt:number;velocityX:number;velocityZ:number;verticalVelocity?:number;
-  yaw:number;state:EarthAvatarState;grounded?:boolean;time?:number;
+  yaw:number;state:EarthAvatarState;grounded?:boolean;time?:number;pivoting?:boolean;
 }
 export interface EarthAvatarHandle {group:THREE.Group;update(frame:EarthAvatarFrame):void;dispose():void;}
 const TAU=Math.PI*2;
@@ -431,7 +431,7 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
   let phase=0,elapsed=0,disposed=false,blendSpeed=0;
   let previousX=0,previousZ=0,previousYaw=0,previousVertical=0,wasGrounded=true,initialized=false;
   let turnRate=0,landing=0,landingStrength=0,stumble=0,stumbleSide=1,cooldown=0;
-  const rideGrip=new THREE.Vector3();
+  const rideGrip=new THREE.Vector3();let rideBlend=0,wasRiding=false,dismountPulse=0;
   const lerpAngle=(a:number,b:number,t:number)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t;
   function solveLeg(leg:LegRig,y:number,z:number,x:number,blend:number){
     // 3D two-bone leg IK: solve roll from lateral target and sagittal flexion
@@ -461,6 +461,9 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
     const speed=Math.hypot(vx,vz),previousSpeed=Math.hypot(previousX,previousZ);
     const run=frame.state==='sprint',crouch=frame.state==='crouch',swim=frame.state==='swim',ride=frame.state==='ride',air=frame.state==='jump'||frame.state==='fall';
     const grounded=frame.grounded!==false&&!air&&!swim&&!ride,moving=frame.state==='walk'||run||crouch;
+    if(wasRiding&&!ride)dismountPulse=1;
+    rideBlend=mix(rideBlend,ride?1:0,1-Math.exp(-dt*6.5));
+    dismountPulse=Math.max(0,dismountPulse-dt*2.8);wasRiding=ride;
     const turning=grounded&&Math.abs(turnRate)>.28&&speed<.32;
     const acceleration=dt>0?clamp((speed-previousSpeed)/dt,-9,9):0;
     cooldown=Math.max(0,cooldown-dt);
@@ -496,7 +499,7 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
     const hipY=ride?HIP_BASE+.008:swim?HIP_BASE-.24:crouch?HIP_BASE-.17:HIP_BASE+bob-(run?.014:0)-landPulse-stumble*.023;
     torso.position.y=mix(torso.position.y,hipY,blend);
     torso.position.z=mix(torso.position.z,grounded?clamp(-acceleration*.0028,-.022,.022)+stumble*.018:0,blend);
-    const lean=ride?-.47:swim?-.98:crouch?.34:run?.145:air?.065:.025;
+    const lean=ride?-.47*rideBlend:swim?-.98:crouch?.34:run?.145:air?.065:.025;
     chest.rotation.x=mix(chest.rotation.x,lean+(!swim?clamp(acceleration*.006,-.045,.048)+landPulse*.82+stumble*.08:0),blend);
     chest.rotation.z=mix(chest.rotation.z,ride?clamp(-turnRate*.04,-.11,.11):swim?Math.sin(phase)*.12:walkSway*.026*blendSpeed+idleShift*.85+dirX*.035+correction*.11-clamp(turnRate*.018,-.07,.07),blend);
     chest.rotation.y=mix(chest.rotation.y,ride?clamp(turnRate*.025,-.08,.08):swim?Math.cos(phase)*.16:Math.sin(phase+.22)*.057*blendSpeed-clamp(turnRate*.06,-.19,.19)+correction*.06,blend);
@@ -514,9 +517,14 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
       if(ride){
         // Seat root is placed by the scooter controller. Feet rest on the
         // real step-through floorboard and arms solve toward the handle grips.
-        const tX=side*.142/EARTH_AVATAR_BODY_SCALE-torso.position.x-leg.hip.position.x;
-        const tY=(.354+.065-.12)/EARTH_AVATAR_BODY_SCALE-torso.position.y-leg.hip.position.y;
-        const tZ=(-.165-.045)/EARTH_AVATAR_BODY_SCALE-torso.position.z;
+        const pivot=frame.pivoting===true||(speed<.35&&Math.abs(turnRate)>.25);
+        const pivotSide=Math.sign(turnRate||1),plant=pivot&&side===pivotSide?clamp(Math.abs(turnRate)*.33,.22,1):0;
+        // On mount, the outside leg arcs over the low step-through chassis;
+        // when pivoting at walking pace, the balancing foot briefly lowers.
+        const mountArc=Math.sin((1-rideBlend)*Math.PI);
+        const tX=side*(.142+plant*.12+mountArc*(side<0?.075:.025))/EARTH_AVATAR_BODY_SCALE-torso.position.x-leg.hip.position.x;
+        const tY=(.354+.065-.12-plant*.31+mountArc*(side<0?.085:.025))/EARTH_AVATAR_BODY_SCALE-torso.position.y-leg.hip.position.y;
+        const tZ=(-.165-.045+plant*.09+mountArc*.03)/EARTH_AVATAR_BODY_SCALE-torso.position.z;
         solveLeg(leg,tY,tZ,tX,blend);
         group.updateWorldMatrix(true,true);
         const grip=rideGrip.set(side*.286,.940-.12,-.435-.045);
@@ -525,7 +533,7 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
         const d=clamp(grip.length(),.04,l1+l2-.004),aim=Math.atan2(-grip.z,-grip.y);
         const upper=aim-Math.acos(clamp((l1*l1+d*d-l2*l2)/(2*l1*d),-1,1));
         const elbow=Math.PI-Math.acos(clamp((l1*l1+l2*l2-d*d)/(2*l1*l2),-1,1));
-        arm.shoulder.rotation.x=lerpAngle(arm.shoulder.rotation.x,upper,blend);
+        arm.shoulder.rotation.x=lerpAngle(arm.shoulder.rotation.x,upper*rideBlend,blend);
         arm.shoulder.rotation.z=mix(arm.shoulder.rotation.z,roll,blend);
         arm.elbow.rotation.x=lerpAngle(arm.elbow.rotation.x,elbow,blend);
         arm.shoulder.rotation.y=mix(arm.shoulder.rotation.y,side*.03,blend);
@@ -559,6 +567,7 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
         if(turning){x+=Math.sin(p)*Math.abs(turnRate)*.019;z+=side*Math.sin(p)*.022;lift+=Math.max(0,Math.cos(p))*.040*blendSpeed;}
         if(stumble>.03){x+=side*stumble*.033;z+=side===stumbleSide?-.034*stumble:.018*stumble;}
         let y=ANKLE+lift-(torso.position.y-.024);
+        if(dismountPulse>0){const release=Math.sin((1-dismountPulse)*Math.PI);if(side<0){x-=.058*release;z+=.065*release;y+=.052*release;}}
         if(!moving&&!turning&&!air){z+=side*.012*(1-blendSpeed);x+=side*.008*(1-blendSpeed);}
         if(air){const rise=clamp(vertical*.055,-.08,.10);y=-.60+rise+side*.028;z=frame.state==='jump'?-side*.095:.045;x=side*.030;}
         solveLeg(leg,y,z,x,blend);

@@ -10,7 +10,7 @@ export const EARTH_SCOOTER_LENGTH=1.75;
 export interface EarthScooterFrame {
   dt:number;x:number;y:number;z:number;yaw:number;speed:number;
   /** Normalized steering [-1,1], left/right. */
-  steer:number;occupied:boolean;visible?:boolean;
+  steer:number;occupied:boolean;visible?:boolean;pivoting?:boolean;
 }
 export interface EarthScooterHandle {group:THREE.Group;update(frame:EarthScooterFrame):void;dispose():void;}
 type D={dispose():void};
@@ -152,7 +152,7 @@ export function createEarthScooter(options:{softwareGl?:boolean}={}):EarthScoote
   ell(bars,'round-headlight-glass',glass,[0,.370,-.132],[.073,.073,.024]);
   add(bars,'speedometer-bezel',use(res,new THREE.CylinderGeometry(.054,.054,.018,22)),chrome,[0,.447,.037]);
   add(bars,'speedometer-dial',use(res,new THREE.CylinderGeometry(.044,.044,.008,22)),dash,[0,.459,.037]);
-  round(bars,'speedometer-needle',cream,[.005,.465,.037],[.009,.006,.055],[0,.54,0]);
+  const needle=round(bars,'speedometer-needle',cream,[.005,.465,.037],[.009,.006,.055],[0,.54,0]);
   // Exhaust/muffler underneath rear cowl. Actual parked side stand folds away.
   rod(group,'exhaust-pipe',steel,[.115,.30,.20],[.18,.25,.66],.023);
   rod(group,'metal-exhaust-muffler',chrome,[.18,.26,.48],[.18,.27,.82],.046);
@@ -160,22 +160,40 @@ export function createEarthScooter(options:{softwareGl?:boolean}={}):EarthScoote
   const kickstand=new THREE.Group();kickstand.name='folding-side-stand';kickstand.position.set(-.16,.325,.12);group.add(kickstand);
   rod(kickstand,'side-stand',steel,[0,0,0],[-.15,-.30,.03],.018);
   rod(kickstand,'side-stand-foot',steel,[-.18,-.30,.03],[-.10,-.30,.03],.025);
-  let disposed=false,spin=0,previousSpeed=0,lean=0,steering=0;
+  // Separate sprung chassis from steering and rear wheel. Tires stay on the
+  // physical controller's terrain contact plane while the shell responds to
+  // actual vertical motion, throttle, braking and slow stationary pivots.
+  const chassis=new THREE.Group();chassis.name='sprung-scooter-chassis';
+  for(const child of [...group.children])if(child!==front&&child!==rear&&child!==kickstand)chassis.add(child);
+  group.add(chassis);
+  let disposed=false,spin=0,previousSpeed=0,lean=0,steering=0,heave=0,heaveVelocity=0,lastY=0,initialized=false,enginePhase=0,standFold=0,brakeGlow=.12;
   function update(frame:EarthScooterFrame){
     if(disposed)return;group.visible=frame.visible!==false;
     if(![frame.x,frame.y,frame.z,frame.yaw].every(Number.isFinite))return;
     const dt=Number.isFinite(frame.dt)?clamp(frame.dt,0,.1):0,speed=Number.isFinite(frame.speed)?frame.speed:0,steer=clamp(Number.isFinite(frame.steer)?frame.steer:0,-1,1);
+    const v=Math.abs(speed),accel=dt>0?clamp((v-previousSpeed)/dt,-10,10):0;
+    const slopeRate=initialized&&dt>0?clamp((frame.y-lastY)/dt,-2.5,2.5):0;
     group.position.set(frame.x,frame.y,frame.z);group.rotation.y=frame.yaw;
-    steering+=((steer*.53)-steering)*(1-Math.exp(-dt*13));front.rotation.y=-steering;
+    const pivot=frame.occupied&&(frame.pivoting===true||(v<.25&&Math.abs(steer)>.12));
+    steering+=((steer*(pivot?.72:.53))-steering)*(1-Math.exp(-dt*(pivot?15:12)));front.rotation.y=-steering;
     spin=(spin-speed*dt/EARTH_SCOOTER_WHEEL_RADIUS)%(Math.PI*2);
     frontWheel.rotation.x=rear.rotation.x=spin;
-    const target=frame.occupied?-steer*Math.min(.19,Math.abs(speed)*.019):.054;
-    lean+=(target-lean)*(1-Math.exp(-dt*9));group.rotation.z=lean;
-    kickstand.rotation.x=frame.occupied?1.47:0;
-    glass.emissiveIntensity=frame.occupied?.9:.20;
-    red.emissiveIntensity=frame.occupied&&previousSpeed-Math.abs(speed)>.10?.80:.12;
-    previousSpeed=Math.abs(speed);
+    const target=frame.occupied?-steer*(pivot?.025:Math.min(.22,v*.024)):.054;
+    lean+=(target-lean)*(1-Math.exp(-dt*8));group.rotation.z=lean;
+    enginePhase=(enginePhase+dt*(frame.occupied?9+Math.min(17,v*2.6):0))%(Math.PI*2);
+    const vibration=frame.occupied?Math.sin(enginePhase)*(.002+Math.min(.004,v*.0005)):0;
+    const targetHeave=frame.occupied?clamp(-Math.abs(slopeRate)*.009+vibration-accel*.0018,-.028,.015):-.003;
+    // Damped spring substeps remain stable with uneven frame times.
+    const steps=Math.max(1,Math.ceil(dt/.016)),h=dt/steps;
+    for(let k=0;k<steps;k++){heaveVelocity+=(targetHeave-heave)*112*h;heaveVelocity*=Math.exp(-h*15);heave=clamp(heave+heaveVelocity*h,-.04,.026);}
+    chassis.position.y=heave;chassis.rotation.x=clamp(accel*.0035,-.035,.035);bars.position.y=heave*.72;
+    standFold+=((frame.occupied?1.47:0)-standFold)*(1-Math.exp(-dt*10));kickstand.rotation.x=standFold;
+    glass.emissiveIntensity=frame.occupied?.87+Math.min(.10,v*.012):.20;
+    const desiredBrake=frame.occupied&&accel<-.6?.90:.12;brakeGlow+=(desiredBrake-brakeGlow)*(1-Math.exp(-dt*11));red.emissiveIntensity=brakeGlow;
+    needle.rotation.y=mixDial(v);
+    previousSpeed=v;lastY=frame.y;initialized=true;
   }
+  function mixDial(v:number){return .54-clamp(v/12,0,1)*2.05;}
   update({dt:.1,x:0,y:0,z:0,yaw:0,speed:0,steer:0,occupied:false});
   return {group,update,dispose(){if(disposed)return;disposed=true;group.removeFromParent();group.clear();for(const d of res)d.dispose();}};
 }

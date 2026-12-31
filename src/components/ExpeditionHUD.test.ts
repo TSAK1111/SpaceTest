@@ -71,13 +71,13 @@ test('field journal keeps secondary readouts accessible but initially collapsed'
   assert.match(html, /<svg class="expedition-hud__field-mark"/);
 });
 
-test('weather selector is an immediate native six-mode control and displays actual active weather', () => {
+test('weather selector is an immediate native seven-mode control and displays actual active weather', () => {
   const html = render({
     weatherMode:'auto', activeWeather:'Chuva', onWeatherModeChange:()=>{},
     viewMode:'FIRST_PERSON', onViewModeChange:()=>{}, touch:true
   });
   assert.match(html, /aria-label="Configuração de clima"/);
-  for (const label of ['Céu limpo','Nublado','Chuva','Temporal','Neblina','Automático']) assert.match(html,new RegExp(label));
+  for (const label of ['Céu limpo','Nublado','Chuva','Temporal','Neblina','Neve','Automático']) assert.match(html,new RegExp(label));
   assert.match(html, /value="auto" selected=""/);
   assert.match(html, /title="Clima atual"/);
   assert.match(html, /expedition-hud__weather-now/);
@@ -151,6 +151,6 @@ test('scooter driving legend names the real input and preserves contextual dismo
   assert.match(html,/A\/D direção/);
   assert.match(html,/Desmontar lambretinha/);
   assert.doesNotMatch(html,/<kbd>WASD<\/kbd> andar/);
-  assert.match(render({riding:true,touch:true}),/Joystick: acelerar \/ direção · Frear/);
+  assert.match(render({riding:true,touch:true}),/Setas: direção · Pedais: acelerar, ré e frear/);
   assert.doesNotMatch(render(),/Comandos da lambreta/);
 });

@@ -20,3 +20,12 @@ test('calm evening fireflies are budgeted and vanish in storms',()=>{
   fx.update(2,-197,-108,.18,.8,.8,'high');assert.equal(stars.visible,false);
   fx.dispose();
 });
+
+test('warm weather dragonflies are budgeted and wildlife respects settled snow',()=>{
+ const fx=createEarthFauna(()=>184);
+ const dragon=fx.group.getObjectByName('meadow-dragonflies') as THREE.InstancedMesh;
+ const butterfly=fx.group.getObjectByName('meadow-butterflies') as THREE.InstancedMesh;
+ fx.update(1,-197,-108,.9,.1,0,'low',0,0);assert.ok(dragon.visible);assert.equal(dragon.count,3);
+ fx.update(2,-197,-108,.9,.1,0,'high',0,.7);assert.equal(dragon.visible,false);assert.equal(butterfly.visible,false);
+ fx.dispose();
+});

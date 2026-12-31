@@ -25,3 +25,15 @@ test('storm and fog lower optical visibility while clear retains long vistas',()
  assert.ok(earthWeatherVisibility({fog:.94,rain:0})<70);
  assert.ok(earthWeatherVisibility({fog:.5,rain:1})<110);
 });
+
+test('selectable snow accumulates independently, melts slowly and reduces visibility',()=>{
+ const c=createEarthWeatherController('clear');c.setMode('snow');
+ const s=c.update(.1);assert.ok(s.snow>0&&s.snow<.2);assert.ok(s.snowCover>0&&s.snowCover<.05);
+ for(let i=0;i<200;i++)c.update(.1);
+ assert.ok(s.snow>.9&&s.snowCover>.8&&s.rain===0);
+ assert.ok(earthWeatherVisibility(s)<100);
+ c.setMode('clear');for(let i=0;i<100;i++)c.update(.1);
+ assert.ok(s.snow<.01&&s.snowCover>.6);assert.ok(s.wet>.1);
+ c.setMode('rain');for(let i=0;i<600;i++)c.update(.1);
+ assert.ok(s.snowCover<.05&&s.wet>.8);
+});

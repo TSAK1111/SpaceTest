@@ -10,10 +10,13 @@ struct EarthGroundDetail {
   vec3 normal;
   float roughness;
   float wetFilm;
+  float snowMask;
+  float rainRipple;
 };
 
 EarthGroundDetail earthGroundDetail(vec2 uv, vec3 base, vec3 normal, vec4 biome,
-                                    float footprint, float quality, float wetness) {
+                                    float footprint, float quality, float wetness, float snowCover,
+                                    float rainIntensity, float time) {
   EarthGroundDetail d;
   float trail = clamp(biome.w, 0., 1.);
   float rock = clamp(biome.y, 0., 1.) * (1.-trail);
@@ -24,9 +27,10 @@ EarthGroundDetail earthGroundDetail(vec2 uv, vec3 base, vec3 normal, vec4 biome,
   vec2 rot = mat2(.894,-.447,.447,.894)*uv;
   float wash = noise(rot*vec2(.062,.105)+vec2(13.,-11.));
   float mottling = noise(rot*vec2(.16,.27)+vec2(-31.,8.));
-  float pigment = (wash-.5)*.058+(mottling-.5)*.035;
+  float pigment = (wash-.5)*.125+(mottling-.5)*.068;
   vec3 albedo = base*(1.+pigment);
-  albedo += grass*vec3(.032,.040,-.012)*(wash-.5);
+  albedo += grass*vec3(.045,.045,-.017)*(wash-.5);
+  albedo=mix(albedo,albedo*vec3(.86,.93,.86)+vec3(.016,.022,.008),grass*.72);
   albedo += forestSoil*vec3(.018,.014,.006)*(mottling-.5);
   // Crag surfaces carry irregular mineral bands, not uniformly smooth triangles.
   float stratum = noise(vec2(rot.x*.23+normal.x*1.7,rot.y*.41+normal.z*.8));
@@ -57,10 +61,39 @@ EarthGroundDetail earthGroundDetail(vec2 uv, vec3 base, vec3 normal, vec4 biome,
     albedo=mix(albedo,albedo*vec3(.72,.77,.80)+vec3(.018,.017,.015),speck*(.36*trail+.26*rock));
   }
   // Water collects on compacted, relatively level material, never on steep rock.
-  float level=smoothstep(.77,.98,normal.y);
-  float puddleMask=smoothstep(.58,.82,noise(rot*.21+7.))*level*(trail*.78+forestSoil*.30);
-  d.wetFilm=wetness*wetness*puddleMask;
-  d.roughness=clamp(.84-.19*rock-.22*trail-.30*d.wetFilm,.24,.92);
+  float level=smoothstep(.66,.94,normal.y);
+  // Rain soaks the diffuse surface first; a second persistent film appears
+  // in coherent depressions and packed road material, ebbing as soil dries.
+  float depression=noise(rot*.45+7.)*.72+noise(rot*.17-14.)*.28;
+  float puddleMask=smoothstep(.32,.64,depression)*level*(trail*.96+forestSoil*.47+grass*.08);
+  d.wetFilm=smoothstep(.12,.94,wetness)*puddleMask;
+  d.roughness=clamp(.84-.19*rock-.22*trail-.54*d.wetFilm-.12*wetness,.16,.92);
+  // Deposition is thicker on gentle meadow slopes. Packed road tracks and
+  // steep crags retain exposed browns; the edges whiten gradually.
+  float drift=noise(rot*.10+vec2(18.,-4.))*.75+noise(rot*.43-8.)*.25;
+  float support=smoothstep(.35,.91,normal.y);
+  float accumulation=clamp(snowCover*(.66+.55*support+.32*drift)*(1.-trail*.34),0.,1.);
+  float snowMask=smoothstep(.07,.58,accumulation-(1.-drift)*.12);
+  d.snowMask=max(snowMask,biome.z*.22);
+  // Subtle blue-grey snow shadows tie to atmospheric ice without going flat white.
+  vec3 snowPigment=mix(vec3(.66,.75,.81),vec3(.93,.95,.96),.50+.30*wash);
+  albedo=mix(albedo,snowPigment,d.snowMask);
+  d.wetFilm*=1.-snowMask*.88;
+  d.roughness=mix(d.roughness,.77,snowMask);
+  d.rainRipple=0.;
+  // Anti-aliased expanding raindrop rings fixed to world grid, only evaluated
+  // on wet surfaces near the camera. Different phases avoid a uniform wave.
+  if(d.wetFilm>.035&&rainIntensity>.025&&nearWeight>.025){
+    vec2 ripUV=uv*2.7;
+    vec2 cell=floor(ripUV);
+    float seed=hash(cell);
+    vec2 center=vec2(.18+.64*hash(cell+vec2(9.1,2.4)),.18+.64*hash(cell+vec2(4.9,16.2)));
+    float age=fract(time*(.87+.56*seed)+seed);
+    float r=length(fract(ripUV)-center);
+    float radius=.024+age*.43;
+    float ring=1.-smoothstep(.010,.045+footprint*.85,abs(r-radius));
+    d.rainRipple=ring*(1.-age)*rainIntensity*nearWeight*d.wetFilm;
+  }
   d.albedo=clamp(albedo,vec3(0.),vec3(1.));
   d.normal=relN;
   return d;

@@ -182,17 +182,17 @@ function padGradeAt(x:number,z:number,rd:number,out:PadGrade){
     out.grassMask=Math.min(out.grassMask,smooth(site.padRadius-.5,site.padRadius+2,d));
   }
 }
-/** The lambreta road is a distinct gravel cartway, 5.2 m wide, with
- * 1.1 m shoulders. Long rounded switchbacks use actual local-meter grades. */
-export const EARTH_ROAD_HALF_WIDTH=2.6;
-export const EARTH_ROAD_SHOULDER=1.1;
+/** The lambreta road is a distinct gravel cartway, 6.6 m wide, with
+ * 1.4 m shoulders. Long rounded switchbacks use actual local-meter grades. */
+export const EARTH_ROAD_HALF_WIDTH=3.3;
+export const EARTH_ROAD_SHOULDER=1.4;
 export const EARTH_ROAD_MAX_GRADE=.27;
 export interface EarthRoadRoute {id:string;points:readonly EarthTrailPoint[];width:number;}
 export interface EarthRoadSample {
   distance:number;weight:number;shoulder:number;drainage:number;grade:number;
   height:number;gradeWeight:number;
 }
-const ROAD_GRADE_FEATHER=11.8;
+const ROAD_GRADE_FEATHER=15.2;
 const roadScratch:EarthRoadSample={distance:Infinity,weight:0,shoulder:0,drainage:0,grade:0,height:0,gradeWeight:0};
 
 function roundedRoad(id:string,controls:readonly EarthTrailPoint[]):EarthRoadRoute {
@@ -205,14 +205,24 @@ function roundedRoad(id:string,controls:readonly EarthTrailPoint[]):EarthRoadRou
   for(let i=1;i<controls.length-1;i++){
     const a=controls[i-1],b=controls[i],c=controls[i+1];
     const d1=Math.hypot(b.x-a.x,b.z-a.z),d2=Math.hypot(c.x-b.x,c.z-b.z);
-    const cut=Math.min(13,d1*.30,d2*.30);
-    const p=trailPoint(mix(b.x,a.x,cut/d1),mix(b.z,a.z,cut/d1),mix(b.height,a.height,cut/d1));
-    const q=trailPoint(mix(b.x,c.x,cut/d2),mix(b.z,c.z,cut/d2),mix(b.height,c.height,cut/d2));
+    const ux=(b.x-a.x)/d1,uz=(b.z-a.z)/d1,vx=(c.x-b.x)/d2,vz=(c.z-b.z)/d2;
+    const turn=Math.acos(Math.max(-.9999,Math.min(.9999,ux*vx+uz*vz)));
+    const cross=ux*vz-uz*vx;
+    if(turn<.08||Math.abs(cross)<.0001){pushLine(b);continue;}
+    // True tangent circular fillet rather than a sharp polyline cusp.
+    // The longer road runs can support 6–7 m centerline radius.
+    const tangent=Math.tan(turn*.5);
+    const cut=Math.min(7*tangent,d1*.43,d2*.43);
+    const radius=cut/tangent,side=Math.sign(cross);
+    const p=trailPoint(b.x-ux*cut,b.z-uz*cut,mix(b.height,a.height,cut/d1));
+    const q=trailPoint(b.x+vx*cut,b.z+vz*cut,mix(b.height,c.height,cut/d2));
+    const cx=p.x-uz*side*radius,cz=p.z+ux*side*radius;
+    const theta=Math.atan2(p.z-cz,p.x-cx);
     pushLine(p);
-    const n=Math.max(5,Math.ceil(cut*1.45/2));
+    const n=Math.max(3,Math.ceil(turn*radius/1.1));
     for(let j=1;j<=n;j++){
-      const t=j/n,k=1-t;
-      points.push(trailPoint(k*k*p.x+2*k*t*b.x+t*t*q.x,k*k*p.z+2*k*t*b.z+t*t*q.z,k*k*p.height+2*k*t*b.height+t*t*q.height));
+      const t=j/n,ang=theta+turn*side*t;
+      points.push(j===n?q:trailPoint(cx+Math.cos(ang)*radius,cz+Math.sin(ang)*radius,mix(p.height,q.height,t)));
     }
   }
   pushLine(controls[controls.length-1]);
@@ -246,25 +256,63 @@ function contourRoad(id:string,controls:readonly EarthTrailPoint[]):EarthRoadRou
   return {id,points,width:EARTH_ROAD_HALF_WIDTH*2};
 }
 const roadMainControls=[
-  trailPoint(-210,-103,184),trailPoint(-200,-70,summitGrade(-200)),trailPoint(-195,-164,summitGrade(-195)),
-  trailPoint(-181,-68,summitGrade(-181)),trailPoint(-158,-180,summitGrade(-158)),
-  trailPoint(-154,-162.08,summitGrade(-154)),trailPoint(-133,-68,summitGrade(-133)),
-  trailPoint(-108,-176,summitGrade(-108)),trailPoint(-83,-70,summitGrade(-83)),
-  trailPoint(-58,-174,summitGrade(-58)),trailPoint(-33,-70,summitGrade(-33)),
-  trailPoint(-10,-165,summitGrade(-10)),trailPoint(-2,-95,summitGrade(-2)),trailPoint(earthTrailCenter(-120),-120,5.3),
+  trailPoint(-210,-103,184),trailPoint(-198,-94,181.0),trailPoint(-195,-198,summitGrade(-195)),
+  trailPoint(-181,-39,summitGrade(-181)),trailPoint(-158,-204,summitGrade(-158)),
+  trailPoint(-154,-176,summitGrade(-154)),trailPoint(-133,-39,summitGrade(-133)),
+  trailPoint(-108,-204,summitGrade(-108)),trailPoint(-83,-39,summitGrade(-83)),
+  trailPoint(-58,-198,summitGrade(-58)),trailPoint(-33,-48,summitGrade(-33)),
+  trailPoint(-19,-145,summitGrade(-19)),trailPoint(-8,-126,summitGrade(-8)),trailPoint(earthTrailCenter(-120),-120,5.3),
 ];
-const mainRoad=contourRoad('summit-switchback',roadMainControls);
+const mainRoad=roundedRoad('summit-switchback',roadMainControls);
+// Smooth the whole descent with fixed endpoints. A local forward/backward
+// limiter alone can accidentally lower the summit start when it encounters
+// a tightly curved hairpin. Feasible bounds preserve both ends.
+function gradeMainRoad(route:EarthRoadRoute){
+  const p=route.points,distances=[0];let total=0;
+  for(let i=1;i<p.length;i++){total+=Math.hypot(p[i].x-p[i-1].x,p[i].z-p[i-1].z);distances.push(total);}
+  const start=184,end=5.3,max=.27;
+  const lower:number[]=[],upper:number[]=[];
+  for(let i=0;i<p.length;i++){
+    const s=distances[i],remaining=total-s;
+    const lo=Math.max(start-max*s,end-max*remaining),hi=Math.min(start+max*s,end+max*remaining);
+    const east=p[i].x-EARTH_SPAWN_X;
+    const vista=smooth(5,16,east)*(1-smooth(195,210,east))*(1-smooth(12+east*.46,24+east*.57,Math.abs(p[i].z-EARTH_SPAWN_Z)));
+    // Cut road terraces into the vista slope rather than raising an embankment
+    // across the lake's line of sight. The conservative envelope anticipates
+    // the downhill gain before each hairpin.
+    const desired=i===0?start:i===p.length-1?end:summitGrade(p[i].x)-vista*3.4;
+    const feasible=Math.max(lo,Math.min(hi,desired));
+    lower[i]=upper[i]=feasible;
+  }
+  // Symmetric Lipschitz envelopes anticipate a descent before a tight turn
+  // instead of delaying all the required elevation loss until after it.
+  for(let i=1;i<p.length;i++){
+    const cap=max*(distances[i]-distances[i-1]);
+    lower[i]=Math.min(lower[i],lower[i-1]+cap);
+    upper[i]=Math.max(upper[i],upper[i-1]-cap);
+  }
+  for(let i=p.length-2;i>=0;i--){
+    const cap=max*(distances[i+1]-distances[i]);
+    lower[i]=Math.min(lower[i],lower[i+1]+cap);
+    upper[i]=Math.max(upper[i],upper[i+1]-cap);
+  }
+  for(let i=0;i<p.length;i++)p[i].height=lower[i];
+  p[0].height=start;p[p.length-1].height=end;
+}
+gradeMainRoad(mainRoad);
+const rangerJunction=mainRoad.points.reduce((best,p)=>
+  Math.hypot(p.x+154,p.z+162.08)<Math.hypot(best.x+154,best.z+162.08)?p:best,mainRoad.points[0]);
 export const EARTH_ROAD_ROUTES:readonly EarthRoadRoute[]=[
   mainRoad,
   roundedRoad('observatory-access',[
     trailPoint(-210,-103,184),trailPoint(-232,-104,184),trailPoint(-246,-119,183.5),
     trailPoint(-250,-135,182),trailPoint(-247,-146,181.4),trailPoint(-244,-153,181),
   ]),
-  contourRoad('ranger-access',[
-    trailPoint(-154,-162.08,summitGrade(-154)),trailPoint(-154,-97,143.5),trailPoint(-164,-82,145.2),
-    trailPoint(-165,-69,144.6),trailPoint(-162,-59,143.4),trailPoint(-153,-59,143),
+  roundedRoad('ranger-access',[
+    trailPoint(rangerJunction.x,rangerJunction.z,rangerJunction.height),trailPoint(-154,-97,143.5),
+    trailPoint(-164,-82,145.2),trailPoint(-165,-69,144.6),trailPoint(-162,-59,143.4),trailPoint(-153,-59,143),
   ]),
-  contourRoad('valley-lakeside',[
+  roundedRoad('valley-lakeside',[
     trailPoint(earthTrailCenter(-120),-120,5.3),
     trailPoint(earthTrailCenter(-136),-136,8.2),trailPoint(earthTrailCenter(-152),-152,11.7),
     trailPoint(earthTrailCenter(-170),-170,15.1),trailPoint(earthTrailCenter(-186),-186,17.5),
@@ -272,7 +320,7 @@ export const EARTH_ROAD_ROUTES:readonly EarthRoadRoute[]=[
     trailPoint(earthTrailCenter(-223),-223,11.1),trailPoint(earthTrailCenter(-235),-235,8.1),
     trailPoint(earthTrailCenter(-248),-248,6.3),
   ]),
-  contourRoad('station-access',[
+  roundedRoad('station-access',[
     trailPoint(earthTrailCenter(-223),-223,11.1),trailPoint(-25,-221,9.2),trailPoint(-17,-227,7),
   ]),
 ];
@@ -303,7 +351,7 @@ export function earthRoadSample(x:number,z:number,out:EarthRoadSample={distance:
     const qx=x-seg.a.x-seg.dx*t,qz=z-seg.a.z-seg.dz*t,sq=qx*qx+qz*qz;
     if(sq>=ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER)continue;
     const segHeight=mix(seg.a.height,seg.b.height,t);
-    const w=Math.pow(Math.max(0,1-sq/(ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER)),3)/(1+sq);
+    const w=Math.pow(Math.max(0,1-sq/(ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER)),2)*Math.exp(-sq/37);
     blendHeight+=segHeight*w;blendWeight+=w;
     if(sq>=best)continue;
     best=sq;out.height=segHeight;out.grade=seg.grade;
@@ -311,19 +359,22 @@ export function earthRoadSample(x:number,z:number,out:EarthRoadSample={distance:
   if(best>=ROAD_GRADE_FEATHER*ROAD_GRADE_FEATHER)return out;
   const d=Math.sqrt(best),edge=EARTH_ROAD_HALF_WIDTH;
   out.distance=d;
-  if(blendWeight>0)out.height=mix(out.height,blendHeight/blendWeight,smooth(edge+.15,edge+3,d));
+  // Continuous height blending across junctions avoids nearest-segment
+  // discontinuities. The branch geometry keeps unequal terraces separated.
+  if(blendWeight>0)out.height=blendHeight/blendWeight;
   out.weight=1-smooth(edge-.18,edge+.42,d);
   out.shoulder=smooth(edge-.22,edge+.32,d)*(1-smooth(edge+EARTH_ROAD_SHOULDER-.1,edge+EARTH_ROAD_SHOULDER+.65,d));
   out.drainage=smooth(edge+.62,edge+.94,d)*(1-smooth(edge+1.05,edge+1.45,d));
-  out.gradeWeight=1-smooth(edge+.65,ROAD_GRADE_FEATHER,d);
-  // Road crown is only 4 cm high, gutters 7 cm low; no scooter-trapping lip.
-  out.height+=.04*(1-smooth(0,edge,d))-.07*out.drainage;
+  out.gradeWeight=1-smooth(edge+1.15,ROAD_GRADE_FEATHER,d);
+  // Shallow road crown extends across shoulders, drainage is visual rather
+  // than a sharp channel that could trap a narrow wheel.
+  out.height+=.025*(1-smooth(0,edge+1.2,d))-.018*out.drainage;
   // Smoothly trim the road shoulder near the original summit arrival,
   // keeping the downhill panorama lip protected without discontinuous cuts.
   const eastLip=smooth(EARTH_SPAWN_X-1,EARTH_SPAWN_X+6,x)*(1-smooth(EARTH_SPAWN_X+12,EARTH_SPAWN_X+18,x));
   const lipBand=1-smooth(4,9,Math.abs(z-EARTH_SPAWN_Z));
   const lipMask=1-eastLip*lipBand*.65;
-  out.gradeWeight*=lipMask;
+  out.gradeWeight*=mix(1,lipMask,smooth(edge,edge+4,d));
   // Keep material and shoulder rendering continuous through the panorama lip.
   return out;
 }
@@ -419,18 +470,25 @@ function computeHeight(x:number,z:number,rd:number,halfWidth:number,trail:number
     // At a road/trail crossing the cartway center agrees with the contour
     // height; retain the footpath's lateral grade as the walker crosses it.
     const sharedValley=(1-smooth(1.5,4.5,Math.abs(x-earthTrailCenter(z))))*smooth(-258,-248,z)*(1-smooth(-120,-113,z));
-    const protectWalk=trail*smooth(.10,1.5,road.distance)*.998*(1-sharedValley);
+    const protectWalk=trail*smooth(EARTH_ROAD_HALF_WIDTH+.5,EARTH_ROAD_HALF_WIDTH+6,road.distance)*.97*(1-sharedValley);
     const eastDistance=x-EARTH_SPAWN_X;
     const panoramaMask=smooth(0,6,eastDistance)*(1-smooth(8+eastDistance*.43,16+eastDistance*.51,Math.abs(z-EARTH_SPAWN_Z)));
-    const targetRoad=mix(road.height,Math.min(road.height,h),panoramaMask);
+    const vistaLip=0;
+    const targetRoad=mix(road.height,Math.min(road.height,h),panoramaMask*smooth(EARTH_ROAD_HALF_WIDTH+1.2,EARTH_ROAD_HALF_WIDTH+8,road.distance));
     h=mix(h,targetRoad,road.gradeWeight*(1-protectWalk)*smooth(3,8,rd));
     // Existing switchback centerline and the cabin deck stay exact.
-    const cabinCore=1-smooth(.92,1.02,Math.hypot((x-EARTH_HABITAT_X)/15,(z-EARTH_HABITAT_Z)/13));
+    const cabinCore=1-smooth(.3,2.6,Math.hypot(Math.max(0,Math.abs(x-(EARTH_HABITAT_X+2))-7.2),Math.max(0,Math.abs(z-EARTH_HABITAT_Z)-7.5)));
     h=mix(h,EARTH_SUMMIT_HEIGHT,cabinCore);
-    h=mix(h,summitGrade(x),summitTrailWeight(x,z)*.99);
+    // Within the cartway the graded road takes precedence. Hiking paths
+    // meet it through a wide transition, not a cross-road ramp.
+    h=mix(h,summitGrade(x),summitTrailWeight(x,z)*.98*smooth(EARTH_ROAD_HALF_WIDTH+1.2,EARTH_ROAD_HALF_WIDTH+9,road.distance));
     h=mix(h,pad.height,pad.grade);
     // A tiny approach pad at the player spawn, ending directly at the vista.
-    h=mix(h,EARTH_SUMMIT_HEIGHT,1-smooth(.75,2.0,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z)));
+    const spawnPad=1-smooth(.75,2.0,Math.hypot(x-EARTH_SPAWN_X,z-EARTH_SPAWN_Z));
+    // Short, walkable arrival strip to the field lantern. Preserve the
+    // same coordinates and keep its interaction within the player's height.
+    const lanternApproach=1-smooth(.5,1.65,segmentDistance(x,z,EARTH_SPAWN_X,EARTH_SPAWN_Z,-203.6,-108.9));
+    h=mix(h,EARTH_SUMMIT_HEIGHT,Math.max(spawnPad,lanternApproach));
   }
   return h;
 }
@@ -531,7 +589,8 @@ export function earthTerrainPigment(field:EarthTerrainSample,detail:number,out:E
   const soil=field.bareSoil*.88;
   r=mix(r,mix(.53,.63,t),soil);g=mix(g,mix(.43,.53,t),soil);b=mix(b,mix(.32,.41,t),soil);
   const road=field.roadWeight;
-  r=mix(r,mix(.68,.73,t),road*.97);g=mix(g,mix(.57,.63,t),road*.97);b=mix(b,mix(.43,.50,t),road*.97);
+  const gravel=mix(.63,.72,t);
+  r=mix(r,gravel,road*.97);g=mix(g,gravel*.88,road*.97);b=mix(b,gravel*.71,road*.97);
   const shoulder=field.roadShoulder*.85;
   r=mix(r,.54,shoulder);g=mix(g,.48,shoulder);b=mix(b,.37,shoulder);
   r=mix(r,.39,field.roadDrainage*.5);g=mix(g,.37,field.roadDrainage*.5);b=mix(b,.29,field.roadDrainage*.5);

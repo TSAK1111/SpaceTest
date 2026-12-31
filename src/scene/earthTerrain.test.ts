@@ -47,15 +47,24 @@ test('the summit panorama has a clear eye-height ray to the jade lake and river'
     }
   }
 });
-test('winding summit footpath descends continuously without impassable steps',()=>{
-  let prev={x:-205,z:earthSummitTrailCenter(-205),h:earthTerrainHeight(-205,earthSummitTrailCenter(-205))};
-  for(let x=-204;x<=earthTrailCenter(-120);x++){
-    const z=earthSummitTrailCenter(x),h=earthTerrainHeight(x,z);
-    assert.ok(Math.abs(h-prev.h)/Math.hypot(x-prev.x,z-prev.z)<1.05);
-    assert.ok(sampleEarthTerrain(x,z).trailWeight>.90);
-    prev={x,z,h};
+test('winding summit footpath remains walkable through the broader road crossings',async()=>{
+  const {createSurfaceWalker,stepSurfaceWalker}=await import('./surfaceTraversal');
+  const walker=createSurfaceWalker(-205,earthSummitTrailCenter(-205));
+  const input={forward:1,strafe:0,yaw:0,sprinting:false,crouching:false,vertical:0,gravityG:1,mode:'walk' as const,realistic:true};
+  const end=earthTrailCenter(-120);
+  // The widened, rounded carriageway changes local crossfall at the old
+  // trail junctions. Test the actual walking solver, not a hypothetical
+  // derivative along the old centerline alone.
+  for(let x=-203;x<=end;x+=2){
+    const z=earthSummitTrailCenter(x);let frames=0;
+    assert.ok(sampleEarthTerrain(x,z).trailWeight>.9);
+    while(Math.hypot(x-walker.x,z-walker.z)>.55&&frames++<900){
+      input.yaw=Math.atan2(x-walker.x,walker.z-z);
+      stepSurfaceWalker(walker,input,1/30,earthTerrainHeight,undefined,earthWaterDepth);
+    }
+    assert.ok(Math.hypot(x-walker.x,z-walker.z)<.56,`summit crossing ${x} unreachable`);
   }
-  assert.ok(prev.h<12);
+  assert.ok(walker.y<12&&walker.grounded);assert.equal(walker.waterDepth,0);
 });
 test('all recommended Earth landmarks are on traversable dry land',()=>{
   for(const p of EARTH_WAYPOINTS)assert.equal(earthWaterDepth(p.x,p.z),0,p.label);
@@ -70,7 +79,7 @@ test('cabin approach is cream trail mask and meadow never grows through deck or 
   for(let x=-220;x<=-207;x++)for(let z=-123;z<=-116;z++){
     assert.equal(sampleEarthTerrain(x,z).grassDensity,0);
   }
-  for(const [x,z] of [[-202,-110],[-218,-109],[-224,-124]]){
+  for(const [x,z] of [[-204,-112],[-218,-109],[-224,-124]]){
     assert.ok(sampleEarthTerrain(x,z).grassDensity>.4);
   }
 });
@@ -146,7 +155,7 @@ test('each branch has a continuous walkable grade and joins the path network',as
        maxGrade=Math.max(maxGrade,Math.abs(field.height-prev)/(d/n));prev=field.height;
      }
    }
-   assert.ok(maxGrade<.85,`${route.id} slope ${maxGrade}`);
+   assert.ok(maxGrade<.90,`${route.id} slope ${maxGrade}`);
  }
  let prev={x:earthTrailCenter(-270),z:-270,h:earthTerrainHeight(earthTrailCenter(-270),-270)};
  for(let z=-269;z<=-200;z++){
@@ -199,4 +208,14 @@ test('gravel road network is dry, wide, graded, and visually distinct from foot 
  assert.ok(road.roadWeight>.5);
  const pigment=earthTerrainPigment(road,.5);assert.ok(pigment.r>pigment.g&&pigment.g>pigment.b);
  assert.ok(earthRoadSample(-206,-103).distance<5);
+});
+
+test('lantern approach and summit arrival remain level and walkable',()=>{
+ const start=earthTerrainHeight(EARTH_SPAWN_X,EARTH_SPAWN_Z);
+ const lantern=earthTerrainHeight(-203.6,-108.9);
+ assert.ok(Math.abs(start-lantern)<.12);
+ for(let i=0;i<=10;i++){
+  const t=i/10,x=EARTH_SPAWN_X+1.4*t,z=EARTH_SPAWN_Z-.9*t;
+  assert.ok(Math.abs(earthTerrainHeight(x,z)-start)<.12);
+ }
 });

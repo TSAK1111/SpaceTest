@@ -73,7 +73,7 @@ test('illustrated sky lighting transitions mint to rose to lavender night at the
 test('precipitation clouds attenuate sunlight and share weather uniforms without losing clear recovery',()=>{
   const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
   const frame={time:0,sunDir:new THREE.Vector3(0,.8,-.6),walkX:-215,walkZ:-120,observerHeight:184};
-  const weather={mode:'clear' as const,activeMode:'clear' as const,rain:0,cloud:.07,fog:0,windX:1,windZ:0,wet:0,lightning:0};
+  const weather={mode:'clear' as const,activeMode:'clear' as const,rain:0,snow:0,snowCover:0,cloud:.07,fog:0,windX:1,windZ:0,wet:0,lightning:0};
   fx.update({...frame,weather});const sunlight=fx.lighting.sunIntensity;
   fx.update({...frame,time:.1,weather:{...weather,mode:'thunder',activeMode:'thunder',rain:1,cloud:1,fog:.5,lightning:.6}});
   assert.ok(fx.lighting.sunIntensity<sunlight*.3);
@@ -98,7 +98,7 @@ test('local night palette is cool and walkable, without daylight-strength illumi
 test('dense fog horizon uses exactly the same tint as world terrain fog',()=>{
   const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
   fx.update({time:0,sunDir:new THREE.Vector3(0,.8,-.6),walkX:0,walkZ:0,observerHeight:180,
-    weather:{mode:'fog',activeMode:'fog',rain:0,cloud:.5,fog:.94,wet:.24,windX:.35,windZ:.55,lightning:0}});
+    weather:{mode:'fog',activeMode:'fog',rain:0,snow:0,snowCover:0,cloud:.5,fog:.94,wet:.24,windX:.35,windZ:.55,lightning:0}});
   assert.ok(fx.mesh.material.uniforms.uGroundFogTint.value.equals(fx.lighting.fogColor));
   fx.dispose();
 });
@@ -116,4 +116,14 @@ test('artificial moon enters current vista once and stays anchored until next ni
   fx.update({...frame,time:.3,viewYaw:-2});
   assert.ok(fx.moonDirection.x<0&&!moon.equals(fx.moonDirection));
   fx.dispose();
+});
+
+test('snow weather provides cool bright haze and subdued direct sunlight',()=>{
+ const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
+ const frame={time:0,sunDir:new THREE.Vector3(0,.8,-.6),walkX:0,walkZ:0,observerHeight:180,
+   weather:{mode:'snow' as const,activeMode:'snow' as const,rain:0,snow:.94,snowCover:.7,cloud:.91,fog:.44,windX:3.7,windZ:-1.5,wet:.18,lightning:0}};
+ fx.update(frame);assert.ok(fx.lighting.fogColor.b>fx.lighting.fogColor.r);
+ assert.ok(fx.lighting.sunIntensity<.25);
+ assert.equal(fx.mesh.material.uniforms.uSnow.value.x,.94);assert.equal(fx.mesh.material.uniforms.uSnow.value.y,.7);
+ assert.ok(fx.mesh.material.uniforms.uGroundFogTint.value.equals(fx.lighting.fogColor));fx.dispose();
 });

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EARTH_HABITAT_X,EARTH_HABITAT_Z } from './earthTerrain';
 import type { EarthDetail } from '../utils/earthGraphics';
-import {buildEarthStationModels, EARTH_STATIONS, isStationPreserve, type EarthStation} from './EarthStationModels';
+import {buildEarthStationModels, EARTH_STATIONS, isStationPreserve, roofWeather, type EarthStation} from './EarthStationModels';
 export { EARTH_STATIONS } from './EarthStationModels';
 
 export interface EarthModelSample {
@@ -25,7 +25,7 @@ export interface EarthWorldModelOptions {
 export interface EarthWorldModelHandle {
   group: THREE.Group;
   readonly stations:readonly EarthStation[];
-  update(walkX:number,walkZ:number,time?:number,light?:number,wind?:number,wet?:number,detail?:EarthDetail,shadows?:boolean):void;
+  update(walkX:number,walkZ:number,time?:number,light?:number,wind?:number,wet?:number,detail?:EarthDetail,shadows?:boolean,snowCover?:number):void;
   isBlocked(x:number,z:number):boolean;
   walkableHeight(x:number,z:number):number|null;
   dispose():void;
@@ -45,14 +45,14 @@ function shadedMaterial(color:number,roughness=.85,metalness=0){
 }
 function vertexMaterial(){return new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.88,metalness:0,vertexColors:true,transparent:true,depthWrite:true,depthTest:true});}
 
-function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:number}){
+function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:number},snow:{value:number}){
   const mat=vertexMaterial();
   mat.onBeforeCompile=shader=>{
-    shader.uniforms.uCanopyWind=wind;shader.uniforms.uCanopyTime=time;shader.uniforms.uCanopyWet=wet;
-    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vAlpineFoliage;\nuniform float uCanopyWind; uniform float uCanopyTime;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAlpineFoliage=position;\nfloat phase=position.x*2.7+position.z*3.9;\n#ifdef USE_INSTANCING\nphase+=instanceMatrix[3].x*.17+instanceMatrix[3].z*.23;\n#endif\nfloat bending=pow(max(0.,position.y),2.)*(.012+.043*uCanopyWind);\ntransformed.x+=bending*(sin(uCanopyTime*1.6+phase)+.22*sin(uCanopyTime*3.4+phase));\ntransformed.z+=bending*.5*cos(uCanopyTime*1.2+phase);');
+    shader.uniforms.uCanopyWind=wind;shader.uniforms.uCanopyTime=time;shader.uniforms.uCanopyWet=wet;shader.uniforms.uCanopySnow=snow;
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vAlpineFoliage; varying float vSnowUp;\nuniform float uCanopyWind; uniform float uCanopyTime;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAlpineFoliage=position; vSnowUp=normal.y;\nfloat phase=position.x*2.7+position.z*3.9;\n#ifdef USE_INSTANCING\nphase+=instanceMatrix[3].x*.17+instanceMatrix[3].z*.23;\n#endif\nfloat bending=pow(max(0.,position.y),2.)*(.012+.043*uCanopyWind);\ntransformed.x+=bending*(sin(uCanopyTime*1.6+phase)+.22*sin(uCanopyTime*3.4+phase));\ntransformed.z+=bending*.5*cos(uCanopyTime*1.2+phase);');
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-      varying vec3 vAlpineFoliage;
-      uniform float uCanopyWet;
+      varying vec3 vAlpineFoliage; varying float vSnowUp;
+      uniform float uCanopyWet; uniform float uCanopySnow;
       float alpineGrain(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
       float alpineNoise(vec3 p){
         vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
@@ -64,9 +64,11 @@ function vegetationMaterial(wind:{value:number},time:{value:number},wet:{value:n
       float coarse=alpineNoise(vAlpineFoliage*vec3(31.0,39.0,31.0));
       diffuseColor.rgb*=mix(1.0,.69+leafGrain*.42+coarse*.20,1.0-smoothstep(.016,.055,footprint));
       diffuseColor.rgb*=mix(1.0,.79,uCanopyWet);
+      float snowMask=smoothstep(.15,.72,vSnowUp)*smoothstep(.12,.40,vAlpineFoliage.y)*smoothstep(.20,.88,uCanopySnow+coarse*.28)*smoothstep(.01,.20,uCanopySnow);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.88,.88),snowMask*.86);
       `);
   };
-  mat.customProgramCacheKey=()=> 'alpine-needle-grain-v2';return mat;
+  mat.customProgramCacheKey=()=> 'alpine-needle-grain-v3';return mat;
 }
 
 function tintGeo(geometry:THREE.BufferGeometry,dark:number,light:number,seed:number,vertical=.33){
@@ -292,7 +294,7 @@ const STAIRS_HALF=1.00,STAIRS_END=7.25;
 const DECK_LIFT=.60;
 const SOLAR_X=-6.65,SOLAR_Z=-1.8;
 
-interface HabitatDetails {group:THREE.Group;deckY:number;windows:THREE.MeshStandardMaterial;panes:THREE.Mesh[];}
+interface HabitatDetails {group:THREE.Group;deckY:number;windows:THREE.MeshStandardMaterial;panes:THREE.Mesh[];snow:{value:number};wet:{value:number};}
 /** Detailed prefab research outpost. The footprint is meters, not orbital scale. */
 function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources:Disposable[]):HabitatDetails{
   const group=new THREE.Group();group.name='aurora-alpine-research-habitat';
@@ -320,6 +322,7 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   glass.emissive=new THREE.Color(0xf4ba8e);glass.emissiveIntensity=.03;
   const lamp=mat('amber-paper-lamps',0xffe4ad,.65);lamp.emissive=new THREE.Color(0xf8ad6c);lamp.emissiveIntensity=.8;
   const slateLight=mat('roof-fine-ribs',0x515562,.75,.03);
+  const snow={value:0},wet={value:0};roofWeather(slate,snow,wet);roofWeather(slateLight,snow,wet);
   const deck=DECK_LIFT;
   // Offset viewing platform wraps the cabin, extending far toward the valley.
   for(const xx of [-4.8,-.4,4.1,8.1])for(const zz of [-3.15,.4,4.05]){
@@ -372,6 +375,23 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   boxes.box(steel,[0,deck+2.56,2.85],[2.18,.12,.15]);
   boxes.box(accent,[-.98,deck+1.18,3.01],[.09,.23,.10]);
   boxes.box(lamp,[0,deck+2.71,3.01],[.56,.07,.18]);
+  // Actual parked sliding leaves, sill and warm recessed entrance luminaires.
+  // Door opening remains unchanged, panels sit adjacent to existing walls.
+  boxes.box(steel,[0,deck+2.64,3.12],[4.36,.078,.095]);
+  for(const side of [-1,1]){
+    const xx=side*1.57;
+    for(const edge of [-.45,.45])boxes.box(steel,[xx+edge,deck+1.23,3.04],[.068,2.39,.067]);
+    for(const edge of [.05,.72,2.40])boxes.box(steel,[xx,deck+edge,3.04],[.94,.085,.067]);
+    boxes.box(timberDark,[xx,deck+.36,3.09],[.81,.65,.038]);
+    pane('summit-open-sliding-door-glass',[xx,deck+1.52,3.10],[.80,1.57,.026]);
+    boxes.box(metal,[xx-side*.34,deck+1.11,3.158],[.055,.29,.045]);
+    boxes.box(steel,[xx,deck+2.48,3.13],[.20,.066,.079]);
+  }
+  boxes.box(metal,[0,deck+.014,2.86],[1.92,.027,.32]);
+  boxes.box(timberDark,[0,deck+.027,3.53],[1.48,.023,.69]);
+  for(let j=0;j<6;j++)boxes.box(timber,[-.60+j*.24,deck+.041,3.53],[.025,.012,.60]);
+  boxes.box(steel,[0,deck+2.66,3.34],[.91,.083,.27]);boxes.box(lamp,[0,deck+2.625,3.35],[.76,.036,.20]);
+  for(const side of [-1,1])for(const zz of [3.92,4.62])boxes.box(lamp,[side*.85,deck+.042,zz],[.10,.055,.17]);
   // Sloping roof folds, generous overhang, dark silhouette and restrained seams.
   const slopeAngle=Math.atan(roofSlope),roofSpan=10.6,roofMid=roofY(.0)+.14;
   boxes.box(slate,[0,roofMid,0],[roofSpan,.19,7.5],[0,0,slopeAngle]);
@@ -518,7 +538,7 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
   rods.rod(metal,[tx,ty,tz],[tx,ty+1.05,tz],.034);
   boxes.box(accent,[tx,ty+.89,tz],[.28,.28,.045]);
   boxes.flush('habitat-batched-hardware');rods.flush('habitat-batched-structure');
-  return {group,deckY,windows:glass,panes};
+  return {group,deckY,windows:glass,panes,snow,wet};
 }
 
 interface Candidate {x:number;z:number;height:number;scale:number;rotation:number;species:number;color:number;radius:number}
@@ -631,8 +651,8 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const hx=options.habitatX??EARTH_HABITAT_X,hz=options.habitatZ??EARTH_HABITAT_Z;
   const habitat=buildHabitat(options,hx,hz,resources);group.add(habitat.group);
   const stations=buildEarthStationModels(options,group);
-  const canopyWind={value:0},canopyTime={value:0},canopyWet={value:0};
-  const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet));
+  const canopyWind={value:0},canopyTime={value:0},canopyWet={value:0},canopySnow={value:0};
+  const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet,canopySnow));
   // Geometry detail only for the near field; silhouettes preserve distant forest
   // density without re-creating trees as individual objects.
   const pineNear=makePool(group,resources,'alpine-pine-near-instanced',createPineGeometry(27,false,software),foliageMaterial,software?220:390);
@@ -802,14 +822,15 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     if((Math.abs(dx-DECK_LEFT)<.14||Math.abs(dx-DECK_RIGHT)<.14)&&dz>DECK_BACK-.09&&dz<DECK_FRONT+.1)return true;
     if(Math.abs(dz-DECK_BACK)<.14&&dx>DECK_LEFT-.1&&dx<DECK_RIGHT+.1)return true;
     if(Math.abs(dz-DECK_FRONT)<.17&&Math.abs(dx)>STAIRS_HALF-.06&&dx>DECK_LEFT-.13&&dx<DECK_RIGHT+.13)return true;
+    if(Math.abs(Math.abs(dx)-STAIRS_HALF)<.09&&dz>DECK_FRONT&&dz<STAIRS_END)return true;
     for(let i=0;i<nCollider;i+=3){
       const xx=x-colliders[i],zz=z-colliders[i+1];if(xx*xx+zz*zz<colliders[i+2]**2)return true;
     }
     return false;
   }
-  function update(walkX:number,walkZ:number,time=0,light=1,wind=0,wet=0,detail:EarthDetail='high',shadows=true){
+  function update(walkX:number,walkZ:number,time=0,light=1,wind=0,wet=0,detail:EarthDetail='high',shadows=true,snowCover=0){
     if(disposed||!Number.isFinite(walkX)||!Number.isFinite(walkZ))return;
-    canopyTime.value=time;canopyWind.value=clamp(wind);canopyWet.value=clamp(wet);
+    canopyTime.value=time;canopyWind.value=clamp(wind);canopyWet.value=clamp(wet);canopySnow.value=clamp(snowCover);habitat.snow.value=clamp(snowCover);habitat.wet.value=clamp(wet);
     const changed=detail!==vegetationDetail||shadows!==shadowsEnabled;
     vegetationDetail=detail;shadowsEnabled=shadows;
     const cx=Math.floor(walkX/snapCell+.5),cz=Math.floor(walkZ/snapCell+.5);
@@ -824,7 +845,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     habitat.group.position.x=hx-walkX;habitat.group.position.z=hz-walkZ;
     habitat.windows.emissiveIntensity=.035+(1-clamp(light))*.27;
     for(const pane of habitat.panes)pane.renderOrder=8.2;
-    stations.update(walkX,walkZ,clamp(light));
+    stations.update(walkX,walkZ,clamp(light),time,wind,snowCover,wet);
   }
   update(hx+10,hz+12);
   return {group,stations:EARTH_STATIONS,update,isBlocked,walkableHeight,dispose(){

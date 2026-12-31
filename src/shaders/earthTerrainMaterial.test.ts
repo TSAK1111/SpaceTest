@@ -15,3 +15,8 @@ test('shader includes independently filtered grass, rock, trails and wet film',(
   for(const symbol of ['EarthGroundDetail','nearWeight','grass','rock','trail','wetFilm','relief','roughness','puddleMask'])
     assert.ok(EARTH_TERRAIN_DETAIL_GLSL.includes(symbol));
 });
+
+test('wet film and snowfall use separate persistent uniforms and world-space rain rings',()=>{
+  for(const symbol of ['snowCover','snowMask','rainIntensity','rainRipple','puddleMask','floor(ripUV)','fract(time','roughness']) assert.ok(EARTH_TERRAIN_DETAIL_GLSL.includes(symbol));
+  assert.ok(EARTH_TERRAIN_DETAIL_GLSL.includes('d.wetFilm*=1.-snowMask*.88'));
+});

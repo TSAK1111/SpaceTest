@@ -16,3 +16,13 @@ test('invalid telemetry does not poison audio and inactive engine remains gestur
   assert.doesNotThrow(()=>engine.updateEarthScooterAudio({speed:8,throttle:1,occupied:true}));
   assert.doesNotThrow(()=>engine.updateEarthScooterAudio(null));assert.doesNotThrow(()=>engine.dispose());
 });
+
+test('wet rolling, braking and slip add bounded tire noise; idle and coast unload combustion',()=>{
+  const base={speed:8,throttle:1,occupied:true};
+  const dry=earthScooterMix(base),wet=earthScooterMix({...base,wetness:1,slip:1,brake:true});
+  const coast=earthScooterMix({...base,throttle:0});
+  assert.ok(wet.tireGain>dry.tireGain && wet.tireGain<.1);
+  assert.ok(dry.combustionHz>coast.combustionHz&&dry.exhaustGain>coast.exhaustGain);
+  assert.equal(earthScooterMix({...base,speed:0,wetness:1,slip:1,brake:true}).tireGain,0);
+  assert.equal(earthScooterMix({...base,occupied:false,wetness:1}).tireGain,0);
+});

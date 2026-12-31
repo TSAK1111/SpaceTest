@@ -69,17 +69,24 @@ export function ExpeditionInventory({state,touch}:{state:ExpeditionInventoryStat
     ? `${state.discovered}/${state.totalDiscoveries} locais` : null;
 
   return <>
-    <div className="expedition-inventory__belt" aria-label="Equipamentos da expedição">
-      <button ref={toggleRef} type="button" className="expedition-inventory__toggle" aria-label="Abrir inventário" aria-expanded={open} aria-haspopup="dialog" onClick={()=>changeOpen(!open)}>
-        <Backpack size={18} aria-hidden="true"/><span>Mochila</span>{!touch&&<kbd>I</kbd>}
+    {!open && <div className="expedition-inventory__belt" data-touch={touch} aria-label="Barra de itens da expedição">
+      <button ref={toggleRef} type="button" className="expedition-inventory__toggle" aria-label="Abrir inventário" aria-expanded={open} aria-haspopup="dialog" onClick={()=>changeOpen(true)}>
+        <Backpack size={19} aria-hidden="true"/>{!touch&&<kbd>I</kbd>}
       </button>
-      {quickbar.length>0&&<div className="expedition-inventory__slots" role="group" aria-label="Itens rápidos">
-        {quickbar.map(item=><button key={item.id} type="button" className="expedition-inventory__slot" aria-label={`${item.name} · ${item.count} · detalhes`} title={`${item.name} · ${item.count}`} aria-pressed={item.id===selected?.id} onClick={()=>{select(item.id);changeOpen(true);}}>
-          <ItemIcon item={item}/><span className="expedition-inventory__slot-count">{item.count}</span>{item.active&&<i aria-label="Ativo"/>}
-        </button>)}
+      <div className="expedition-inventory__slots" role="group" aria-label="Itens rápidos">
+        {Array.from({length:4},(_,index)=>{
+          const item=quickbar[index];
+          return item?<button key={index} type="button" className="expedition-inventory__slot" aria-label={`Selecionar ${item.name} · ${item.count} · slot ${index+1}`} title={`${index+1} · ${item.name} · ${item.count}`} aria-pressed={item.id===selected?.id} onClick={()=>select(item.id)}>
+            <kbd>{index+1}</kbd><ItemIcon item={item} size={19}/><span className="expedition-inventory__slot-count">{item.count}</span>{item.active&&<i aria-label="Ativo"/>}
+          </button>:<div className="expedition-inventory__slot expedition-inventory__slot--empty" key={index} aria-label={`Slot ${index+1} vazio`}><kbd>{index+1}</kbd><span aria-hidden="true">·</span></div>;
+        })}
+      </div>
+      {selected && <div className="expedition-inventory__selection">
+        <span title={selected.name}>{selected.name}</span>
+        {selected.actionLabel&&state.onUse?<button type="button" className="expedition-inventory__quick-use" aria-label={`Usar ${selected.name}: ${selected.actionLabel}`} onClick={()=>state.onUse?.(selected.id)}>{selected.actionLabel}{!touch&&<kbd>Q</kbd>}</button>:<small>Item de campo</small>}
       </div>}
       {capacityText&&<span className="expedition-inventory__capacity" title="Carga da mochila">{capacityText}</span>}
-    </div>
+    </div>}
     {state.objective&&<p className="expedition-inventory__objective"><Map size={13} aria-hidden="true"/>{state.objective}</p>}
     {discoveryText&&<p className="expedition-inventory__objective"><span>Descobertas</span><strong>{discoveryText}</strong></p>}
     {(!open && (interaction || state.notice))&&<div className="expedition-inventory__context" data-touch={touch}>

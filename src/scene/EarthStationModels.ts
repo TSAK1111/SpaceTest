@@ -33,6 +33,27 @@ const use=<T extends D>(r:D[],x:T)=>{r.push(x);return x;};
 function material(r:D[],name:string,color:number,roughness=.86,metalness=0){
   const m=use(r,new THREE.MeshStandardMaterial({color,roughness,metalness,transparent:true,depthWrite:true,depthTest:true}));m.name=name;return m;
 }
+/** Slope-aware weathering on original roof materials. Snow collects on
+ * upward-facing surfaces; vertical fascia remains visible. No extra geometry. */
+export function roofWeather(mat:THREE.MeshStandardMaterial,snow:{value:number},wet:{value:number}){
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.uRoofSnow=snow;shader.uniforms.uRoofWet=wet;
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying float vRoofUp; varying vec3 vRoofLocal;')
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vRoofLocal=position;vec3 rn=normal;
+        #ifdef USE_INSTANCING
+          rn=normalize(mat3(instanceMatrix)*rn);
+        #endif
+        vRoofUp=normalize(mat3(modelMatrix)*rn).y;`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vRoofUp; varying vec3 vRoofLocal; uniform float uRoofSnow; uniform float uRoofWet;')
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        float grain=.5+.5*sin(vRoofLocal.x*34.0+sin(vRoofLocal.z*23.0)*1.7)*cos(vRoofLocal.z*29.0);
+        float layer=smoothstep(.2,.8,vRoofUp)*smoothstep(.10,.83,uRoofSnow+grain*.23)*smoothstep(.01,.20,uRoofSnow);
+        diffuseColor.rgb*=mix(1.0,.72,uRoofWet*(1.0-layer));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.87,.86),layer*.88);`);
+  };
+  mat.customProgramCacheKey=()=> 'earth-roof-weather-v1';return mat;
+}
 function texture(r:D[],kind:'wood'|'stone'|'metal'){
   const side=128,p=new Uint8Array(side*side*4);
   for(let y=0;y<side;y++)for(let x=0;x<side;x++){
@@ -73,15 +94,16 @@ function mesh(r:D[],root:THREE.Group,name:string,g:THREE.BufferGeometry,m:THREE.
   const o=new THREE.Mesh(use(r,g),m);o.name=name;o.position.set(...p);o.rotation.set(...rot);o.renderOrder=8;root.add(o);return o;
 }
 export interface StationModels {
-  update(x:number,z:number,light:number):void;isBlocked(x:number,z:number):boolean;
+  update(x:number,z:number,light:number,time?:number,wind?:number,snowCover?:number,wet?:number):void;isBlocked(x:number,z:number):boolean;
   walkableHeight(x:number,z:number):number|null;
   readonly stations:readonly EarthStation[];
   readonly shadowPads:readonly {x:number;z:number;rx:number;rz:number}[];
   dispose():void;
 }
 export function buildEarthStationModels(options:EarthWorldModelOptions,parent:THREE.Group):StationModels{
-  const resources:D[]=[],records:{station:EarthStation;root:THREE.Group;interior:THREE.Group;shape:Shape;ground:number;rects:Rect[];lamps:THREE.MeshStandardMaterial[];glass:THREE.MeshStandardMaterial}[]=[];
+  const resources:D[]=[],records:{station:EarthStation;root:THREE.Group;interior:THREE.Group;shape:Shape;ground:number;rects:Rect[];lamps:THREE.MeshStandardMaterial[];glass:THREE.MeshStandardMaterial;banner:THREE.Mesh;bannerTime:{value:number};bannerWind:{value:number};flame?:THREE.Group}[]=[];
   const boxGeo=use(resources,new THREE.BoxGeometry(1,1,1)),rodGeo=use(resources,new THREE.CylinderGeometry(1,1,1,8));
+  const stationSnow={value:0},stationWet={value:0};
   const woodMap=texture(resources,'wood'),stoneMap=texture(resources,'stone'),metalMap=texture(resources,'metal');
   const black=material(resources,'matte-ink-hardware',0x37464b,.74,.12);
   const steel=material(resources,'weathered-steel',0xabb9ac,.62,.25);
@@ -92,19 +114,22 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
   const lightWood=material(resources,'oiled-deck-boards',0xc8a17b,.90);lightWood.map=woodMap;
   const matCloth=material(resources,'textile-olive',0x697f72,.97);
   const pottery=material(resources,'coral-ceramic',0xc9796f,.93);
+  const foliage=material(resources,'planter-leaf-sage',0x56815f,.93),blossom=material(resources,'planter-alpine-blooms',0xd9968a,.95);
+  const screen=material(resources,'instrument-screen',0x274b58,.45);screen.emissive=new THREE.Color(0x4fa1a2);screen.emissiveIntensity=.28;
+  const leafGeo=use(resources,new THREE.IcosahedronGeometry(1,0));
   const cube=new THREE.BoxGeometry(1,1,1);
   use(resources,cube);
   for(const station of EARTH_STATIONS.slice(1)){
     const id=station.id as keyof typeof LAYOUTS,l=LAYOUTS[id],ground=options.sample(station.x,station.z).height,y=l.lift;
     const root=new THREE.Group();root.name='earth-station-'+id;root.position.set(station.x,ground,station.z);parent.add(root);
     const interior=new THREE.Group();interior.name=id+'-interior';root.add(interior);
-    const b=new Batch(boxGeo,root),r=new Batch(rodGeo,root),ib=new Batch(boxGeo,interior),ir=new Batch(rodGeo,interior);
+    const b=new Batch(boxGeo,root),r=new Batch(rodGeo,root),ib=new Batch(boxGeo,interior),ir=new Batch(rodGeo,interior),plants=new Batch(leafGeo,root);
     const rects:Rect[]=[];
     const collision=(cx:number,cz:number,rx:number,rz:number)=>rects.push([cx,cz,rx+.075,rz+.075]);
     const wall=material(resources,id+'-wall-cladding',id==='lodge'?0xb18a63:id==='science'?0xd9d6bd:0xc9bba4,.9);
     wall.map=id==='lodge'?woodMap:stoneMap;
     const roof=material(resources,id+'-roof',id==='lodge'?0x4c4b43:id==='science'?0x496d72:0x364352,.77,.08);
-    roof.map=metalMap;
+    roof.map=metalMap;roofWeather(roof,stationSnow,stationWet);
     const accent=material(resources,id+'-enamel',id==='lodge'?0xc76c55:id==='science'?0x529d9d:0xa78d71,.72);
     const lamp=material(resources,id+'-warm-lanterns',0xffe8ad,.67);lamp.emissive=new THREE.Color(0xffbf79);lamp.emissiveIntensity=.48;
     const glass=material(resources,id+'-window-glass',0x9ec6be,.29,.07);glass.opacity=.19;glass.depthWrite=false;glass.side=THREE.DoubleSide;glass.emissive=new THREE.Color(0xffc38a);glass.emissiveIntensity=.025;
@@ -123,9 +148,18 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       const dz=depth/plankCount;b.box(j%8===0?darkWood:lightWood,[0,y-.018,l.back+(j+.5)*dz],[l.deckX*2,.046,dz-.012]);
     }
     const steps=7,dz=(l.end-l.front)/steps,bottom=options.sample(station.x,station.z+l.end).height-ground;
-    for(let i=0;i<steps;i++){
+    if(id==='science'){
+      // True sloped accessible ramp instead of visually sloped but discrete
+      // physics steps. The top surface matches walkableHeight exactly.
+      const run=l.end-l.front,slope=Math.atan2(bottom-y,run),length=Math.hypot(run,bottom-y);
+      b.box(darkWood,[0,(y+bottom)*.5-.075,(l.front+l.end)*.5],[1.90,.15,length],[-slope,0,0]);
+      b.box(lightWood,[0,(y+bottom)*.5-.019,(l.front+l.end)*.5],[1.87,.04,length],[-slope,0,0]);
+      for(let j=0;j<9;j++){const t=(j+.5)/9,zz=l.front+run*t,yy=y+(bottom-y)*t;b.box(black,[0,yy+.012,zz],[1.84,.022,.026],[-slope,0,0]);}
+    }else for(let i=0;i<steps;i++){
       const z=l.front+(i+.5)*dz,top=y+(bottom-y)*(i+1)/steps,gy=options.sample(station.x,station.z+z).height-ground;
       const h=Math.max(.065,top-gy+.03);b.box(lightWood,[0,top-h*.5,z],[1.9,h,dz+.012]);b.box(accent,[0,top+.012,z+dz*.43],[1.9,.019,.032]);
+      // Contrasting stair nosing delineates real tread edges at dusk.
+      b.box(steel,[0,top-.013,z+dz*.46],[1.89,.032,.041]);
     }
     for(const side of [-1,1]){
       r.rod(black,[side*.97,y+.88,l.front],[side*.97,bottom+.88,l.end],.036);
@@ -133,6 +167,7 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
         const t=(zz-l.front)/(l.end-l.front),h=y+(bottom-y)*t;
         r.rod(black,[side*.97,h,zz],[side*.97,h+.88,zz],.031);
       }
+      collision(side*.99,(l.front+l.end)*.5,.035,(l.end-l.front)*.5);
     }
     const rail=(ax:number,az:number,bx:number,bz:number)=>{
       const d=Math.hypot(bx-ax,bz-az),n=Math.ceil(d/1.8);
@@ -160,8 +195,29 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       b.box(black,[side*door,y+1.11,Z],[.14,2.22,.19]);
     }
     b.box(wall,[0,y+(H+2.22)*.5,Z],[2*door,H-2.22,.16]);b.box(black,[0,y+2.22,Z],[2.15,.12,.22]);
+    // Fully open sliding door leaves visible in their parked positions.
+    // The entrance remains 1.8m clear; panels rest flush against the existing
+    // collidable wall and cannot create an invisible barrier in the opening.
+    const doorMat=id==='lodge'?darkWood:id==='science'?white:accent;
+    b.box(black,[0,y+2.29,Z+.23],[4.05,.075,.095]);
+    for(const side of [-1,1]){
+      const dx=side*1.49;
+      for(const edge of [-.44,.44])b.box(black,[dx+edge,y+1.065,Z+.187],[.07,2.12,.082]);
+      for(const edge of [.04,1.06,2.09])b.box(black,[dx,y+edge,Z+.187],[.92,.08,.082]);
+      b.box(doorMat,[dx,y+.56,Z+.237],[.79,1.0,.045]);
+      if(id==='lodge'){
+        for(let j=0;j<5;j++)b.box(lightWood,[dx-.31+j*.155,y+1.56,Z+.238],[.139,.91,.045]);
+      }else pane([dx,y+1.57,Z+.239],[.79,.93,.026]);
+      b.box(steel,[dx-side*.31,y+1.20,Z+.294],[.052,.26,.048]);
+      b.box(steel,[dx,y+2.17,Z+.25],[.20,.078,.076]);
+    }
+    b.box(steel,[0,y+.013,Z+.045],[1.85,.026,.31]);
+    b.box(matCloth,[0,y+.023,Z+.68],[1.42,.027,.64]);
+    for(let j=0;j<6;j++)b.box(darkWood,[-.57+j*.228,y+.039,Z+.68],[.028,.010,.56]);
+    b.box(black,[0,y+2.24,Z+.31],[.84,.082,.20]);b.box(lamp,[0,y+2.215,Z+.30],[.68,.038,.15]);
     // Roofs have distinct silhouettes and standing seams.
     if(id==='lodge'){
+      for(const side of [-1,1])for(let j=1;j<5;j++){const yy=y+.14+j*.14;b.box(darkWood,[side*X,yy,0],[.025,.022,Z*2-.10]);b.box(darkWood,[side*(door+(X-door)/2),yy,Z+.091],[X-door-.10,.022,.022]);}
       const rise=1.86,radius=X+.46,a=Math.atan(rise/radius),length=Math.hypot(radius,rise);
       for(const side of [-1,1]){
         b.box(roof,[side*radius*.5,y+H+rise*.5,0],[length+.16,.17,(Z+.58)*2],[0,0,-side*a]);
@@ -203,6 +259,15 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       ib.box(lamp,[-2.95,y+.25,-2.00],[.61,.13,.055]);
       for(let k=0;k<4;k++)ib.box(darkWood,[-3.23+k*.18,y+.28,-1.97],[.26,.10,.12],[0,0,k*.23]);collision(-2.95,-2.38,.8,.41);
       table(.15,-1.65,2.12,.85);
+      // Cups, notebook, kettle and folded blanket make the lodge lived-in.
+      for(const xx of [-.52,.65]){
+        mesh(resources,interior,'lodge-ceramic-mug',new THREE.CylinderGeometry(.058,.050,.105,10),pottery,[xx,y+.90,-1.62]);
+        mesh(resources,interior,'lodge-mug-handle',new THREE.TorusGeometry(.036,.010,6,10),white,[xx+.057,y+.90,-1.62],[0,Math.PI/2,0]);
+      }
+      ib.box(white,[.07,y+.852,-1.73],[.40,.027,.28],[0,.2,0]);ib.box(accent,[.07,y+.871,-1.73],[.35,.014,.23],[0,.2,0]);
+      mesh(resources,interior,'lodge-kettle',new THREE.SphereGeometry(.13,12,9),darkWood,[.67,y+.96,-1.72]);
+      for(const zz of [-.08,1.32]){ib.box(accent,[-2.9,y+.68,zz],[.80,.10,.52]);ib.box(white,[-2.90,y+.76,zz-.06],[.65,.07,.35]);}
+
       for(const xx of [-2.90,2.88]){
         ib.box(darkWood,[xx,y+.34,.55],[.82,.29,2.08]);ib.box(matCloth,[xx,y+.54,.55],[.82,.25,2.02]);ib.box(white,[xx,y+.70,-.15],[.69,.11,.42]);collision(xx,.55,.43,1.04);
       }
@@ -218,8 +283,21 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
       for(let j=0;j<6;j++){ib.box(white,[-1.12+j*.14,y+.91,-1.54],[.085,.14,.08]);ib.box(accent,[-1.12+j*.14,y+.99,-1.54],[.09,.035,.085]);}
       for(let j=0;j<3;j++){ib.box(black,[2.36,y+.93,-1.22+j*.80],[.63,.17,.49]);ib.box(accent,[2.32,y+1.06,-1.22+j*.80],[.45,.07,.24]);}
       shelf(0,-2.35,1.7,.36);
+      // Live dashboard screens with original colored telemetry bars and
+      // tiered sample racks, no text/brand assets.
+      ib.box(black,[-1.61,y+1.19,-1.77],[.68,.49,.065]);ib.box(screen,[-1.61,y+1.19,-1.724],[.60,.42,.025]);
+      for(let j=0;j<5;j++)ib.box(j%2===0?accent:white,[-1.84+j*.12,y+1.06+j*.018,-1.705],[.075,.035+j*.019,.012]);
+      for(let j=0;j<4;j++)ir.rod(pottery,[-.72+j*.12,y+.84,-1.45],[-.72+j*.12,y+.98,-1.45],.036);
+      ib.box(matCloth,[2.35,y+1.11,.52],[.55,.15,.45]);
+
     }else{
       table(-1.4,-1.72,2.10,.83);shelf(2.0,-2.75,2.0,.44);
+      ib.box(black,[-1.4,y+.87,-1.70],[.83,.027,.53]);ib.box(white,[-1.4,y+.892,-1.70],[.73,.012,.43]);
+      // Original constellation plotting board; dark field and pale stars.
+      ib.box(darkWood,[-1.34,y+1.65,-2.88],[1.52,.87,.09]);ib.box(blue,[-1.34,y+1.65,-2.823],[1.43,.78,.024]);
+      for(let i=0;i<15;i++){const xx=-1.97+((i*37)%126)*.010,yy=y+1.31+((i*23)%67)*.010;ib.box(white,[xx,yy,-2.80],[.023,.023,.012]);}
+      for(let i=0;i<3;i++)ib.box(black,[-.44+i*.31,y+.88,-1.62],[.27,.18,.28]);
+
       // A telescope with actual tripod legs, articulated tube and ocular ring.
       const telescope=new THREE.Group();telescope.name='interior-observatory-telescope';interior.add(telescope);
       const tx=2.56,tz=.30;
@@ -246,6 +324,37 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     const mastX=l.deckX-.5,mastZ=l.back+.58;
     r.rod(black,[mastX,y,mastZ],[mastX,y+2.9,mastZ],.035);r.rod(steel,[mastX-.26,y+2.73,mastZ],[mastX+.26,y+2.73,mastZ],.02);
     mesh(resources,root,id+'-weather-sensor',new THREE.IcosahedronGeometry(.12,0),accent,[mastX,y+2.92,mastZ]);collision(mastX,mastZ,.09,.09);
+    // Living entrance décor: planted troughs and an original fabric pennant
+    // flutters on the facade corner, far from the central walking corridor.
+    for(const side of [-1,1]){
+      const xx=side*(l.deckX-1.27),zz=l.front-.52;
+      b.box(pottery,[xx,y+.24,zz],[1.05,.47,.52]);b.box(darkWood,[xx,y+.48,zz],[.94,.07,.43]);collision(xx,zz,.53,.27);
+      for(let k=0;k<5;k++){
+        const px=xx-.39+k*.19,py=y+.51;
+        plants.box(foliage,[px,py+.14,zz],[.15,.22,.16],[0,k*.62,k*.14]);
+        plants.box(blossom,[px+.025,py+.31,zz+.04],[.064,.075,.065]);
+      }
+    }
+    const bannerTime={value:0},bannerWind={value:.2};
+    const fabric=material(resources,id+'-woven-station-banner',id==='lodge'?0xb85f4f:id==='science'?0x4d9294:0xc79a61,.92);
+    fabric.side=THREE.DoubleSide;
+    fabric.onBeforeCompile=shader=>{
+      shader.uniforms.uStationTime=bannerTime;shader.uniforms.uStationWind=bannerWind;
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform float uStationTime; uniform float uStationWind;')
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nfloat fold=pow(clamp(uv.x,0.,1.),1.35);transformed.z+=fold*(.018+.098*uStationWind)*sin(uv.x*12.-uStationTime*3.1+uv.y*2.7);');
+    };fabric.customProgramCacheKey=()=> 'station-banner-v1';
+    const flagGeometry=use(resources,new THREE.PlaneGeometry(.82,.39,15,5));flagGeometry.translate(.41,0,0);
+    const banner=new THREE.Mesh(flagGeometry,fabric);banner.name=id+'-wind-banner';banner.position.set(-l.deckX+.48,y+2.17,l.front-.62);banner.renderOrder=8;root.add(banner);
+    r.rod(black,[-l.deckX+.48,y+.03,l.front-.62],[-l.deckX+.48,y+2.43,l.front-.62],.035);
+    collision(-l.deckX+.48,l.front-.62,.06,.06);
+    // Soft amber floor-level runway markers, physically flush with planks.
+    for(const side of [-1,1])for(const zz of [l.front-.14,l.front-.80,Z+.12])b.box(lamp,[side*.83,y+.039,zz],[.10,.045,.18]);
+    let flame:THREE.Group|undefined;
+    if(id==='lodge'){
+      flame=new THREE.Group();flame.name='lodge-hearth-flame';flame.position.set(-2.95,y+.40,-1.98);interior.add(flame);
+      const ember=material(resources,'hearth-ember',0xf4a761,.95);ember.emissive=new THREE.Color(0xf79345);ember.emissiveIntensity=.75;
+      for(let j=0;j<4;j++)mesh(resources,flame,'hearth-small-flame',new THREE.IcosahedronGeometry(.07,0),ember,[-.22+j*.145,.045+(j%2)*.055,.005+j*.015]);
+    }
     const captions={lodge:['CASA DO GUARDA','REFÚGIO • DESCANSO','#e9aa86'],science:['ESTAÇÃO DA LAGOA','PESQUISA • AMOSTRAS','#8ccbc3'],ridge:['OBSERVATÓRIO','CÉU • MIRANTE','#e5bc88']} as const;
     const [title,sub,tint]=captions[id],tex=sign(resources,title,sub,tint);
     b.box(black,[0,y+2.47,Z+.12],[2.68,.47,.09]);
@@ -255,17 +364,20 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     r.rod(black,[signX,sy,signZ],[signX,sy+1.36,signZ],.046);b.box(roof,[signX,sy+1.17,signZ],[.94,.41,.09]);
     if(tex){const m=use(resources,new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:true}));mesh(resources,root,id+'-direction-marker',new THREE.PlaneGeometry(.91,.39),m,[signX,sy+1.17,signZ+.047]);}
     collision(signX,signZ,.08,.08);
-    b.flush(id+'-architecture');r.flush(id+'-metalwork');ib.flush(id+'-interior-furnishings');ir.flush(id+'-instruments');
-    records.push({station,root,interior,shape:l,ground,rects,lamps:[lamp],glass});
+    plants.flush(id+'-planter-batches');b.flush(id+'-architecture');r.flush(id+'-metalwork');ib.flush(id+'-interior-furnishings');ir.flush(id+'-instruments');
+    records.push({station,root,interior,shape:l,ground,rects,lamps:[lamp],glass,banner,bannerTime,bannerWind,flame});
   }
   return {
     stations:EARTH_STATIONS,shadowPads:records.map(v=>({x:v.station.x,z:v.station.z+(v.shape.front+v.shape.back)/2,rx:v.shape.deckX+.45,rz:(v.shape.front-v.shape.back)/2+.48})),
-    update(x,z,light){
+    update(x,z,light,time=0,wind=0,snowCover=0,wet=0){
+      stationSnow.value=Math.max(0,Math.min(1,snowCover));stationWet.value=Math.max(0,Math.min(1,wet));
       for(const rec of records){
         rec.root.position.set(rec.station.x-x,rec.ground,rec.station.z-z);
         const d=Math.hypot(rec.station.x-x,rec.station.z-z);rec.root.visible=d<650;rec.interior.visible=d<63;
         for(const m of rec.lamps)m.emissiveIntensity=.38+(1-light)*.9;
         rec.glass.emissiveIntensity=.025+(1-light)*.23;
+        rec.bannerTime.value=time;rec.bannerWind.value=Math.max(.1,Math.min(1,wind));
+        if(rec.flame&&rec.interior.visible){rec.flame.scale.y=.80+.22*Math.sin(time*6.4)+.10*Math.sin(time*11.2);rec.flame.rotation.z=Math.sin(time*4.2)*.045;}
       }
     },
     isBlocked(x,z){
@@ -277,7 +389,7 @@ export function buildEarthStationModels(options:EarthWorldModelOptions,parent:TH
     walkableHeight(x,z){
       for(const rec of records){const l=rec.shape,dx=x-rec.station.x,dz=z-rec.station.z;
         if(Math.abs(dx)<=l.deckX&&dz>=l.back&&dz<=l.front)return rec.ground+l.lift;
-        if(Math.abs(dx)<=.95&&dz>l.front&&dz<=l.end){const steps=7,i=Math.min(steps-1,Math.floor((dz-l.front)/(l.end-l.front)*steps));const bottom=options.sample(rec.station.x,rec.station.z+l.end).height;return rec.ground+l.lift+(bottom-rec.ground-l.lift)*(i+1)/steps;}
+        if(Math.abs(dx)<=.95&&dz>l.front&&dz<=l.end){const steps=7,i=Math.min(steps-1,Math.floor((dz-l.front)/(l.end-l.front)*steps));const bottom=options.sample(rec.station.x,rec.station.z+l.end).height;const t=rec.station.id==='science'?(dz-l.front)/(l.end-l.front):(i+1)/steps;return rec.ground+l.lift+(bottom-rec.ground-l.lift)*t;}
       }return null;
     },
     dispose(){for(const rec of records)rec.root.removeFromParent();resources.forEach(v=>v.dispose());}

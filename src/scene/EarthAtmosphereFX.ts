@@ -179,6 +179,7 @@ uniform float uTime;
 uniform float uCoverage;
 uniform float uQuality;
 uniform vec4 uWeatherFactors; // cloud, rain, fog, lightning
+uniform vec2 uSnow; // airborne intensity, settled coverage
 uniform vec3 uGroundFogTint; // exact CPU fog tint shared with terrain
 uniform vec2 uCloudDrift;
 uniform sampler3D uCloudVolume;
@@ -243,6 +244,7 @@ vec3 localNightCelestial(vec3 d,float night){
   float disc=1.-smoothstep(radius-aa,radius+aa,theta);
   float hideWeather=1.-smoothstep(.22,.87,uWeatherFactors.x);
   hideWeather*=1.-smoothstep(.12,.85,uWeatherFactors.z);
+  hideWeather*=1.-smoothstep(.08,.74,uSnow.x);
   float starTrans=night*night*hideWeather*smoothstep(.045,.30,d.y);
   float stars=localStar(d,88.,.925,7.)*.85+localStar(d,146.,.955,13.)*.50;
   float bright=localStar(d,48.,.976,77.)*1.08;
@@ -542,6 +544,7 @@ void main(){
   float overcast=smoothstep(.18,.84,uWeatherFactors.x);
   float storm=uWeatherFactors.y;
   float fog=uWeatherFactors.z;
+  float snowfall=clamp(uSnow.x,0.,1.);
   vec3 stormZenith=mix(vec3(.031,.040,.075),vec3(.17,.20,.28),day);
   vec3 stormHorizon=mix(vec3(.07,.084,.13),vec3(.34,.40,.46),day);
   float lowHaze=exp(-max(0.,d.y)*3.5);
@@ -555,17 +558,27 @@ void main(){
   stormSky*=mix(.91,mix(.62,1.18,layers),smoothstep(.015,.23,d.y))*(1.-storm*.31);
   stormSky+=vec3(.17,.20,.28)*uWeatherFactors.w*(.7+.3*layers);
   sky=mix(sky,stormSky,max(overcast*.98,storm*.94));
+  // Snow produces an optically thick, ice-crystal ceiling, not the dark
+  // teal of thunder. Softly lit billows, blue-lavender upper haze and
+  // pale silver near the horizon let visible flakes retain contrast.
+  vec3 winterTop=mix(vec3(.048,.067,.12),vec3(.43,.52,.65),day);
+  vec3 winterHorizon=mix(vec3(.12,.14,.21),vec3(.72,.78,.83),day);
+  vec3 winterSky=mix(winterTop,winterHorizon,lowHaze);
+  winterSky*=mix(.84,1.055,layers);
+  float snowVeil=snowfall*(.90+.10*lowHaze);
+  sky=mix(sky,winterSky,snowVeil);
+
   vec3 fogSky=mix(vec3(.12,.14,.20),vec3(.72,.74,.76),day);
-  sky=mix(sky,fogSky,fog*(.46+.53*lowHaze)*(1.-storm*.48));
+  sky=mix(sky,fogSky,fog*(.46+.53*lowHaze)*(1.-storm*.48)*(1.-snowfall*.55));
   airAlpha=mix(airAlpha,.995,max(overcast*.94,fog*.89));
   vec4 washCloud=paintedClouds(d,sun,day,dusk,night);
-  sky=mix(sky,washCloud.rgb,washCloud.a*(1.-overcast*.76)*(1.-fog*.8));
-  if(overcast<.90&&fog<.82&&d.y>.06){
+  sky=mix(sky,washCloud.rgb,washCloud.a*(1.-overcast*.76)*(1.-fog*.8)*(1.-snowfall*.8));
+  if(overcast<.90&&fog<.82&&snowfall<.40&&d.y>.06){
     vec4 bank=sculptedBanks(d,sun,day,dusk,night);
     sky=mix(sky,bank.rgb,bank.a*(1.-overcast*.88)*(1.-fog*.95));
   }
   vec4 cloud=marchClouds(d,sun,day,dusk,night,sky);
-  cloud*=.16*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
+  cloud*=.16*(1.-overcast*.72)*(1.-fog*.70)*(1.-snowfall*.82); // soft translucent volume backs the matte painted silhouettes
   // Front-to-back premultiplied cloud radiance over the atmosphere. Convert
   // back to straight-alpha for Three's NormalBlending exactly once.
   // Wet-edge pigment deposit: subtle violet rim where the body of a
@@ -579,7 +592,7 @@ void main(){
   // radiance: otherwise mountain outlines survive as flat gray cutouts.
   // The upper sky retains depth above the mist, and clear/rain/night modes
   // remain unchanged unless actual heavy fog is present.
-  float denseHaze=smoothstep(.57,.89,fog)*(1.-smoothstep(.36,.66,d.y));
+  float denseHaze=max(smoothstep(.57,.89,fog),snowfall*.62)*(1.-smoothstep(.36,.66,d.y));
   vec3 radiance=mix(premult/max(.0001,alpha),uGroundFogTint,denseHaze);
   float opacity=mix(alpha*horizonMask,smoothstep(-.22,-.11,d.y),denseHaze);
   gl_FragColor=vec4(radiance,opacity);
@@ -625,7 +638,7 @@ export function createEarthAtmosphereFX(
       uTime:{value:0},
       uCoverage:{value:coverage},
       uQuality:{value:qualityNumber(baseQuality)},
-      uWeatherFactors:{value:new THREE.Vector4()},uGroundFogTint:{value:new THREE.Color(.54,.72,.78)},uCloudDrift:{value:new THREE.Vector2()},
+      uWeatherFactors:{value:new THREE.Vector4()},uSnow:{value:new THREE.Vector2()},uGroundFogTint:{value:new THREE.Color(.54,.72,.78)},uCloudDrift:{value:new THREE.Vector2()},
       uCloudVolume:{value:volume},
       uWeather:{value:weather}
     },
@@ -681,6 +694,7 @@ export function createEarthAtmosphereFX(
       u.uTime.value=time;
       u.uCloudDrift.value.set(cloudX,cloudZ);
       u.uWeatherFactors.value.set(w?.cloud??0,w?.rain??0,w?.fog??0,frame.reducedMotion?0:w?.lightning??0);
+      u.uSnow.value.set(w?.snow??0,w?.snowCover??0);
       u.uCoverage.value=clamp(coverage+(w?.cloud??0)*.36-(w?.activeMode==='clear' ? .12 : 0),.10,.88);
       u.uQuality.value=qualityNumber(frame.quality??baseQuality);
       const y=u.uSunDir.value.y;
@@ -711,6 +725,19 @@ export function createEarthAtmosphereFX(
         lighting.fogColor.r+=lightningTint.r*lightning;lighting.fogColor.g+=lightningTint.g*lightning;lighting.fogColor.b+=lightningTint.b*lightning;
         lighting.sunIntensity*=1-Math.max(storm*.96,fog*.85);
         lighting.ambientIntensity=lighting.ambientIntensity*(1-storm*.58)+lightning*.25;
+        const snow=w.snow,cover=w.snowCover;
+        if(snow>.001||cover>.001){
+          // Ice scatters a cool, pale ambient light and settled snow bounces
+          // that light softly into undersides. No falsely bright direct sun.
+          stormFog.setRGB(.12+.61*f.daylight,.15+.63*f.daylight,.23+.60*f.daylight);
+          stormSky.setRGB(.06+.37*f.daylight,.085+.43*f.daylight,.155+.49*f.daylight);
+          lighting.fogColor.lerp(stormFog,snow*.90);
+          lighting.skyColor.lerp(stormSky,snow*.80);
+          stormSky.setRGB(.055+.48*f.daylight,.067+.52*f.daylight,.09+.56*f.daylight);
+          lighting.groundColor.lerp(stormSky,cover*.75);
+          lighting.ambientIntensity+=snow*(.08+.27*f.daylight)+cover*.10*f.daylight;
+          lighting.sunIntensity*=1-snow*.42;
+        }
       }
       u.uGroundFogTint.value.copy(lighting.fogColor);
     },

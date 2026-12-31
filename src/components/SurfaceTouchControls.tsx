@@ -1,4 +1,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Octagon } from 'lucide-react';
+
+export type VehicleControl = 'throttle'|'reverse'|'left'|'right'|'brake';
 
 interface SurfaceTouchControlsProps {
   visible: boolean;
@@ -12,6 +15,7 @@ interface SurfaceTouchControlsProps {
   hover?: boolean;
   riding?: boolean;
   onBrakeChange?: (pressed: boolean) => void;
+  onVehicleControl?: (control: VehicleControl, pressed: boolean) => void;
 }
 
 const STICK_RADIUS = 44;
@@ -33,7 +37,8 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
   onToggleCrouch,
   hover = false,
   riding = false,
-  onBrakeChange
+  onBrakeChange,
+  onVehicleControl
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -130,8 +135,59 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
     };
   }, [riding, visible]);
 
+  const vehicleChangeRef = useRef(onVehicleControl);
+  vehicleChangeRef.current = onVehicleControl;
+  const vehiclePointers = useRef(new Map<VehicleControl,number>());
+  const [heldVehicle, setHeldVehicle] = useState<ReadonlySet<VehicleControl>>(new Set());
+  const setVehicle = useCallback((control:VehicleControl, pressed:boolean) => {
+    vehicleChangeRef.current?.(control, pressed);
+    setHeldVehicle(old => {
+      if(old.has(control)===pressed) return old;
+      const next=new Set(old);
+      if(pressed) next.add(control); else next.delete(control);
+      return next;
+    });
+  },[]);
+  useEffect(()=>{
+    const release=()=>{
+      for(const control of ['throttle','reverse','left','right','brake'] as const) vehicleChangeRef.current?.(control,false);
+      vehiclePointers.current.clear();setHeldVehicle(new Set());
+    };
+    const visibility=()=>{if(document.hidden) release();};
+    if(!visible||!riding){release();return;}
+    window.addEventListener('blur',release);document.addEventListener('visibilitychange',visibility);
+    return ()=>{release();window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',visibility);};
+  },[riding,visible]);
+  const vehicleButton=(control:VehicleControl,label:string,Icon:React.ComponentType<{size?:number;'aria-hidden'?:boolean}>)=>{
+    const release= (event:React.PointerEvent<HTMLButtonElement>)=>{
+      if(vehiclePointers.current.get(control)!==event.pointerId)return;
+      vehiclePointers.current.delete(control);setVehicle(control,false);event.stopPropagation();
+    };
+    return <button type="button" className={`vehicle-control vehicle-control--${control}`} aria-label={label} aria-pressed={heldVehicle.has(control)} data-vehicle-control={control}
+      onPointerDown={event=>{
+        event.stopPropagation();event.preventDefault();
+        if(vehiclePointers.current.has(control))return;
+        vehiclePointers.current.set(control,event.pointerId);
+        try{event.currentTarget.setPointerCapture(event.pointerId);}catch{}
+        setVehicle(control,true);
+      }} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
+      onKeyDown={event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();event.stopPropagation();if(!event.repeat)setVehicle(control,true);}}}
+      onKeyUp={event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();event.stopPropagation();setVehicle(control,false);}}}
+      onBlur={()=>{vehiclePointers.current.delete(control);setVehicle(control,false);}}>
+      <Icon size={23} aria-hidden={true}/><span>{label}</span>
+    </button>;
+  };
+
   if (!visible) return null;
 
+  if(riding && onVehicleControl) return <div id="surface-touch-controls" className="surface-vehicle-controls" aria-label="Controles de direção da lambreta">
+    <div className="surface-vehicle-controls__steering" role="group" aria-label="Direção">
+      {vehicleButton('left','Esquerda',ChevronLeft)}{vehicleButton('right','Direita',ChevronRight)}
+    </div>
+    <div className="surface-vehicle-controls__pedals" role="group" aria-label="Pedais">
+      {vehicleButton('reverse','Ré',ChevronDown)}{vehicleButton('brake','Freio',Octagon)}{vehicleButton('throttle','Acelerar',ChevronUp)}
+    </div>
+  </div>;
   return (
     <div
       id="surface-touch-controls"

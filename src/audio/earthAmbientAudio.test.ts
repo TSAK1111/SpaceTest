@@ -67,3 +67,18 @@ test('ambient starts only five persistent layers, suppresses duplicate thunder, 
   time.currentTime=8;bed.update({...state,lightning:0});assert.equal(sources,11);
   bed.dispose();assert.equal(stops,12);
 });
+
+test('snowfall is acoustically quieter than rain, suppresses insects and damps exterior highs',()=>{
+  const neutral={rain:0,wind:.4,lightning:0,daylight:0,forest:1};
+  const clear=earthAmbientMix(neutral),snow=earthAmbientMix({...neutral,snowfall:1,snowCover:1}),rain=earthAmbientMix({...neutral,rain:1});
+  assert.ok(snow.cutoff<clear.cutoff);
+  assert.ok(snow.wind>clear.wind);
+  assert.ok(snow.leaves<clear.leaves && snow.insects<clear.insects*.1);
+  assert.equal(snow.rain,0);assert.equal(snow.patter,0);
+  assert.ok(rain.rain>snow.rain);
+});
+test('snow and wet surfaces have distinct footstep envelope from dry gravel and ice',()=>{
+  assert.ok(footstepTimbre('snow').decay>footstepTimbre('ice').decay);
+  assert.ok(footstepTimbre('wetGrass').frequency<footstepTimbre('grass').frequency);
+  assert.ok(footstepTimbre('wetGravel').decay>footstepTimbre('gravel').decay);
+});
