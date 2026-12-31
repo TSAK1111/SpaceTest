@@ -907,17 +907,17 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 }
 
 /* ─── Expedição terrestre / caderno natural ─────────────────────────
-   Original paper-and-ink identity: restrained botanical geometry, cool paper,
-   deep woodland ink and muted sage accents. No panorama-wide backdrop. */
+   Dark cinematic interface: graphite glass, soft teal telemetry, warm route markers.
+   No panorama-wide backdrop. */
 .expedition-hud {
-  --exp-paper: #f1f3e9ed;
-  --exp-paper-solid: #f1f3e9;
-  --exp-line: #5370614d;
-  --exp-ink: #273a32;
-  --exp-muted: #465850;
-  --exp-accent: #416c58;
-  --exp-sage: #427765;
-  --exp-route: #805d47;
+  --exp-paper: #101c20dd;
+  --exp-paper-solid: #101b20;
+  --exp-line: #94b7b446;
+  --exp-ink: #f0f6f5;
+  --exp-muted: #bacbd0;
+  --exp-accent: #85d3c3;
+  --exp-sage: #a9e2d3;
+  --exp-route: #e6c48f;
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -925,14 +925,14 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   flex-direction: column;
   justify-content: space-between;
   color: var(--exp-ink);
-  font: 11px/1.32 Georgia, 'Times New Roman', serif;
+  font: 11px/1.32 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   gap: 7px;
 }
 
 /* The field note occupies one unobtrusive corner. Navigation and primary
-   actions have their own slim paper strip, never a wide screen mask. */
+   actions have their own slim glass strip, never a wide screen mask. */
 .expedition-hud__top {
   display: grid;
   grid-template-columns: minmax(210px, min(33vw, 310px)) minmax(0, 1fr);
@@ -947,7 +947,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   position: relative;
   background: var(--exp-paper);
   border: 1px solid var(--exp-line);
-  border-radius: 2px 2px 13px 2px;
+  border-radius: 9px;
   box-shadow: 0 3px 14px #182d2526;
   display: flex;
   flex-direction: column;
@@ -960,8 +960,8 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   inset: 2px 2px auto auto;
   width: 11px;
   height: 11px;
-  border-top: 1px solid #416c5884;
-  border-right: 1px solid #416c5884;
+  border-top: 1px solid #88d6c570;
+  border-right: 1px solid #88d6c570;
   pointer-events: none;
 }
 .expedition-hud__identity { display: flex; justify-content: space-between; align-items: flex-start; gap: 7px; }
@@ -971,12 +971,12 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 .expedition-hud__eyebrow {
   color: var(--exp-muted);
   display: block;
-  font: 500 8px/1.25 'Share Tech Mono', ui-monospace, monospace;
+  font: 500 9px/1.25 'Share Tech Mono', ui-monospace, monospace;
   letter-spacing: .09em;
   text-transform: uppercase;
 }
 .expedition-hud__identity h2 {
-  font: 400 clamp(15px, 1.65vw, 23px)/1.12 Georgia, 'Times New Roman', serif;
+  font: 600 clamp(15px, 1.65vw, 21px)/1.12 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   letter-spacing: -.015em;
   margin: 1px 0 0;
   color: var(--exp-ink);
@@ -1023,8 +1023,8 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 .expedition-hud__readout:has(.expedition-hud__telemetry-value:empty) { display: none; }
 .expedition-hud__readout > i { color: var(--exp-sage); display: inline-grid; place-items: center; flex-shrink: 0; font-style: normal; }
 .expedition-hud__readout--wide { flex-basis: 100%; font-size: 11px; color: var(--exp-ink); }
-.expedition-hud__readout--water { color: #345a70; }
-.expedition-hud__readout--water > i { color: #345a70; }
+.expedition-hud__readout--water { color: #9ccbf0; }
+.expedition-hud__readout--water > i { color: #9ccbf0; }
 .expedition-hud__heading .expedition-hud__heading-value { font-size: 13px; white-space: nowrap; }
 .expedition-hud__readout-label { color: var(--exp-muted); }
 
@@ -1044,18 +1044,18 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   place-items: center;
   flex: 0 0 auto;
   color: var(--exp-route);
-  border: 1px solid #805d4759;
+  border: 1px solid #e6c48f60;
   border-radius: 50%;
 }
 .expedition-hud__waypoint-title > div { flex: 1 1 auto; min-width: 0; }
-.expedition-hud__waypoint-title h3 { margin: 1px 0 0; color: var(--exp-ink); font: 400 14px/1.2 Georgia, 'Times New Roman', serif; overflow-wrap: anywhere; }
+.expedition-hud__waypoint-title h3 { margin: 1px 0 0; color: var(--exp-ink); font: 600 13px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 .expedition-hud__description { color: var(--exp-muted); line-height: 1.4; font-size: 11px; margin: 0; overflow-wrap: anywhere; }
 .expedition-hud__waypoint-readouts { color: var(--exp-sage); padding-left: 31px; }
 .expedition-hud__icon-action {
   pointer-events: auto;
   border: 1px solid var(--exp-line);
   border-radius: 50%;
-  background: #e3ebdd;
+  background: #23383d;
   color: var(--exp-accent);
   cursor: pointer;
   width: 31px;
@@ -1064,7 +1064,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   place-items: center;
   flex: 0 0 auto;
 }
-.expedition-hud__icon-action:hover { border-color: var(--exp-accent); background: #cbdac9; }
+.expedition-hud__icon-action:hover { border-color: var(--exp-accent); background: #31575c; }
 
 /* Secondary telemetry is a deliberate field-journal disclosure, so it is
    still available but no longer occupies the view throughout exploration.
@@ -1079,7 +1079,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   list-style: none;
   pointer-events: auto;
   color: var(--exp-muted);
-  font: 10px/1.15 'Share Tech Mono', ui-monospace, monospace;
+  font: 11px/1.15 'Share Tech Mono', ui-monospace, monospace;
   letter-spacing: .02em;
 }
 .expedition-hud__field-details summary::-webkit-details-marker { display: none; }
@@ -1110,7 +1110,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   color: var(--exp-ink);
   background: var(--exp-paper);
   border: 1px solid var(--exp-line);
-  border-radius: 3px 3px 8px 3px;
+  border-radius: 7px;
   box-shadow: 0 2px 7px #182d2518;
   pointer-events: auto;
 }
@@ -1128,11 +1128,11 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   min-width: 0;
   background: transparent;
   color: var(--exp-ink);
-  font: 12px/1.2 Georgia, 'Times New Roman', serif;
+  font: 12px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   border: 0;
   border-radius: 3px;
 }
-.expedition-hud__selector select { min-height: 23px; cursor: pointer; color-scheme: light; }
+.expedition-hud__selector select { min-height: 23px; cursor: pointer; color-scheme: dark; }
 .expedition-hud__selector select:focus-visible { outline: 2px solid var(--exp-accent); outline-offset: 1px; }
 .expedition-hud__environment { position: relative; pointer-events: auto; display: flex; align-items: stretch; }
 .expedition-hud__environment summary {
@@ -1165,14 +1165,14 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   pointer-events: auto;
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: #7e9d87 #e2eadd;
+  scrollbar-color: #658889 #17262c;
 }
 .expedition-hud__existing-controls > * {
   min-width: 0;
   border: 1px solid var(--exp-line);
   background: var(--exp-paper);
   color: var(--exp-ink);
-  border-radius: 3px 3px 10px 3px;
+  border-radius: 8px;
   box-shadow: 0 3px 10px #182d2522;
 }
 .expedition-hud__existing-controls button {
@@ -1180,13 +1180,13 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   border-radius: 3px;
   min-height: 28px;
   font-size: 11px;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-.expedition-hud__existing-controls button:hover { background: #d4e2d0; color: var(--exp-accent); }
+.expedition-hud__existing-controls button:hover { background: #25434a; color: var(--exp-accent); }
 .expedition-hud__existing-controls button[aria-pressed=true],
 .expedition-hud__existing-controls button[class~="bg-white"],
 .expedition-hud__existing-controls button[class~="bg-white/14"],
-.expedition-hud__existing-controls button[class~="bg-sky-200/20"] { color: #f4f7f0; background: var(--exp-accent); }
+.expedition-hud__existing-controls button[class~="bg-sky-200/20"] { color: #102321; background: var(--exp-accent); }
 .expedition-hud__actions {
   display: flex;
   align-items: center;
@@ -1200,7 +1200,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   pointer-events: auto;
   cursor: pointer;
   border: 1px solid var(--exp-line);
-  border-radius: 3px 3px 8px 3px;
+  border-radius: 7px;
   background: var(--exp-paper);
   color: var(--exp-ink);
   padding: 6px 9px;
@@ -1209,13 +1209,13 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font: 11px/1.15 Georgia, 'Times New Roman', serif;
+  font: 11px/1.15 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   white-space: nowrap;
   box-shadow: 0 2px 7px #182d2518;
 }
-.expedition-hud__action:hover { border-color: var(--exp-accent); background: #d8e5d6; }
-.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-accent); color: #f4f7f0; background: var(--exp-accent); }
-.expedition-hud__action--exit { color: var(--exp-accent); border-color: #416c586b; }
+.expedition-hud__action:hover { border-color: var(--exp-accent); background: #29444b; }
+.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-accent); color: #102321; background: var(--exp-accent); }
+.expedition-hud__action--exit { color: var(--exp-accent); border-color: #85d3c375; }
 .expedition-hud__settings, .expedition-hud__graphics-settings { position: relative; pointer-events: auto; }
 .expedition-hud__settings summary, .expedition-hud__graphics-settings summary { list-style: none; }
 .expedition-hud__settings summary::-webkit-details-marker, .expedition-hud__graphics-settings summary::-webkit-details-marker { display: none; }
@@ -1236,7 +1236,7 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   background: var(--exp-paper-solid);
   color: var(--exp-ink);
   border: 1px solid var(--exp-line);
-  border-radius: 3px 3px 12px 3px;
+  border-radius: 8px;
   box-shadow: 0 5px 18px #182d2536;
 }
 .expedition-hud__setting label { display: flex; flex-direction: column; gap: 7px; }
@@ -1247,17 +1247,17 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 
 .expedition-hud__graphics-panel { width: min(290px, calc(100vw - 24px)); max-height: min(58dvh, 340px); overflow-y: auto; }
 .expedition-hud__graphics-panel fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.expedition-hud__graphics-panel legend { color: var(--exp-ink); font: 400 15px/1.2 Georgia, 'Times New Roman', serif; padding: 0; margin-bottom: 3px; }
+.expedition-hud__graphics-panel legend { color: var(--exp-ink); font: 600 15px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; padding: 0; margin-bottom: 3px; }
 .expedition-hud__graphics-note { color: var(--exp-muted); font-size: 10px; line-height: 1.35; margin: 0; }
 .expedition-hud__presets { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px; }
 .expedition-hud__presets button {
-  min-width: 0; border: 1px solid var(--exp-line); background: #e3ebdd; color: var(--exp-ink);
-  min-height: 30px; padding: 4px; border-radius: 3px; cursor: pointer; font: 11px/1.2 Georgia, 'Times New Roman', serif;
+  min-width: 0; border: 1px solid var(--exp-line); background: #23383d; color: var(--exp-ink);
+  min-height: 30px; padding: 4px; border-radius: 3px; cursor: pointer; font: 11px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-.expedition-hud__presets button[aria-pressed=true] { color: #f4f7f0; background: var(--exp-accent); border-color: var(--exp-accent); }
+.expedition-hud__presets button[aria-pressed=true] { color: #102321; background: var(--exp-accent); border-color: var(--exp-accent); }
 .expedition-hud__presets button:focus-visible, .expedition-hud__graphics-option :is(select,input):focus-visible { outline: 2px solid var(--exp-accent); outline-offset: 2px; }
 .expedition-hud__graphics-option { display: flex; min-height: 30px; align-items: center; justify-content: space-between; gap: 6px; color: var(--exp-ink); font-size: 11px; }
-.expedition-hud__graphics-option select { min-height: 29px; width: 84px; color: var(--exp-ink); border: 1px solid var(--exp-line); border-radius: 3px; padding: 3px; background: #f1f3e9; font: inherit; cursor: pointer; color-scheme: light; }
+.expedition-hud__graphics-option select { min-height: 29px; width: 84px; color: var(--exp-ink); border: 1px solid var(--exp-line); border-radius: 3px; padding: 3px; background: #101b20; font: inherit; cursor: pointer; color-scheme: dark; }
 .expedition-hud__graphics-toggle { cursor: pointer; }
 .expedition-hud__graphics-toggle input { width: 17px; height: 17px; accent-color: var(--exp-accent); cursor: pointer; }
 
@@ -1271,16 +1271,16 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   gap: 3px 9px;
   background: var(--exp-paper);
   border: 1px solid var(--exp-line);
-  border-radius: 3px 3px 8px 3px;
+  border-radius: 7px;
   padding: 4px 7px;
   color: var(--exp-muted);
-  font: 10px/1.35 Georgia, 'Times New Roman', serif;
+  font: 10px/1.35 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 .expedition-hud__hints span { white-space: nowrap; }
 .expedition-hud__hints kbd {
   font: 10px/1.2 'Share Tech Mono', ui-monospace, monospace;
   color: var(--exp-ink);
-  background: #e0ebdc;
+  background: #263940;
   border: 1px solid var(--exp-line);
   border-radius: 2px;
   padding: 1px 3px;
@@ -1298,65 +1298,65 @@ input[type=range]:focus-visible { outline-offset: 5px; }
   pointer-events: none;
   opacity: .4;
 }
-.expedition-hud__reticle span { position: absolute; background: #edf5e9; box-shadow: 0 0 2px #26332a70; }
+.expedition-hud__reticle span { position: absolute; background: #e4f9f6; box-shadow: 0 0 2px #001216b0; }
 .expedition-hud__reticle span:nth-child(1), .expedition-hud__reticle span:nth-child(2) { width: 1px; height: 3px; left: 8px; }
 .expedition-hud__reticle span:nth-child(1) { top: 0; }
 .expedition-hud__reticle span:nth-child(2) { bottom: 0; }
 .expedition-hud__reticle span:nth-child(3), .expedition-hud__reticle span:nth-child(4) { height: 1px; width: 3px; top: 8px; }
 .expedition-hud__reticle span:nth-child(3) { left: 0; }
 .expedition-hud__reticle span:nth-child(4) { right: 0; }
-.expedition-hud__reticle i { position: absolute; inset: 8px; border-radius: 50%; background: #edf5e9; box-shadow: 0 0 2px #26332a70; }
+.expedition-hud__reticle i { position: absolute; inset: 8px; border-radius: 50%; background: #e4f9f6; box-shadow: 0 0 2px #001216b0; }
 
-/* Earth-only companion controls harmonize with the paper card. Preserve
+/* Earth-only companion controls harmonize with graphite glass. Preserve
    their existing placement, touch-action and dimensions. */
 body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
-  color: #273a32;
-  background: #f1f3e9e8;
-  border: 1px solid #53706155;
-  border-radius: 3px 3px 8px 3px;
-  font-family: Georgia, 'Times New Roman', serif;
+  color: #f0f6f5;
+  background: #101c21e0;
+  border: 1px solid #86b5b54d;
+  border-radius: 7px;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   box-shadow: 0 2px 7px #182d2520;
 }
 #surface-hud:has(> .expedition-hud) #surface-world-dock {
-  background: #f1f3e9e8;
-  border-color: #53706155;
-  border-radius: 3px 3px 10px 3px;
+  background: #101c21e0;
+  border-color: #86b5b54d;
+  border-radius: 8px;
   box-shadow: 0 3px 12px #182d2526;
 }
 #surface-hud:has(> .expedition-hud) #surface-world-dock button {
-  color: #273a32;
-  font: 11px/1.2 Georgia, 'Times New Roman', serif;
+  color: #f0f6f5;
+  font: 11px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   border-radius: 3px;
 }
-#surface-hud:has(> .expedition-hud) #surface-world-dock button:hover { background: #ceddcb; color: #2d5140; }
-#surface-hud:has(> .expedition-hud) #surface-world-dock button[class~="bg-white"] { background: #416c58; color: #f4f7f0; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button:hover { background: #254249; color: #d5f4ed; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button[class~="bg-white"] { background: #85d3c3; color: #102321; }
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button {
-  background: #f1f3e9e0;
-  border-color: #4f76638a;
-  color: #273a32;
+  background: #122127d9;
+  border-color: #8cc3c35c;
+  color: #f0f6f5;
   box-shadow: 0 2px 8px #182d2530;
 }
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button[aria-pressed=true],
 #surface-hud:has(> .expedition-hud) #surface-touch-controls button[class*="bg-amber-"] {
-  color: #f4f7f0;
-  background: #416c58;
-  border-color: #285c43;
+  color: #102321;
+  background: #85d3c3;
+  border-color: #78c3b5;
 }
-#surface-hud:has(> .expedition-hud) #touch-jump { color: #f4f7f0; background: #416c58dd; }
-#surface-hud:has(> .expedition-hud) #surface-touch-controls button:active { background: #cadecc; color: #243e31; }
+#surface-hud:has(> .expedition-hud) #touch-jump { color: #edf9f6; background: #28736bd9; }
+#surface-hud:has(> .expedition-hud) #surface-touch-controls button:active { background: #79cdbc; color: #071a1b; }
 #surface-hud:has(> .expedition-hud) #touch-joystick {
-  background: #f1f3e958;
-  border-color: #38664f7f;
-  box-shadow: 0 0 0 1px #f0f6eb73, 0 2px 9px #182d2524;
+  background: #0e1c225e;
+  border-color: #8bbab87a;
+  box-shadow: 0 0 0 1px #143e4650, 0 2px 9px #182d2524;
 }
-#surface-hud:has(> .expedition-hud) #touch-joystick > span { background: #42675680; }
-#surface-hud:has(> .expedition-hud) #touch-joystick > div:nth-last-child(2) { border-color: #4267567a; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > span { background: #a6d5ca86; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:nth-last-child(2) { border-color: #a6d5ca68; }
 #surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child {
-  background: #e0ecdccb;
-  border-color: #537061a0;
+  background: #557c80b0;
+  border-color: #b1e0d2a0;
 }
-#surface-hud:has(> .expedition-hud) #touch-joystick[class~="border-sky-200/45"] { background: #f1f3e98c; border-color: #416c58; }
-#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child[class~="bg-sky-200/85"] { background: #85b193; border-color: #416c58; }
+#surface-hud:has(> .expedition-hud) #touch-joystick[class~="border-sky-200/45"] { background: #142f35a0; border-color: #85d3c3; }
+#surface-hud:has(> .expedition-hud) #touch-joystick > div:last-child[class~="bg-sky-200/85"] { background: #8dd5c8; border-color: #85d3c3; }
 
 @media (max-width: 900px) {
   .expedition-hud__top { grid-template-columns: minmax(220px, min(42vw, 310px)) minmax(0, 1fr); padding-top: 28px; gap: 4px; }
@@ -1708,14 +1708,14 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 @media(pointer:coarse) { .cinema-studio__button, .cinema-studio__icon-button, .cinema-studio__restore, .cinema-studio__choices button { min-height: 44px; min-width: 44px; } }
 @media(prefers-reduced-motion:reduce) { .cinema-studio__progress > div, .cinema-studio__title-card { transition: none; } }
 
-/* Earth equipment is a narrow strip in the field notebook; only the opened
+/* Earth equipment is a narrow strip in the mission panel; only the opened
    inventory covers the scene. Context actions do not compete with thumbsticks. */
 .expedition-inventory__belt {
   display:flex; align-items:center; gap:5px; padding-top:5px;
   border-top:1px solid var(--exp-line); min-width:0;
 }
 .expedition-inventory__belt button,.expedition-inventory__interact {
-  pointer-events:auto; color:var(--exp-ink); background:#e5ecdf; border:1px solid var(--exp-line);
+  pointer-events:auto; color:var(--exp-ink); background:#21373c; border:1px solid var(--exp-line);
   border-radius:5px; cursor:pointer; min-height:35px; font:inherit;
 }
 .expedition-inventory__toggle { display:flex; align-items:center; gap:5px; padding:4px 6px; flex:none; }
@@ -1724,7 +1724,7 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 }
 .expedition-inventory__slots { display:flex; align-items:center; gap:3px; min-width:0; }
 .expedition-inventory__slot { position:relative; width:32px; padding:4px 5px 11px; display:grid; place-items:center; flex:none; }
-.expedition-inventory__slot[aria-pressed=true] { border-color:var(--exp-accent); background:#d1dfce; }
+.expedition-inventory__slot[aria-pressed=true] { border-color:var(--exp-accent); background:#2b5559; }
 .expedition-inventory__slot-count { position:absolute; right:3px; bottom:1px; font:bold 9px/1.1 ui-monospace,monospace; }
 .expedition-inventory__slot i { position:absolute; top:3px; right:3px; width:5px; height:5px; background:var(--exp-accent); border-radius:50%; }
 .expedition-inventory__capacity { margin-left:auto; font:9px/1.2 ui-monospace,monospace; color:var(--exp-muted); text-align:right; }
@@ -1734,7 +1734,7 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
   position:fixed; top:calc(50% + 32px); left:50%; transform:translateX(-50%);
   display:flex; flex-direction:column; align-items:center; gap:5px; width:max-content; max-width:min(340px,86vw); z-index:35;
 }
-.expedition-inventory__notice,.expedition-inventory__interact { background:var(--exp-paper); box-shadow:0 3px 16px #162a2536; }
+.expedition-inventory__notice,.expedition-inventory__interact { background:var(--exp-paper); box-shadow:0 3px 16px #000a; }
 .expedition-inventory__notice { margin:0; padding:5px 9px; border:1px solid var(--exp-line); border-radius:4px; font-size:11px; text-align:center; }
 .expedition-inventory__interact { display:flex; align-items:center; min-height:44px; gap:6px; padding:6px 10px; text-align:left; }
 .expedition-inventory__interact span { display:flex; flex-direction:column; }
@@ -1742,41 +1742,41 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 .expedition-inventory__interact small { color:var(--exp-muted); font-size:11px; }
 .expedition-inventory__interact:disabled { cursor:default; opacity:.8; }
 .expedition-inventory__backdrop {
-  position:fixed; inset:0; z-index:100; pointer-events:auto; background:#1f302ba3;
+  position:fixed; inset:0; z-index:100; pointer-events:auto; background:#060e14a3;
   display:grid; place-items:center; padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
 }
 .expedition-inventory__dialog {
   width:min(620px,100%); max-height:calc(100dvh - 36px); overflow:auto; overscroll-behavior:contain;
-  background:#f2f3e9; border:1px solid #82968a; border-radius:5px 5px 20px 5px; box-shadow:0 18px 65px #12291d66;
+  background:#101c23f7; border:1px solid #70949377; border-radius:12px; box-shadow:0 18px 65px #020910b0;
   padding:16px; color:var(--exp-ink); font-size:13px;
 }
 .expedition-inventory__header { display:flex; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid var(--exp-line); }
 .expedition-inventory__header>svg { color:var(--exp-accent); flex:none; }
 .expedition-inventory__header div { flex:1; min-width:0; }
 .expedition-inventory__header span { font:10px/1.2 ui-monospace,monospace; color:var(--exp-muted); letter-spacing:.06em; }
-.expedition-inventory__header h2 { font:400 23px/1.1 Georgia,serif; margin:4px 0 0; }
-.expedition-inventory__header button { min-width:44px; min-height:44px; display:grid; place-items:center; background:#e2eadf; border:1px solid var(--exp-line); border-radius:50%; color:var(--exp-ink); cursor:pointer; }
+.expedition-inventory__header h2 { font:600 22px/1.1 Inter,system-ui,-apple-system,"Segoe UI",sans-serif; margin:4px 0 0; }
+.expedition-inventory__header button { min-width:44px; min-height:44px; display:grid; place-items:center; background:#21373e; border:1px solid var(--exp-line); border-radius:50%; color:var(--exp-ink); cursor:pointer; }
 .expedition-inventory__summary { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--exp-muted); font:11px/1.3 ui-monospace,monospace; padding:8px 0; }
 .expedition-inventory__body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:12px; }
 .expedition-inventory__items { display:grid; gap:4px; }
 .expedition-inventory__items button {
   min-width:0; min-height:44px; display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--exp-line);
-  background:#e8ecdf; border-radius:4px; color:var(--exp-ink); text-align:left; font:inherit; cursor:pointer;
+  background:#1b2e36; border-radius:4px; color:var(--exp-ink); text-align:left; font:inherit; cursor:pointer;
 }
 .expedition-inventory__items button span { flex:1; overflow-wrap:anywhere; }
 .expedition-inventory__items button small { display:block; font:10px/1.2 ui-monospace,monospace; color:var(--exp-accent); }
-.expedition-inventory__items button[aria-pressed=true] { border-color:var(--exp-accent); background:#cfdccb; }
+.expedition-inventory__items button[aria-pressed=true] { border-color:var(--exp-accent); background:#244b51; }
 .expedition-inventory__items button svg { flex:none; color:var(--exp-accent); }
 .expedition-inventory__items button b { font:11px/1.2 ui-monospace,monospace; }
-.expedition-inventory__detail { background:#e7ebdf; border:1px solid var(--exp-line); border-radius:5px; padding:12px; }
+.expedition-inventory__detail { background:#192d36; border:1px solid var(--exp-line); border-radius:5px; padding:12px; }
 .expedition-inventory__detail-icon { color:var(--exp-accent); margin-bottom:8px; }
-.expedition-inventory__detail h3 { margin:0 0 3px; font:400 20px/1.15 Georgia,serif; }
+.expedition-inventory__detail h3 { margin:0 0 3px; font:600 18px/1.15 Inter,system-ui,-apple-system,"Segoe UI",sans-serif; }
 .expedition-inventory__detail small { font:11px/1.2 ui-monospace,monospace; color:var(--exp-muted); }
 .expedition-inventory__detail p,.expedition-inventory__empty { color:var(--exp-muted); line-height:1.5; margin:9px 0; }
-.expedition-inventory__use { width:100%; min-height:44px; color:#fff; background:var(--exp-accent); border:1px solid var(--exp-accent); border-radius:4px; font:inherit; cursor:pointer; }
+.expedition-inventory__use { width:100%; min-height:44px; color:#0a211e; background:var(--exp-accent); border:1px solid var(--exp-accent); border-radius:4px; font:inherit; cursor:pointer; }
 .expedition-inventory__archive { color:var(--exp-muted); font-size:11px; }
 .expedition-inventory__dialog footer { border-top:1px solid var(--exp-line); margin-top:12px; padding-top:9px; color:var(--exp-muted); font-size:11px; }
-.expedition-inventory__dialog-notice { margin:8px 0 0; padding:7px; background:#dce8d9; border:1px solid var(--exp-line); border-radius:4px; }
+.expedition-inventory__dialog-notice { margin:8px 0 0; padding:7px; background:#213e43; border:1px solid var(--exp-line); border-radius:4px; }
 .expedition-hud :is(.expedition-inventory__belt,.expedition-inventory__dialog) button:focus-visible,.expedition-inventory__interact:focus-visible { outline:2px solid var(--exp-accent); outline-offset:2px; }
 @media(max-width:600px),(pointer:coarse) {
   .expedition-inventory__belt button { min-width:38px; min-height:44px; }
@@ -1821,9 +1821,33 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 
 /* Mounted controls use the existing real speed readout and a lightweight
    driving legend. The analog input stays unchanged. */
-.expedition-hud__driving { display:flex; flex-direction:column; gap:2px; border-left:2px solid var(--exp-accent); background:#dfe8d8; padding:4px 6px; color:var(--exp-ink); font-size:11px; }
+.expedition-hud__driving { display:flex; flex-direction:column; gap:2px; border-left:2px solid var(--exp-accent); background:#18383f; padding:4px 6px; color:var(--exp-ink); font-size:11px; }
 .expedition-hud__driving strong { color:var(--exp-accent); font-weight:600; }
 .expedition-hud__driving span { font-size:10px; color:var(--exp-muted); }
 @media(max-width:420px) and (max-height:720px) {
   .expedition-hud__driving { flex-direction:row; align-items:center; padding:3px 5px; font-size:10px; }
+}
+
+/* Cinematic expedition finish. Glass is translucent without applying a filter
+   to the mission ancestor (which would trap the fixed inventory dialog). */
+.expedition-hud__mission { box-shadow:0 3px 18px #03080c46; }
+.expedition-hud__mission::after { display:none; }
+.expedition-hud__field-mark { opacity:.88; }
+.expedition-hud__action,.expedition-hud__selector { box-shadow:0 2px 9px #0205093b; }
+.expedition-hud__selector select option { color:#f0f6f5; background:#14262d; }
+.expedition-hud__reticle { opacity:.73; }
+.expedition-hud__readout { text-shadow:0 1px 2px #0006; }
+.expedition-hud__preferences,.expedition-inventory__dialog { box-shadow:0 12px 40px #0009; }
+.expedition-inventory__belt button:hover,.expedition-inventory__items button:hover,.expedition-inventory__dialog button:hover { border-color:var(--exp-accent); }
+.expedition-inventory__use { font-weight:600; }
+.expedition-inventory__slot i { box-shadow:0 0 6px var(--exp-accent); }
+#surface-hud:has(> .expedition-hud) #surface-world-dock { border-radius:9px; }
+#surface-hud:has(> .expedition-hud) #surface-world-dock button { border-radius:6px; }
+#surface-hud:has(> .expedition-hud) #touch-jump { color:#edf9f6; }
+@media(max-width:600px) {
+ .expedition-hud__mission { max-width:min(320px,100%); background:#101c20d9; }
+ .expedition-hud__identity h2 { font-size:16px; }
+ .expedition-hud__field-mark { width:23px; height:30px; }
+ .expedition-hud__eyebrow { font-size:9px; }
+ .expedition-inventory__context[data-touch=true] { max-width:min(300px,80vw); }
 }
