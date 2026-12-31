@@ -17,3 +17,10 @@ test('adaptive resolution recovers gradually and remains bounded', () => {
   assert.equal(nextAdaptiveScale(0.5, 60, 16.7), 0.5);
   assert.equal(nextAdaptiveScale(1, 8, 16.7), 1);
 });
+
+test('saved render settings recover safely from corrupt or unexpected storage', async () => {
+  const { parseRenderPreferences } = await import('./renderQuality');
+  assert.deepEqual(parseRenderPreferences('{"quality":"LOW","adaptive":false}'), {quality:'LOW',adaptive:false});
+  assert.deepEqual(parseRenderPreferences('{"quality":"__proto__","adaptive":"yes"}'), {quality:'HIGH',adaptive:true});
+  assert.deepEqual(parseRenderPreferences('invalid'), {quality:'HIGH',adaptive:true});
+});

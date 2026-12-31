@@ -14,6 +14,7 @@
  */
 
 import * as THREE from 'three';
+import { createSkyAtlas, galacticToWorld } from './environmentSky';
 
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
@@ -41,7 +42,8 @@ export interface DeepSpaceEnvironmentHandle {
     sunTintHex: number,
     isCutsceneActive: boolean,
     triggerExplosion?: boolean,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    pixelRatio?: number
   ) => void;
   setStarsVisible: (v: boolean) => void;
   setNebulaVisible: (v: boolean) => void;
@@ -179,9 +181,9 @@ function createFilamentNebulaTexture(
   primaryRgb: [number, number, number],
   secondaryRgb: [number, number, number],
   seed: number,
-  ringMode = false
+  ringMode = false,
+  size = 256
 ): THREE.CanvasTexture {
-  const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -209,14 +211,18 @@ function createFilamentNebulaTexture(
           envelope = Math.max(envelope * 0.28, ringProfile);
         }
 
-        const density = Math.max(0, (base * 0.65 + Math.pow(ridge, 2.2) * 0.58 - 0.18)) * envelope;
-        const rift = dust > 0.58 ? Math.max(0.28, 1.0 - (dust - 0.58) * 2.1) : 1.0;
-        const lum = Math.min(1, density * rift * 1.35);
-
-        const mix = Math.min(1, Math.max(0, (base - 0.25) * 1.6 + (ridge - 0.5) * 0.6));
-        const r = (primaryRgb[0] * (1 - mix) + secondaryRgb[0] * mix) * lum;
-        const g = (primaryRgb[1] * (1 - mix) + secondaryRgb[1] * mix) * lum;
-        const b = (primaryRgb[2] * (1 - mix) + secondaryRgb[2] * mix) * lum;
+        const striation = Math.pow(Math.max(0, ridge - 0.22), 1.7) * 0.47;
+        const density = Math.max(0, base * 0.55 + striation - 0.14) * envelope;
+        const rift = dust > 0.49 ? Math.max(0.16, 1.0 - (dust - 0.49) * 2.8) : 1.0;
+        const lum = Math.min(1, density * rift * 2.1);
+        const detail = fbm2D((nx + wx * 0.65) * 10.0, (ny + wy * 0.65) * 10.0, seed + 201, 2);
+        const mixed = Math.min(1, Math.max(0, (base - 0.25) * 1.6 + (ridge - 0.5) * 0.6));
+        // Straight-alpha color: density controls opacity once, preserving
+        // fine structures under additive blending and exposure adjustment.
+        const glow = 0.56 + 0.38 * ridge + detail * 0.08;
+        const r = (primaryRgb[0] * (1 - mixed) + secondaryRgb[0] * mixed) * glow;
+        const g = (primaryRgb[1] * (1 - mixed) + secondaryRgb[1] * mixed) * glow;
+        const b = (primaryRgb[2] * (1 - mixed) + secondaryRgb[2] * mixed) * glow;
 
         const idx = (y * size + x) * 4;
         data[idx] = Math.min(255, Math.round(r));
@@ -382,25 +388,20 @@ function createEdgeOnGalaxyTexture(): THREE.CanvasTexture {
 }
 
 const MilkyWayDomeShader = {
-  uniforms: {
-    uTime: { value: 0 },
-    uBass: { value: 0 },
-    uEnergy: { value: 0 },
-    uIntensity: { value: 1.0 },
-    uAccentColor: { value: new THREE.Color(0x3a6fd8) }
-  },
   vertexShader: `
     varying vec3 vDir;
     void main() {
-      vDir = normalize(position);
+      vDir = position;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
   `,
   fragmentShader: `
-    uniform float uTime;
+    uniform sampler2D uSkyAtlas;
     uniform float uBass;
     uniform float uEnergy;
     uniform float uIntensity;
+    uniform float uStarsVisible;
+    uniform float uNebulaVisible;
     uniform vec3 uAccentColor;
     varying vec3 vDir;
 
@@ -410,126 +411,47 @@ const MilkyWayDomeShader = {
       return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
     }
 
-    float noise(vec3 x) {
-      vec3 i = floor(x);
-      vec3 f = fract(x);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
-            mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-        mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-            mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
-        f.z
-      );
-    }
-
-    float fbm(vec3 p) {
-      float v = 0.0;
-      float a = 0.52;
-      for (int i = 0; i < 5; i++) {
-        v += a * noise(p);
-        p *= 2.09;
-        a *= 0.49;
-      }
-      return v;
-    }
-
-    // Fine unresolved background star-dust veil embedded directly into the sky dome
-    float starDustLayer(vec3 d, float scale, float threshold) {
+    // A single unresolved-star layer supplements the geometry stars. Texture
+    // footprint filtering removes flickering moire when the camera moves.
+    float microStar(vec3 d, float scale, float threshold) {
       vec3 p = d * scale;
       vec3 cell = floor(p);
       float r = hash(cell);
+      float aa = max(0.035, length(fwidth(p)) * 0.42);
       if (r < threshold) return 0.0;
-      vec3 local = fract(p) - 0.5;
-      float jitter = (r - threshold) / (1.0 - threshold);
-      vec3 center = (vec3(hash(cell + 1.3), hash(cell + 2.7), hash(cell + 4.1)) - 0.5) * 0.55;
-      float dist = length(local - center);
-      return smoothstep(0.26, 0.02, dist) * (0.35 + jitter * 0.9);
+      vec3 center = (vec3(hash(cell + 1.3), hash(cell + 2.7), hash(cell + 4.1)) - 0.5) * 0.65;
+      float dist = length(fract(p) - 0.5 - center);
+      float footprint = 1.0 - smoothstep(0.12, 0.45, aa);
+      return (1.0 - smoothstep(0.05, 0.13 + aa, dist)) * footprint * (0.32 + (r-threshold)*6.0);
     }
 
     void main() {
       vec3 d = normalize(vDir);
+      vec2 uv = vec2(atan(d.z, d.x) * 0.159154943 + 0.5,
+                     asin(clamp(d.y, -1.0, 1.0)) * 0.318309886 + 0.5);
+      // The entire diffuse sky is precomputed once. One filtered lookup
+      // replaces six five-octave FBM calls (~240 hashes) at every screen pixel.
+      vec2 dx = dFdx(uv), dy = dFdy(uv);
+      // Correct implicit gradients across atan's longitude discontinuity.
+      // WebGL2 textureGrad (Three aliases texture2DGradEXT) prevents a blurred
+      // meridian seam when selecting mipmaps near U=0/1.
+      dx.x -= floor(dx.x + 0.5);
+      dy.x -= floor(dy.x + 0.5);
+      vec4 atlas = texture2DGradEXT(uSkyAtlas, uv, dx, dy);
+      vec3 diffuse = atlas.rgb * atlas.rgb;
+      vec3 deepVoid = vec3(0.0016, 0.0028, 0.0055);
+      float musicGlow = 1.0 + uBass * 0.30 + uEnergy * 0.20;
+      vec3 accent = uAccentColor * dot(diffuse, vec3(0.2126,0.7152,0.0722)) * uEnergy * 0.22;
 
-      // Authentic ~60° galactic plane inclination relative to the ecliptic
-      float ct = cos(1.04);
-      float st = sin(1.04);
-      vec3 g = vec3(
-        d.x * 0.90 - d.y * 0.435,
-        d.x * 0.435 * ct + d.y * 0.90 * ct - d.z * st,
-        d.x * 0.435 * st + d.y * 0.90 * st + d.z * ct
-      );
-
-      float band = exp(-pow(abs(g.y) * 4.35, 1.8));
-      float innerBand = exp(-pow(abs(g.y) * 9.0, 1.65));
-      float wideBand = exp(-pow(abs(g.y) * 1.75, 1.5));
-
-      float drift = uTime * 0.0055;
-      vec3 warp = vec3(
-        fbm(g * 2.5 + vec3(1.4, 0.0, 0.0)),
-        fbm(g * 2.5 + vec3(0.0, 2.7, 0.0)),
-        fbm(g * 2.5 + vec3(0.0, 0.0, 3.3))
-      ) - 0.5;
-
-      float nLarge = fbm(g * 3.4 + warp * 0.65 + vec3(drift, 0.0, -drift * 0.4));
-      float nMid = fbm(g * 7.8 + warp * 0.42 - vec3(0.0, drift * 0.5, drift));
-      float nFine = fbm(g * 16.0 - warp * 0.25);
-
-      // Deep velvety cosmic void for breathtaking contrast
-      vec3 deepVoid = vec3(0.0012, 0.0024, 0.0068);
-      // Subtle high-latitude galactic cirrus haze
-      float cirrus = smoothstep(0.45, 0.85, nLarge) * (1.0 - wideBand) * 0.018;
-      deepVoid += vec3(0.012, 0.024, 0.052) * cirrus;
-
-      // Sagittarius Galactic Core Bulge
-      vec3 coreAxis = normalize(vec3(0.76, 0.02, -0.65));
-      float coreDot = max(0.0, dot(normalize(g), coreAxis));
-      float bulge = pow(coreDot, 4.5) * exp(-pow(abs(g.y) * 2.9, 1.6));
-      float coreGlow = pow(coreDot, 11.0) * exp(-pow(abs(g.y) * 4.8, 1.8));
-
-      // Great Rift: dramatic dark molecular dust silhouettes bisecting the Milky Way
-      float riftNoise = fbm(g * 6.4 + vec3(warp.x * 0.8, 0.0, warp.z * 0.8));
-      float greatRift = smoothstep(0.40, 0.72, riftNoise) * innerBand;
-      float fineDust = smoothstep(0.46, 0.78, nFine) * band * 0.52;
-      float dustMask = clamp(1.0 - greatRift * 0.84 - fineDust * 0.45, 0.14, 1.0);
-
-      // Multi-spectral galactic palette (cool O/B spiral arms, warm golden core, H-II knots)
-      vec3 outerArm = vec3(0.032, 0.072, 0.165);
-      vec3 midArm = vec3(0.068, 0.125, 0.235);
-      vec3 warmCore = vec3(0.32, 0.205, 0.115);
-      vec3 radiantCore = vec3(0.54, 0.37, 0.21);
-      vec3 h2Rose = vec3(0.24, 0.055, 0.145);
-      vec3 nebTeal = vec3(0.032, 0.155, 0.235);
-
-      vec3 milkBase = mix(outerArm, midArm, smoothstep(0.3, 0.75, nLarge));
-      milkBase = mix(milkBase, warmCore, clamp(bulge * 1.35, 0.0, 1.0));
-      vec3 milk = milkBase * band * (0.42 + nLarge * 0.85 + nMid * 0.36);
-      milk += radiantCore * coreGlow * (0.65 + nMid * 0.45);
-      milk *= dustMask;
-
-      // Star-forming emission ribbons along the plane
-      float h2Knots = pow(max(0.0, nMid - 0.50) * 2.0, 1.8) * band;
-      float tealWisps = pow(max(0.0, nLarge - 0.42) * 1.6, 1.5) * wideBand;
-      vec3 emissions = h2Rose * h2Knots * 0.75 + nebTeal * tealWisps * 0.52;
-
-      // Large & Small Magellanic Clouds (extragalactic dwarf companions off the plane)
-      float lmcDist = length(d - normalize(vec3(-0.62, -0.58, 0.52)));
-      float smcDist = length(d - normalize(vec3(-0.42, -0.72, 0.55)));
-      float lmc = exp(-lmcDist * lmcDist * 38.0) * (0.45 + nMid * 0.85);
-      float smc = exp(-smcDist * smcDist * 105.0) * (0.40 + nFine * 0.75);
-      vec3 magellanic = vec3(0.11, 0.14, 0.24) * lmc * 0.55 + vec3(0.14, 0.16, 0.25) * smc * 0.45;
-      magellanic += vec3(0.22, 0.08, 0.16) * exp(-lmcDist * lmcDist * 95.0) * max(0.0, nFine - 0.45) * 0.7;
-
-      // Deep pinpoint background starfield baked inside the dome (billions-of-stars illusion)
-      float microA = starDustLayer(d, 175.0, 0.942) * (0.28 + band * 0.72);
-      float microB = starDustLayer(d, 96.0, 0.968) * (0.42 + band * 0.58);
-      vec3 microTintA = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.90, 0.72), hash(floor(d * 175.0) + 9.1));
-      vec3 microTintB = mix(vec3(0.68, 0.82, 1.0), vec3(1.0, 0.82, 0.65), hash(floor(d * 96.0) + 5.7));
-      vec3 microStars = (microTintA * microA * 0.58 + microTintB * microB * 0.72) * dustMask;
-
-      float musicGlow = 1.0 + uBass * 0.45 + uEnergy * 0.28;
-      vec3 accentWash = uAccentColor * (uEnergy * 0.055 * wideBand);
-
-      vec3 col = deepVoid + (milk + emissions + magellanic) * uIntensity * musicGlow + microStars + accentWash;
+      float star = 0.0;
+      if (uStarsVisible > 0.5) {
+        star = microStar(d, 154.0, 0.953) + microStar(d, 91.0, 0.975) * 0.55;
+      }
+      vec3 starTint = mix(vec3(0.70,0.83,1.0), vec3(1.0,0.88,0.70), hash(floor(d*154.0)+9.1));
+      float extinction = mix(1.0, atlas.a, uNebulaVisible);
+      float starDensity = mix(0.38, 1.0, clamp(dot(diffuse, vec3(0.2126,0.7152,0.0722))*6.0,0.0,1.0));
+      vec3 col = deepVoid + (diffuse * uIntensity * musicGlow + accent) * uNebulaVisible
+                 + starTint * star * extinction * starDensity * 0.48;
       gl_FragColor = vec4(col, 1.0);
     }
   `
@@ -625,6 +547,7 @@ const SpectralStarShader = {
   vertexShader: `
     attribute float aSize;
     attribute float aPhase;
+    attribute float aLuminosity;
     uniform float uTime;
     uniform float uPixelRatio;
     uniform float uTreble;
@@ -635,18 +558,18 @@ const SpectralStarShader = {
 
     void main() {
       vColor = color;
-      float speed = 1.1 + uTreble * 3.4;
-      float tw = 0.68 + 0.32 * sin(uTime * speed + aPhase);
-      vTwinkle = tw * (1.0 + uTreble * 0.48);
-      vBright = smoothstep(4.8, 9.2, aSize);
+      float speed = 0.28 + uTreble * 1.9;
+      float tw = 0.94 + (0.035 + uTreble * 0.06) * sin(uTime * speed + aPhase);
+      vTwinkle = aLuminosity * tw * (1.0 + uTreble * 0.35);
+      vBright = smoothstep(2.5, 6.0, aSize);
 
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-      float distScale = 3400.0 / max(320.0, -mvPosition.z);
-      gl_PointSize = clamp(
-        aSize * uPixelRatio * (0.85 + 0.18 * uBass + 0.22 * uTreble) * distScale * 0.27,
-        1.1,
-        13.5
-      );
+      // Celestial stars retain angular size independent of travel distance;
+      // narrow camera FOV zooms them modestly. Pixel ratio tracks the renderer.
+      float zoom = clamp(sqrt(projectionMatrix[1][1] / 1.7), 0.75, 1.65);
+      float desiredPixels = aSize * uPixelRatio * zoom * (1.0 + 0.15 * uBass + 0.12 * uTreble);
+      vTwinkle *= min(1.0, desiredPixels * desiredPixels);
+      gl_PointSize = clamp(desiredPixels, 1.0, 12.5);
       gl_Position = projectionMatrix * mvPosition;
     }
   `,
@@ -661,16 +584,15 @@ const SpectralStarShader = {
       float d = length(uv);
       if (d > 0.5) discard;
 
-      float core = smoothstep(0.5, 0.015, d);
-      float halo = pow(core, 2.15);
-
-      // Subtle 4-point optical diffraction glint only on the brightest supergiant stars
-      float spikeX = exp(-abs(uv.y) * 26.0) * smoothstep(0.5, 0.04, abs(uv.x));
-      float spikeY = exp(-abs(uv.x) * 26.0) * smoothstep(0.5, 0.04, abs(uv.y));
-      float spikes = (spikeX + spikeY) * 0.42 * vBright;
-
-      float alpha = clamp((halo + spikes) * vTwinkle * uOpacity, 0.0, 1.0);
-      gl_FragColor = vec4(vColor * (1.08 + halo * 0.85 + spikes * 0.65), alpha);
+      float core = exp(-d*d*28.0);
+      float halo = exp(-d*d*9.0) * (1.0-smoothstep(0.34,0.50,d)) * 0.24;
+      // Smooth PSF, compact core and faint diffraction only on rare bright stars.
+      float spikeX = exp(-abs(uv.y) * 28.0) * (1.0-smoothstep(0.04,0.50,abs(uv.x)));
+      float spikeY = exp(-abs(uv.x) * 28.0) * (1.0-smoothstep(0.04,0.50,abs(uv.y)));
+      float spikes = (spikeX + spikeY) * 0.24 * vBright;
+      float alpha = clamp((core + halo + spikes) * vTwinkle * uOpacity, 0.0, 1.0);
+      vec3 tint = mix(vColor, vec3(1.0), core * vBright * 0.24);
+      gl_FragColor = vec4(tint * (0.92 + core * 0.92 + spikes * 0.48), alpha);
     }
   `
 };
@@ -728,9 +650,27 @@ export function createDeepSpaceEnvironment(
   const disposables: Array<{ dispose: () => void }> = [softCircleTexture];
 
   // 1. Camera-centered Volumetric Milky Way Sky Dome (infinite scale, never clip-through)
-  const skyGeo = new THREE.SphereGeometry(28000, 56, 36);
+  const atlasWidth = isSoftwareGl ? 512 : 1024;
+  const atlasHeight = atlasWidth / 2;
+  const skyAtlas = new THREE.DataTexture(createSkyAtlas(atlasWidth, atlasHeight), atlasWidth, atlasHeight);
+  skyAtlas.wrapS = THREE.RepeatWrapping;
+  skyAtlas.wrapT = THREE.ClampToEdgeWrapping;
+  skyAtlas.minFilter = THREE.LinearMipmapLinearFilter;
+  skyAtlas.magFilter = THREE.LinearFilter;
+  skyAtlas.generateMipmaps = true;
+  skyAtlas.colorSpace = THREE.NoColorSpace;
+  skyAtlas.needsUpdate = true;
+  const skyGeo = new THREE.SphereGeometry(28000, 40, 24);
   const skyMat = new THREE.ShaderMaterial({
-    uniforms: MilkyWayDomeShader.uniforms,
+    uniforms: {
+      uSkyAtlas: { value: skyAtlas },
+      uBass: { value: 0 },
+      uEnergy: { value: 0 },
+      uIntensity: { value: 1 },
+      uStarsVisible: { value: 1 },
+      uNebulaVisible: { value: 1 },
+      uAccentColor: { value: new THREE.Color(0x3a6fd8) }
+    },
     vertexShader: MilkyWayDomeShader.vertexShader,
     fragmentShader: MilkyWayDomeShader.fragmentShader,
     side: THREE.BackSide,
@@ -742,7 +682,7 @@ export function createDeepSpaceEnvironment(
   skyDome.frustumCulled = false;
   skyDome.renderOrder = -100;
   scene.add(skyDome);
-  disposables.push(skyGeo, skyMat);
+  disposables.push(skyAtlas, skyGeo, skyMat);
 
   // 2. Multi-Tier Spectral Twinkling Starfield (astronomical magnitude curve + supergiant glints)
   const starCount = isSoftwareGl ? 15000 : 25000;
@@ -751,6 +691,9 @@ export function createDeepSpaceEnvironment(
   const sCols = new Float32Array(starCount * 3);
   const sSizes = new Float32Array(starCount);
   const sPhases = new Float32Array(starCount);
+  const sLuminosity = new Float32Array(starCount);
+  const starRng = mulberry32(0x5a17d3);
+  const randomRange = (a: number, b: number) => a + starRng() * (b - a);
 
   const spectralPalette = [
     new THREE.Color(0x96c2ff), // O/B blue-white supergiant
@@ -762,56 +705,45 @@ export function createDeepSpaceEnvironment(
   ];
 
   for (let i = 0; i < starCount; i++) {
-    let x = 0;
-    let y = 0;
-    let z = 0;
-    // Steep astronomical magnitude curve: most stars delicate pinpoints, rare bright beacons
-    const mag = Math.pow(Math.random(), 3.4);
-    let sz = 1.6 + mag * 7.8;
-
-    if (i < starCount * 0.52) {
-      // Galactic disk band aligned with the sky dome
-      const diskR = THREE.MathUtils.randFloat(6200, 19800);
-      const diskAngle = Math.random() * Math.PI * 2;
-      const thick = THREE.MathUtils.randFloatSpread(1250) * (Math.random() * 0.65 + 0.35);
-      const gx = Math.cos(diskAngle) * diskR;
-      const gy = thick;
-      const gz = Math.sin(diskAngle) * diskR;
-      const tiltX = 1.04;
-      const tiltZ = 0.435;
-      const y1 = gy * Math.cos(tiltX) - gz * Math.sin(tiltX);
-      const z1 = gy * Math.sin(tiltX) + gz * Math.cos(tiltX);
-      x = gx * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
-      y = gx * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
-      z = z1;
-      sz = 1.8 + mag * 8.4;
+    // Lots of tiny red/yellow-white main-sequence stars, rare vivid blue
+    // and bright white supergiants. Determinism prevents scene flicker on reload.
+    const mag = Math.pow(starRng(), 4.8);
+    let sz = 0.74 + Math.pow(mag, 1.3) * 4.9;
+    let x = 0, y = 0, z = 0;
+    const diskStar = i < starCount * 0.46;
+    if (diskStar) {
+      const diskR = randomRange(9000, 22500);
+      const diskAngle = starRng() * Math.PI * 2;
+      const thick = randomRange(-1250, 1250) * (starRng() * 0.65 + 0.35);
+      [x, y, z] = galacticToWorld(Math.cos(diskAngle) * diskR, thick, Math.sin(diskAngle) * diskR);
     } else {
-      // Deep isotropic halo shell
-      const r = THREE.MathUtils.randFloat(7200, 22500);
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(THREE.MathUtils.randFloatSpread(2));
-      x = r * Math.sin(phi) * Math.cos(theta);
-      y = r * Math.sin(phi) * Math.sin(theta);
-      z = r * Math.cos(phi);
-      if (Math.random() < 0.015) sz = THREE.MathUtils.randFloat(7.2, 10.6);
+      const r = randomRange(11000, 24500);
+      const theta = starRng() * Math.PI * 2;
+      const mu = randomRange(-1, 1);
+      const ring = Math.sqrt(1-mu*mu);
+      x = r * ring * Math.cos(theta);
+      y = r * mu;
+      z = r * ring * Math.sin(theta);
     }
+    const beacon = starRng() < 0.004;
+    if (beacon) sz = randomRange(5.0, 8.2);
+    sPos[i * 3] = x; sPos[i * 3 + 1] = y; sPos[i * 3 + 2] = z;
 
-    sPos[i * 3] = x;
-    sPos[i * 3 + 1] = y;
-    sPos[i * 3 + 2] = z;
-
-    const c = spectralPalette[Math.floor(Math.random() * spectralPalette.length)];
-    sCols[i * 3] = c.r;
-    sCols[i * 3 + 1] = c.g;
-    sCols[i * 3 + 2] = c.b;
+    const spectral = starRng();
+    const colorIdx = spectral < 0.06 ? 0 : spectral < 0.30 ? 1 :
+      spectral < 0.62 ? 2 : spectral < 0.80 ? 3 : spectral < 0.94 ? 4 : 5;
+    const c = spectralPalette[colorIdx];
+    sCols[i * 3] = c.r; sCols[i * 3 + 1] = c.g; sCols[i * 3 + 2] = c.b;
     sSizes[i] = sz;
-    sPhases[i] = Math.random() * Math.PI * 2;
+    sPhases[i] = starRng() * Math.PI * 2;
+    sLuminosity[i] = beacon ? 1.12 : 0.26 + Math.pow(mag, 0.65) * 0.74;
   }
 
   starGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
   starGeo.setAttribute('color', new THREE.BufferAttribute(sCols, 3));
   starGeo.setAttribute('aSize', new THREE.BufferAttribute(sSizes, 1));
   starGeo.setAttribute('aPhase', new THREE.BufferAttribute(sPhases, 1));
+  starGeo.setAttribute('aLuminosity', new THREE.BufferAttribute(sLuminosity, 1));
 
   const starMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -831,6 +763,7 @@ export function createDeepSpaceEnvironment(
   });
   const starField = new THREE.Points(starGeo, starMat);
   starField.name = 'spectral-starfield';
+  starField.frustumCulled = false;
   scene.add(starField);
   disposables.push(starGeo, starMat);
 
@@ -1054,7 +987,7 @@ export function createDeepSpaceEnvironment(
   ];
   const nebulaMats: THREE.SpriteMaterial[] = [];
   for (const ns of nebulaSpecs) {
-    const tex = createFilamentNebulaTexture(ns.p, ns.s, ns.seed, Boolean(ns.ring));
+    const tex = createFilamentNebulaTexture(ns.p, ns.s, ns.seed, Boolean(ns.ring), isSoftwareGl ? 192 : 320);
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
@@ -1077,7 +1010,7 @@ export function createDeepSpaceEnvironment(
   // 3c. Upgraded Ecliptic Zodiacal Light Interplanetary Dust Disk
   const zodGeo = new THREE.RingGeometry(110, 1920, 112);
   const zodMat = new THREE.ShaderMaterial({
-    uniforms: ZodiacalLightShader.uniforms,
+    uniforms: THREE.UniformsUtils.clone(ZodiacalLightShader.uniforms),
     vertexShader: ZodiacalLightShader.vertexShader,
     fragmentShader: ZodiacalLightShader.fragmentShader,
     side: THREE.DoubleSide,
@@ -1132,7 +1065,7 @@ export function createDeepSpaceEnvironment(
 
   const helioGeo = new THREE.SphereGeometry(2080, 48, 32);
   const helioMat = new THREE.ShaderMaterial({
-    uniforms: HeliopauseShader.uniforms,
+    uniforms: THREE.UniformsUtils.clone(HeliopauseShader.uniforms),
     vertexShader: HeliopauseShader.vertexShader,
     fragmentShader: HeliopauseShader.fragmentShader,
     side: THREE.BackSide,
@@ -1169,7 +1102,9 @@ export function createDeepSpaceEnvironment(
     windPos[i * 3 + 1] = dy * r;
     windPos[i * 3 + 2] = dz * r;
   }
-  windGeo.setAttribute('position', new THREE.BufferAttribute(windPos, 3));
+  const windAttr = new THREE.BufferAttribute(windPos, 3).setUsage(THREE.DynamicDrawUsage);
+  windGeo.setAttribute('position', windAttr);
+  windGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1560);
   const windMat = new THREE.PointsMaterial({
     map: softCircleTexture,
     color: 0xffd59c,
@@ -1464,7 +1399,7 @@ export function createDeepSpaceEnvironment(
     anamorphicFlareSprite,
     dustMotes,
     softCircleTexture,
-    update(time, dt, audio, syncStrength, sunTintHex, isCutsceneActive, triggerExplosion = false, cameraPos) {
+    update(time, dt, audio, syncStrength, sunTintHex, isCutsceneActive, triggerExplosion = false, cameraPos, pixelRatio) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
       const b = audio.bass * syncStrength;
       const m = audio.mid * syncStrength;
@@ -1475,9 +1410,13 @@ export function createDeepSpaceEnvironment(
       // Keep the Milky Way sky dome infinitely centered on the camera
       if (cameraPos) {
         skyDome.position.copy(cameraPos);
+        starField.position.copy(cameraPos);
       }
 
-      skyMat.uniforms.uTime.value = time;
+      if (typeof pixelRatio === 'number' && Number.isFinite(pixelRatio)) {
+        starMat.uniforms.uPixelRatio.value = Math.max(0.35, Math.min(2.5, pixelRatio));
+      }
+
       skyMat.uniforms.uBass.value = Math.min(1.6, b);
       skyMat.uniforms.uEnergy.value = Math.min(1.6, en);
       skyMat.uniforms.uIntensity.value = nebulaIntensityVal;
@@ -1511,20 +1450,20 @@ export function createDeepSpaceEnvironment(
       starMat.uniforms.uBass.value = Math.min(1.6, b);
 
       // Solar wind drift
-      const windAttr = windGeo.attributes.position as THREE.BufferAttribute;
-      const wArr = windAttr.array as Float32Array;
-      const windMult = 1.0 + en * 3.2 + bs * 2.0;
-      for (let i = 0; i < windCount; i++) {
-        let r = windRad[i] + windSpeed[i] * windMult * safeDt;
-        if (r > 1520) r = 52;
-        windRad[i] = r;
-        wArr[i * 3] = windDir[i * 3] * r;
-        wArr[i * 3 + 1] = windDir[i * 3 + 1] * r;
-        wArr[i * 3 + 2] = windDir[i * 3 + 2] * r;
+      if (solarWind.visible) {
+        const windMult = 1.0 + en * 3.2 + bs * 2.0;
+        for (let i = 0; i < windCount; i++) {
+          let r = windRad[i] + windSpeed[i] * windMult * safeDt;
+          if (r > 1520) r = 52;
+          windRad[i] = r;
+          windPos[i * 3] = windDir[i * 3] * r;
+          windPos[i * 3 + 1] = windDir[i * 3 + 1] * r;
+          windPos[i * 3 + 2] = windDir[i * 3 + 2] * r;
+        }
+        windAttr.needsUpdate = true;
+        windMat.opacity = Math.min(0.58, 0.12 + en * 0.28 + tr * 0.12);
+        windMat.color.setHex(sunTintHex);
       }
-      windAttr.needsUpdate = true;
-      windMat.opacity = Math.min(0.68, 0.18 + en * 0.32 + tr * 0.15);
-      windMat.color.setHex(sunTintHex);
 
       // Twin-tail Comets orbital motion
       for (let i = 0; i < comets.length; i++) {
@@ -1681,20 +1620,21 @@ export function createDeepSpaceEnvironment(
     },
     setStarsVisible(v) {
       starField.visible = v;
+      skyMat.uniforms.uStarsVisible.value = v ? 1 : 0;
       clustersGroup.visible = v;
       galaxiesGroup.visible = v;
       meteorsGroup.visible = v;
       oortCloud.visible = v;
     },
     setNebulaVisible(v) {
-      skyDome.visible = v;
+      skyMat.uniforms.uNebulaVisible.value = v ? 1 : 0;
       nebulaCloudsGroup.visible = v;
       solarWind.visible = v;
       dustMotes.visible = v;
       heliopauseShell.visible = v;
     },
     setNebulaIntensity(val) {
-      nebulaIntensityVal = val;
+      if (Number.isFinite(val)) nebulaIntensityVal = Math.min(3.0, Math.max(0, val));
     },
     setLensFlareVisible(v) {
       lensFlareEnabled = v;

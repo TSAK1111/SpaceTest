@@ -32,12 +32,12 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck and run tests
         run: |
           npm run lint
-          node --import tsx --test src/utils/*.test.ts src/audio/*.test.ts src/components/*.test.ts
+          npm test
 
       - name: Build static production bundle
         run: npm run build

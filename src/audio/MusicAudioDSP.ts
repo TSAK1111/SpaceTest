@@ -70,35 +70,42 @@ export const EQ_PRESETS: Record<string, EqualizerSettings> = {
 /**
  * Pure helper to compute normalized bass/mid/treble/energy from an FFT byte array.
  */
-export function computeFrequencyBands(freqData: Uint8Array): {
-  bass: number;
-  mid: number;
-  treble: number;
-  energy: number;
+/** Real frequency bands from FFT bins, independent of device sample rate. */
+export function computeFrequencyBands(freqData: Uint8Array, sampleRate = 48000): {
+  bass: number; mid: number; treble: number; energy: number;
 } {
   const len = freqData.length;
-  if (len === 0) return { bass: 0, mid: 0, treble: 0, energy: 0 };
-
-  const bassEnd = Math.max(1, Math.floor(len * 0.18));
-  const midEnd = Math.max(bassEnd + 1, Math.floor(len * 0.56));
-
-  let bassSum = 0;
-  let midSum = 0;
-  let trebleSum = 0;
-
-  for (let i = 0; i < len; i++) {
-    const v = freqData[i] / 255;
-    if (i < bassEnd) bassSum += v;
-    else if (i < midEnd) midSum += v;
-    else trebleSum += v;
+  if (!len || !Number.isFinite(sampleRate) || sampleRate <= 0) return { bass:0, mid:0, treble:0, energy:0 };
+  const hzPerBin = sampleRate / (2 * len);
+  let bassSum = 0, midSum = 0, trebleSum = 0, bassCount = 0, midCount = 0, trebleCount = 0;
+  for (let i=1;i<len;i++) {
+    const hz = i * hzPerBin;
+    const value = freqData[i] / 255;
+    if (hz < 250) { bassSum += value; bassCount++; }
+    else if (hz < 3500) { midSum += value; midCount++; }
+    else if (hz <= 14000) { trebleSum += value; trebleCount++; }
   }
+  const bass = bassSum/Math.max(1,bassCount);
+  const mid = midSum/Math.max(1,midCount);
+  const treble = trebleSum/Math.max(1,trebleCount);
+  return {bass,mid,treble,energy:bass*0.5+mid*0.32+treble*0.18};
+}
 
-  const bass = bassSum / bassEnd;
-  const mid = midSum / Math.max(1, midEnd - bassEnd);
-  const treble = trebleSum / Math.max(1, len - midEnd);
-  const energy = bass * 0.5 + mid * 0.32 + treble * 0.18;
-
-  return { bass, mid, treble, energy };
+/** Map the cached FFT onto logarithmic display bands, preserving wide-band peaks. */
+export function spectrumDisplayBands(input: Uint8Array, output: Uint8Array, sampleRate = 48000): void {
+  output.fill(0);
+  if (!input.length || !output.length || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
+  const hzPerBin = sampleRate / (2 * input.length);
+  const minHz = Math.max(35,hzPerBin);
+  const maxHz = Math.min(16000,sampleRate/2);
+  if (maxHz <= minHz) return;
+  for (let i=0;i<output.length;i++) {
+    const lo = Math.min(input.length-1,Math.max(1,Math.floor(minHz * (maxHz/minHz)**(i/output.length) / hzPerBin)));
+    const hi = Math.min(input.length,Math.max(lo+1,Math.ceil(minHz * (maxHz/minHz)**((i+1)/output.length) / hzPerBin)));
+    let peak = 0;
+    for (let bin = lo; bin < hi; bin++) peak = Math.max(peak,input[bin]);
+    output[i] = peak;
+  }
 }
 
 export class MusicAudioDSP {
@@ -107,6 +114,8 @@ export class MusicAudioDSP {
   private externalStream: MediaStream | null = null;
   private externalSource: MediaStreamAudioSourceNode | null = null;
   private externalAnalyser: AnalyserNode | null = null;
+  private captureRevision = 0;
+  private fftActive = false;
   private externalMode: 'none' | 'tab' | 'mic' = 'none';
 
   private bassFilter: BiquadFilterNode | null = null;
@@ -120,7 +129,7 @@ export class MusicAudioDSP {
   private isInitialized = false;
 
   private currentSettings: EqualizerSettings = { ...EQ_PRESETS.flat };
-  private fftBuffer = new Uint8Array(128);
+  private fftBuffer = new Uint8Array(1024);
   private bassHistory = 0.18;
   private lastBeatTime = 0;
   private beatStrength = 0;
@@ -151,16 +160,6 @@ export class MusicAudioDSP {
     try {
       const ctx = this.ensureContext();
       if (!ctx) return;
-
-      if (ctx.state === 'suspended') {
-        const resumeCtx = () => {
-          ctx.resume().catch(() => {});
-          window.removeEventListener('click', resumeCtx);
-          window.removeEventListener('keydown', resumeCtx);
-        };
-        window.addEventListener('click', resumeCtx);
-        window.addEventListener('keydown', resumeCtx);
-      }
 
       // Create nodes
       this.source = ctx.createMediaElementSource(audioEl);
@@ -210,7 +209,7 @@ export class MusicAudioDSP {
 
       // 6. Higher-resolution Analyser for tighter beat sync & spectral accuracy
       this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 256;
+      this.analyser.fftSize = 2048;
       this.analyser.smoothingTimeConstant = 0.74;
       this.fftBuffer = new Uint8Array(this.analyser.frequencyBinCount);
 
@@ -242,10 +241,9 @@ export class MusicAudioDSP {
     }
     try {
       this.stopExternalCapture();
+      const revision = this.captureRevision;
       const ctx = this.ensureContext();
       if (!ctx) return false;
-      if (ctx.state === 'suspended') await ctx.resume();
-
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: {
@@ -255,6 +253,8 @@ export class MusicAudioDSP {
         } as MediaTrackConstraints
       });
 
+      if (revision !== this.captureRevision) { stream.getTracks().forEach(t=>t.stop()); return false; }
+      if (ctx.state === 'suspended') void ctx.resume().catch(()=>{});
       // Immediately stop video tracks — we only need audio analysis
       stream.getVideoTracks().forEach(t => t.stop());
 
@@ -265,13 +265,13 @@ export class MusicAudioDSP {
       }
 
       audioTracks[0].addEventListener('ended', () => {
-        this.stopExternalCapture();
+        if (revision === this.captureRevision) this.stopExternalCapture();
       });
 
       this.externalStream = stream;
       this.externalSource = ctx.createMediaStreamSource(stream);
       this.externalAnalyser = ctx.createAnalyser();
-      this.externalAnalyser.fftSize = 256;
+      this.externalAnalyser.fftSize = 2048;
       this.externalAnalyser.smoothingTimeConstant = 0.70;
       this.externalSource.connect(this.externalAnalyser);
       this.externalMode = 'tab';
@@ -291,10 +291,9 @@ export class MusicAudioDSP {
     }
     try {
       this.stopExternalCapture();
+      const revision = this.captureRevision;
       const ctx = this.ensureContext();
       if (!ctx) return false;
-      if (ctx.state === 'suspended') await ctx.resume();
-
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
@@ -303,14 +302,16 @@ export class MusicAudioDSP {
         }
       });
 
+      if (revision !== this.captureRevision) { stream.getTracks().forEach(t=>t.stop()); return false; }
+      if (ctx.state === 'suspended') void ctx.resume().catch(()=>{});
       stream.getAudioTracks().forEach(t => {
-        t.addEventListener('ended', () => this.stopExternalCapture());
+        t.addEventListener('ended', () => { if (revision === this.captureRevision) this.stopExternalCapture(); });
       });
 
       this.externalStream = stream;
       this.externalSource = ctx.createMediaStreamSource(stream);
       this.externalAnalyser = ctx.createAnalyser();
-      this.externalAnalyser.fftSize = 256;
+      this.externalAnalyser.fftSize = 2048;
       this.externalAnalyser.smoothingTimeConstant = 0.68;
       this.externalSource.connect(this.externalAnalyser);
       this.externalMode = 'mic';
@@ -321,6 +322,7 @@ export class MusicAudioDSP {
   }
 
   public stopExternalCapture(): void {
+    this.captureRevision++;
     if (this.externalStream) {
       this.externalStream.getTracks().forEach(t => t.stop());
       this.externalStream = null;
@@ -333,6 +335,7 @@ export class MusicAudioDSP {
       }
       this.externalSource = null;
     }
+    try { this.externalAnalyser?.disconnect(); } catch { /* node already detached */ }
     this.externalAnalyser = null;
     this.externalMode = 'none';
   }
@@ -342,6 +345,8 @@ export class MusicAudioDSP {
   }
 
   public setBass(dB: number): void {
+    if (!Number.isFinite(dB)) return;
+    dB = Math.max(-10, Math.min(18, dB));
     this.currentSettings.bass = dB;
     if (this.bassFilter && this.ctx) {
       this.bassFilter.gain.setTargetAtTime(dB, this.ctx.currentTime, 0.05);
@@ -349,6 +354,8 @@ export class MusicAudioDSP {
   }
 
   public setMid(dB: number): void {
+    if (!Number.isFinite(dB)) return;
+    dB = Math.max(-10, Math.min(12, dB));
     this.currentSettings.mid = dB;
     if (this.midFilter && this.ctx) {
       this.midFilter.gain.setTargetAtTime(dB, this.ctx.currentTime, 0.05);
@@ -356,6 +363,8 @@ export class MusicAudioDSP {
   }
 
   public setTreble(dB: number): void {
+    if (!Number.isFinite(dB)) return;
+    dB = Math.max(-10, Math.min(14, dB));
     this.currentSettings.treble = dB;
     if (this.trebleFilter && this.ctx) {
       this.trebleFilter.gain.setTargetAtTime(dB, this.ctx.currentTime, 0.05);
@@ -366,6 +375,8 @@ export class MusicAudioDSP {
   }
 
   public setAmplifier(multiplier: number): void {
+    if (!Number.isFinite(multiplier)) return;
+    multiplier = Math.max(1, Math.min(2.5, multiplier));
     this.currentSettings.amplifier = multiplier;
     if (this.ampGain && this.ctx) {
       this.ampGain.gain.setTargetAtTime(multiplier, this.ctx.currentTime, 0.05);
@@ -387,12 +398,25 @@ export class MusicAudioDSP {
   }
 
   public getByteFrequencyData(outputArray: Uint8Array): void {
-    const activeAnalyser = this.externalAnalyser || this.analyser;
-    if (activeAnalyser) {
-      activeAnalyser.getByteFrequencyData(outputArray as unknown as Uint8Array<ArrayBuffer>);
-    } else {
-      outputArray.fill(0);
+    if (this.fftActive) spectrumDisplayBands(this.fftBuffer,outputArray,this.ctx?.sampleRate || 48000);
+    else outputArray.fill(0);
+  }
+
+  /** Release all media resources and invalidate pending capture prompts. */
+  public dispose(): void {
+    this.stopExternalCapture();
+    for (const node of [this.source,this.bassFilter,this.midFilter,this.trebleFilter,this.airFilter,this.ampGain,this.limiter,this.analyser]) {
+      try { node?.disconnect(); } catch { /* disconnected */ }
     }
+    this.source = null;
+    this.bassFilter = this.midFilter = this.trebleFilter = this.airFilter = null;
+    this.ampGain = null; this.limiter = null; this.analyser = null;
+    this.connectedElement = null;
+    this.isInitialized = false;
+    this.fftActive = false;
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx && ctx.state !== 'closed') void ctx.close().catch(()=>{});
   }
 
   /**
@@ -411,6 +435,7 @@ export class MusicAudioDSP {
 
     const useExternal = this.externalAnalyser !== null && this.externalMode !== 'none';
     const useElement = !useExternal && this.analyser !== null && options.isElementPlaying;
+    this.fftActive = useExternal || useElement;
 
     if (useExternal || useElement) {
       const target = useExternal ? this.externalAnalyser! : this.analyser!;
@@ -418,7 +443,7 @@ export class MusicAudioDSP {
         this.fftBuffer = new Uint8Array(target.frequencyBinCount);
       }
       target.getByteFrequencyData(this.fftBuffer as unknown as Uint8Array<ArrayBuffer>);
-      const bands = computeFrequencyBands(this.fftBuffer);
+      const bands = computeFrequencyBands(this.fftBuffer,this.ctx?.sampleRate || 48000);
 
       // Smooth upward fast, downward slightly slower for crisp musical punch
       const up = 1 - Math.exp(-26 * safeDt);

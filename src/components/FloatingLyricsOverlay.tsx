@@ -54,8 +54,13 @@ export function FloatingLyricsOverlay({
     if (!visible) return;
 
     let rafId = 0;
+    let lastDraw = 0;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-    const tick = () => {
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      if (now - lastDraw < 1000 / 30) return;
+      lastDraw = now;
       const state = universeSyncState;
       const active = state.activeLyric;
       const hasLyrics = state.lyricLines.length > 0;
@@ -78,15 +83,14 @@ export function FloatingLyricsOverlay({
       // Smooth progressive brightness wipe (zero neon bounce or jitter)
       const pct = Math.min(100, Math.max(0, active.progress * 100));
       if (currentGlowRef.current) {
-        currentGlowRef.current.style.clipPath = `inset(0 ${(100 - pct).toFixed(1)}% 0 0)`;
+        currentGlowRef.current.style.clipPath = motion.matches ? 'inset(0 0% 0 0)' : `inset(0 ${(100 - pct).toFixed(1)}% 0 0)`;
       }
 
       if (progressBarRef.current) {
-        progressBarRef.current.style.width = `${pct.toFixed(1)}%`;
+        progressBarRef.current.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
         progressBarRef.current.style.backgroundColor = accentRef.current.primary;
       }
 
-      rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
@@ -105,12 +109,11 @@ export function FloatingLyricsOverlay({
   return (
     <div
       id="floating-lyrics-overlay"
-      aria-live="polite"
       className={`fixed left-1/2 -translate-x-1/2 ${bottomOffsetClass} z-30 w-[min(90vw,740px)] pointer-events-none select-none group`}
     >
       {/* Ultra-soft cinema scrim for readability without a visible card box */}
       <div
-        className="relative px-6 py-3 flex flex-col items-center text-center"
+        className="relative px-4 sm:px-6 py-3 flex flex-col items-center text-center"
         style={{
           background:
             'radial-gradient(ellipse 78% 72% at 50% 50%, rgba(2, 5, 12, 0.52) 0%, rgba(2, 5, 12, 0.16) 60%, rgba(2, 5, 12, 0) 100%)'
@@ -120,7 +123,7 @@ export function FloatingLyricsOverlay({
           <>
             {snapshot.prev && (
               <div
-                className="text-xs sm:text-[13px] font-normal text-white/35 tracking-[0.01em] truncate max-w-full transition-opacity duration-500"
+                aria-hidden="true" className="text-xs sm:text-[13px] font-normal text-white/45 tracking-[0.01em] truncate max-w-full transition-opacity duration-500"
                 style={{ textShadow: '0 1px 6px rgba(0,0,0,0.85)' }}
               >
                 {snapshot.prev}
@@ -129,13 +132,13 @@ export function FloatingLyricsOverlay({
 
             <div
               key={snapshot.index}
-              className="relative my-1 max-w-full text-lg sm:text-2xl md:text-[25px] font-medium leading-snug tracking-[-0.01em] animate-in fade-in duration-300"
+              className="relative my-1 max-w-full text-base sm:text-2xl md:text-[25px] font-medium leading-snug tracking-[-0.01em]"
               style={{
                 fontFamily: "'Space Grotesk', system-ui, -apple-system, sans-serif",
                 textShadow: '0 2px 14px rgba(0,0,0,0.92)'
               }}
             >
-              <span className="text-white/45">{displayCurrent}</span>
+              <span role="status" aria-live="polite" aria-atomic="true" className="text-white/70 break-words">{displayCurrent}</span>
               <span
                 ref={currentGlowRef}
                 aria-hidden="true"
@@ -148,7 +151,7 @@ export function FloatingLyricsOverlay({
 
             {snapshot.current && snapshot.next && (
               <div
-                className="text-xs sm:text-[13px] font-normal text-white/42 tracking-[0.01em] truncate max-w-full transition-opacity duration-500"
+                aria-hidden="true" className="text-xs sm:text-[13px] font-normal text-white/50 tracking-[0.01em] truncate max-w-full transition-opacity duration-500"
                 style={{ textShadow: '0 1px 6px rgba(0,0,0,0.85)' }}
               >
                 {snapshot.next}
@@ -156,7 +159,7 @@ export function FloatingLyricsOverlay({
             )}
 
             <div className="mt-2.5 w-28 sm:w-36 h-[1.5px] rounded-full bg-white/12 overflow-hidden">
-              <div ref={progressBarRef} className="h-full w-0 rounded-full opacity-80" />
+              <div ref={progressBarRef} aria-hidden="true" className="h-full w-full origin-left scale-x-0 rounded-full opacity-80" />
             </div>
           </>
         ) : (
@@ -187,7 +190,7 @@ export function FloatingLyricsOverlay({
             onClick={onDismiss}
             aria-label="Ocultar legendas"
             title="Ocultar legendas [C]"
-            className="pointer-events-auto absolute top-1.5 right-2 p-1 rounded-lg text-white/35 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+            className="pointer-events-auto absolute top-1 right-1 p-2 rounded-lg text-white/70 hover:text-white hover:bg-white/10 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
           >
             <EyeOff size={13} />
           </button>

@@ -74,93 +74,48 @@ export function parseTimeOffsetToSeconds(raw?: string | null): number | undefine
   return total > 0 ? total : undefined;
 }
 
-/**
- * Parses any YouTube or YouTube Music URL (watch, music.youtube.com, youtu.be, shorts, live, embed, or playlist)
- */
-export function parseYouTubeUrl(url: string): ParsedYouTube {
-  if (!url || typeof url !== 'string') {
-    return { type: 'invalid' };
-  }
-
-  const cleanUrl = url.trim();
-  const isMusic = /music\.youtube\.com/i.test(cleanUrl);
-
-  const playlistMatch = cleanUrl.match(/[?&]list=([a-zA-Z0-9_-]+)/);
-  const playlistId = playlistMatch ? playlistMatch[1] : undefined;
-
-  const startMatch = cleanUrl.match(/[?&](?:t|start)=([a-zA-Z0-9]+)/i);
-  const startSeconds = startMatch ? parseTimeOffsetToSeconds(startMatch[1]) : undefined;
-
-  let videoId: string | undefined;
-  const shortMatch = cleanUrl.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
-  if (shortMatch) {
-    videoId = shortMatch[1];
-  } else {
-    const longMatch = cleanUrl.match(/(?:watch\?v=|embed\/|v\/|shorts\/|live\/)([a-zA-Z0-9_-]{11})/);
-    if (longMatch) {
-      videoId = longMatch[1];
-    }
-  }
-
-  if (playlistId && !videoId) {
-    return { type: 'playlist', playlistId, isMusic, startSeconds };
-  }
-
-  if (videoId) {
-    return { type: 'video', videoId, playlistId, isMusic, startSeconds };
-  }
-
-  return { type: 'invalid' };
+/** Exact host allowlist prevents lookalike domains and arbitrary iframe URLs. */
+function safeProviderUrl(raw: string, hosts: readonly string[]): URL | null {
+  try {
+    const url = new URL(raw.trim());
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || !hosts.includes(url.hostname.toLowerCase())) return null;
+    return url;
+  } catch { return null; }
 }
 
 /**
- * Parses any Spotify URL or URI (track, album, playlist, episode, artist)
+ * Parses any YouTube or YouTube Music URL (watch, music.youtube.com, youtu.be, shorts, live, embed, or playlist).
  */
-export function parseSpotifyUrl(url: string): ParsedSpotify {
-  if (!url || typeof url !== 'string') {
-    return { type: 'invalid' };
-  }
-
-  const cleanUrl = url.trim();
-
-  const webMatch = cleanUrl.match(
-    /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(track|album|playlist|episode|artist)\/([a-zA-Z0-9]+)/i
-  );
-  if (webMatch) {
-    const type = webMatch[1].toLowerCase() as 'track' | 'album' | 'playlist' | 'episode' | 'artist';
-    const id = webMatch[2];
-    return {
-      type,
-      id,
-      embedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`
-    };
-  }
-
-  const uriMatch = cleanUrl.match(/spotify:(track|album|playlist|episode|artist):([a-zA-Z0-9]+)/i);
-  if (uriMatch) {
-    const type = uriMatch[1].toLowerCase() as 'track' | 'album' | 'playlist' | 'episode' | 'artist';
-    const id = uriMatch[2];
-    return {
-      type,
-      id,
-      embedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`
-    };
-  }
-
-  if (/open\.spotify\.com\/embed\//i.test(cleanUrl)) {
-    const type = cleanUrl.includes('/playlist/')
-      ? 'playlist'
-      : cleanUrl.includes('/album/')
-      ? 'album'
-      : cleanUrl.includes('/episode/')
-      ? 'episode'
-      : cleanUrl.includes('/artist/')
-      ? 'artist'
-      : 'track';
-    return { type, embedUrl: cleanUrl };
-  }
-
+export function parseYouTubeUrl(url: string): ParsedYouTube {
+  if (!url || typeof url !== 'string') return { type: 'invalid' };
+  const parsed = safeProviderUrl(url, ['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be','youtube-nocookie.com','www.youtube-nocookie.com']);
+  if (!parsed) return { type: 'invalid' };
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const isMusic = parsed.hostname === 'music.youtube.com';
+  const list = parsed.searchParams.get('list') || '';
+  const playlistId = /^[a-zA-Z0-9_-]+$/.test(list) ? list : undefined;
+  const startSeconds = parseTimeOffsetToSeconds(parsed.searchParams.get('t') || parsed.searchParams.get('start'));
+  const candidate = parsed.hostname === 'youtu.be' ? parts[0]
+    : parts[0] === 'watch' ? parsed.searchParams.get('v')
+    : ['embed','v','shorts','live'].includes(parts[0]) ? parts[1] : undefined;
+  const videoId = candidate && /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : undefined;
+  if (videoId) return { type: 'video', videoId, playlistId, isMusic, startSeconds };
+  if (playlistId) return { type: 'playlist', playlistId, isMusic, startSeconds };
   return { type: 'invalid' };
+}
+
+/** Parse a Spotify URL or URI; regenerate the embed on the official host. */
+export function parseSpotifyUrl(url: string): ParsedSpotify {
+  if (!url || typeof url !== 'string') return { type: 'invalid' };
+  const clean = url.trim();
+  const uri = clean.match(/^spotify:(track|album|playlist|episode|artist):([a-zA-Z0-9]+)$/i);
+  const web = safeProviderUrl(clean, ['open.spotify.com']);
+  const path = web?.pathname.match(/^\/(?:intl-[a-z-]+\/)?(?:embed\/)?(track|album|playlist|episode|artist)\/([a-zA-Z0-9]+)\/?$/i);
+  const match = uri || path;
+  if (!match) return { type: 'invalid' };
+  const type = match[1].toLowerCase() as ParsedSpotify['type'];
+  const id = match[2];
+  return { type, id, embedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0` };
 }
 
 /**
@@ -171,6 +126,7 @@ export function parseAppleMusicUrl(url: string): ParsedMusicPlatform {
     return { platform: 'invalid', label: 'Inválido' };
   }
   const clean = url.trim();
+  if (!safeProviderUrl(clean, ['music.apple.com','embed.music.apple.com'])) return { platform: 'invalid', label: 'Inválido' };
   const match = clean.match(/https?:\/\/(?:embed\.)?music\.apple\.com\/([^\s]+)/i);
   if (!match) {
     return { platform: 'invalid', label: 'Inválido' };
@@ -202,6 +158,7 @@ export function parseDeezerUrl(url: string): ParsedMusicPlatform {
     return { platform: 'invalid', label: 'Inválido' };
   }
   const clean = url.trim();
+  if (!safeProviderUrl(clean, ['deezer.com','www.deezer.com'])) return { platform: 'invalid', label: 'Inválido' };
   const match = clean.match(/deezer\.com\/(?:[a-z]{2}\/)?(track|album|playlist)\/(\d+)/i);
   if (!match) {
     return { platform: 'invalid', label: 'Inválido' };
@@ -225,6 +182,7 @@ export function parseTidalUrl(url: string): ParsedMusicPlatform {
     return { platform: 'invalid', label: 'Inválido' };
   }
   const clean = url.trim();
+  if (!safeProviderUrl(clean, ['tidal.com','www.tidal.com'])) return { platform: 'invalid', label: 'Inválido' };
   const match = clean.match(/tidal\.com\/(?:browse\/)?(track|album|playlist)\/([a-zA-Z0-9-]+)/i);
   if (!match) {
     return { platform: 'invalid', label: 'Inválido' };
@@ -275,13 +233,13 @@ export function parseAnyMusicUrl(url: string): ParsedMusicPlatform {
   if (td.platform === 'tidal') return td;
 
   // SoundCloud
-  if (/^https?:\/\/(?:www\.|m\.)?soundcloud\.com\//i.test(clean)) {
+  if (safeProviderUrl(clean, ['soundcloud.com','www.soundcloud.com','m.soundcloud.com'])) {
     const encoded = encodeURIComponent(clean);
     return {
       platform: 'soundcloud',
       label: 'SoundCloud',
       itemType: 'stream',
-      embedUrl: `https://w.soundcloud.com/player/?url=${encoded}&color=%2300d4ff&auto_play=true&visual=true`
+      embedUrl: `https://w.soundcloud.com/player/?url=${encoded}&color=%2300d4ff&auto_play=false&visual=true`
     };
   }
 
@@ -296,7 +254,7 @@ export function parseAnyMusicUrl(url: string): ParsedMusicPlatform {
         label,
         itemType: 'playlist',
         id: yt.playlistId,
-        embedUrl: `https://www.youtube.com/embed/videoseries?list=${yt.playlistId}&autoplay=1&enablejsapi=1`
+        embedUrl: `https://www.youtube.com/embed/videoseries?list=${yt.playlistId}&autoplay=0&enablejsapi=1`
       };
     }
     if (yt.type === 'video' && yt.videoId) {
@@ -307,7 +265,7 @@ export function parseAnyMusicUrl(url: string): ParsedMusicPlatform {
         itemType: 'track',
         id: yt.videoId,
         startSeconds: yt.startSeconds,
-        embedUrl: `https://www.youtube.com/embed/${yt.videoId}?autoplay=1&enablejsapi=1${startParam}`,
+        embedUrl: `https://www.youtube.com/embed/${yt.videoId}?autoplay=0&enablejsapi=1${startParam}`,
         coverUrl: `https://img.youtube.com/vi/${yt.videoId}/hqdefault.jpg`
       };
     }
@@ -321,7 +279,14 @@ export function parseAnyMusicUrl(url: string): ParsedMusicPlatform {
  */
 export function isSameTrackUrl(a?: string, b?: string): boolean {
   if (!a || !b) return false;
-  const norm = (s: string) => s.trim().replace(/&start=\d+/g, '').replace(/[?&]t=[a-zA-Z0-9]+/g, '');
+  const norm = (s: string) => {
+    try {
+      const url = new URL(s.trim());
+      for (const key of ['start', 't', 'autoplay', 'auto_play', 'theme', 'utm_source', 'si']) url.searchParams.delete(key);
+      url.searchParams.sort();
+      return url.toString();
+    } catch { return s.trim(); }
+  };
   return norm(a) === norm(b);
 }
 
@@ -329,7 +294,7 @@ export function isSameTrackUrl(a?: string, b?: string): boolean {
  * Format duration in seconds to mm:ss format
  */
 export function formatTime(seconds: number): string {
-  if (isNaN(seconds) || seconds < 0) return '0:00';
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
@@ -449,7 +414,7 @@ export const SPOTIFY_COSMIC_PRESETS: CuratedPlatformPreset[] = [
     artist: 'YouTube Music Stream',
     bpm: 84,
     type: 'track',
-    embedUrl: 'https://www.youtube.com/embed/WPni755-Krg?autoplay=1&enablejsapi=1'
+    embedUrl: 'https://www.youtube.com/embed/WPni755-Krg?autoplay=0&enablejsapi=1'
   },
   {
     id: 'ytm-synth-voyage',
@@ -458,6 +423,6 @@ export const SPOTIFY_COSMIC_PRESETS: CuratedPlatformPreset[] = [
     artist: 'YouTube Music Radio',
     bpm: 120,
     type: 'track',
-    embedUrl: 'https://www.youtube.com/embed/4xDzrJKXOOY?autoplay=1&enablejsapi=1'
+    embedUrl: 'https://www.youtube.com/embed/4xDzrJKXOOY?autoplay=0&enablejsapi=1'
   }
 ];

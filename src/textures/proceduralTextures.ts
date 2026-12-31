@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { synthesizePlanetSurface, synthesizeClouds, synthesizeNightLights, type PlanetSurfaceId, type PlanetSurfacePixels } from './modelPlanetFields';
 
 /**
  * URLs for real photographic planetary texture maps from NASA / Solar System Scope / Three.js.
@@ -99,7 +100,33 @@ export function loadRealPlanetTexture(
       if (meta.specular) {
         auxPromises.push(
           loadTex(meta.specular, false)
-            .then((s) => { result.specular = s; })
+            .then((s) => {
+              // The historical public API calls this channel 'specular', but the
+              // renderer consumes it as a roughness map. Invert the source map.
+              const image = s.image as HTMLImageElement;
+              try {
+                const c = document.createElement('canvas');
+                c.width = image.naturalWidth || image.width;
+                c.height = image.naturalHeight || image.height;
+                const ctx = c.getContext('2d', { willReadFrequently: true });
+                if (!ctx || !c.width || !c.height) return;
+                ctx.drawImage(image, 0, 0, c.width, c.height);
+                const data = ctx.getImageData(0, 0, c.width, c.height);
+                for (let i = 0; i < data.data.length; i += 4) {
+                  const roughness = Math.round(38 + (1 - data.data[i + 1] / 255) * 194);
+                  data.data[i] = data.data[i + 1] = data.data[i + 2] = roughness;
+                }
+                ctx.putImageData(data, 0, 0);
+                const tex = new THREE.CanvasTexture(c);
+                tex.wrapS = THREE.RepeatWrapping;
+                tex.wrapT = THREE.ClampToEdgeWrapping;
+                result.specular = tex;
+              } catch {
+                // Keep the deterministic local roughness map if the image is inaccessible.
+              } finally {
+                s.dispose();
+              }
+            })
             .catch(() => {})
         );
       }
@@ -128,526 +155,102 @@ export function loadRealPlanetTexture(
 }
 
 /**
- * Procedural Canvas Texture Generator.
- * Creates ultra-detailed, high-resolution procedural textures instantly without network stalls.
+ * Panoramic texture synthesis. Power-of-two, periodic longitude maps receive
+ * mip filtering and matching physical channels instead of randomly painted discs.
+ * Only Earth/Moon retain correlated channel caches, because callers request all
+ * three separately. Other planets generate once and are collected normally.
  */
+const planetCache = new Map<PlanetSurfaceId, PlanetSurfacePixels>();
+function getSurface(id: PlanetSurfaceId, width = 1024, height = 512) {
+  if (id === 'earth' || id === 'moon') {
+    let surface = planetCache.get(id);
+    if (!surface) {
+      surface = synthesizePlanetSurface(id, width, height);
+      planetCache.set(id, surface);
+    }
+    return surface;
+  }
+  return synthesizePlanetSurface(id, width, height);
+}
+
+function canvasTexture(data: Uint8ClampedArray, width: number, height: number, color = true) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const image = ctx.createImageData(width, height);
+    image.data.set(data);
+    ctx.putImageData(image, 0, 0);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  if (color) texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.anisotropy = 4;
+  return texture;
+}
+function surfaceTexture(id: PlanetSurfaceId) {
+  const s = getSurface(id);
+  return canvasTexture(s.color, s.width, s.rows);
+}
+
+/** Secondary moons/probes can use these offline PBR maps without DOM canvases. */
+export function createNaturalSatelliteTextures(id: Extract<PlanetSurfaceId, 'io' | 'europa' | 'ganymede' | 'callisto' | 'titan'>,
+  size = 512): { map: THREE.DataTexture; bumpMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } {
+  const surface = synthesizePlanetSurface(id, size, size / 2);
+  const make = (data: Uint8ClampedArray, color: boolean) => {
+    const texture = new THREE.DataTexture(new Uint8Array(data.buffer), size, size / 2, THREE.RGBAFormat);
+    if (color) texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.flipY = true;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    return texture;
+  };
+  return {
+    map: make(surface.color, true),
+    bumpMap: make(surface.height, false),
+    roughnessMap: make(surface.roughness, false)
+  };
+}
+
 export const TextureGen = {
-  createMercury(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    ctx.fillStyle = '#6e6964';
-    ctx.fillRect(0, 0, w, h);
-
-    // Mare and basalt plains
-    for (let i = 0; i < 40; i++) {
-      ctx.fillStyle = 'rgba(40, 38, 36, 0.35)';
-      ctx.beginPath();
-      ctx.arc(Math.random() * w, Math.random() * h, Math.random() * 80 + 30, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Impact craters with rim highlights
-    for (let i = 0; i < 600; i++) {
-      const cx = Math.random() * w;
-      const cy = Math.random() * h;
-      const cr = Math.random() * 16 + 2;
-
-      ctx.fillStyle = 'rgba(25, 25, 25, 0.7)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, cr, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Rim light
-      ctx.strokeStyle = 'rgba(210, 205, 195, 0.4)';
-      ctx.lineWidth = Math.max(1, cr * 0.2);
-      ctx.beginPath();
-      ctx.arc(cx + cr * 0.15, cy - cr * 0.15, cr, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+  createMercury: () => surfaceTexture('mercury'),
+  createVenus: () => surfaceTexture('venus'),
+  createEarth: () => surfaceTexture('earth'),
+  // Legacy method name retained for the existing material binding.
+  createEarthSpecular: () => {
+    const s = getSurface('earth');
+    return canvasTexture(s.roughness, s.width, s.rows, false);
   },
-
-  createVenus(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#caa25a');
-    grad.addColorStop(0.2, '#deb872');
-    grad.addColorStop(0.5, '#edd198');
-    grad.addColorStop(0.8, '#d9b366');
-    grad.addColorStop(1, '#caa25a');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Sulfuric acid cloud swirls
-    for (let y = 0; y < h; y += 4) {
-      const alpha = 0.08 + Math.sin(y * 0.04) * 0.05;
-      ctx.fillStyle = `rgba(180, 130, 60, ${alpha})`;
-      ctx.fillRect(Math.sin(y * 0.05) * 40, y, w, 3);
-    }
-
-    for (let i = 0; i < 200; i++) {
-      ctx.fillStyle = 'rgba(255, 235, 180, 0.12)';
-      ctx.beginPath();
-      ctx.ellipse(
-        Math.random() * w,
-        Math.random() * h,
-        Math.random() * 90 + 30,
-        Math.random() * 18 + 6,
-        Math.random() * 0.4 - 0.2,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+  createEarthBump: () => {
+    const s = getSurface('earth');
+    return canvasTexture(s.height, s.width, s.rows, false);
   },
-
-  createEarth(): THREE.CanvasTexture {
-    const w = 2048, h = 1024, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Ocean gradient with deep oceanic trenches
-    const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
-    oceanGrad.addColorStop(0, '#02182c');
-    oceanGrad.addColorStop(0.3, '#032a52');
-    oceanGrad.addColorStop(0.5, '#053d75');
-    oceanGrad.addColorStop(0.7, '#032a52');
-    oceanGrad.addColorStop(1, '#02182c');
-    ctx.fillStyle = oceanGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Turquoise shallow continental shelves
-    ctx.fillStyle = 'rgba(12, 110, 138, 0.45)';
-    for (let i = 0; i < 350; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.72 + 0.14) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 85 + 25, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Continents (Green biomes)
-    ctx.fillStyle = '#1e5e2e';
-    for (let i = 0; i < 480; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.68 + 0.16) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 65 + 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Mountain ranges & arid plateaus
-    ctx.fillStyle = '#826b3b';
-    for (let i = 0; i < 220; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.58 + 0.21) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 32 + 8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Desert regions (Sahara/Arabian/Gobi)
-    ctx.fillStyle = '#bfa167';
-    for (let i = 0; i < 90; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.25 + 0.38) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 45 + 15, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Polar ice caps (Arctic & Antarctic)
-    ctx.fillStyle = '#f0f9ff';
-    ctx.fillRect(0, 0, w, h * 0.08);
-    ctx.fillRect(0, h * 0.92, w, h * 0.08);
-
-    // Jagged sea ice margins
-    for (let i = 0; i < 150; i++) {
-      ctx.beginPath();
-      ctx.arc(Math.random() * w, h * 0.08 + Math.random() * 20, Math.random() * 15 + 4, 0, Math.PI * 2);
-      ctx.arc(Math.random() * w, h * 0.92 - Math.random() * 20, Math.random() * 15 + 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+  createEarthNight: () => {
+    const s = getSurface('earth');
+    return canvasTexture(synthesizeNightLights(s), s.width, s.rows);
   },
-
-  createEarthSpecular(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Oceans are brilliant white (high specular reflection / mirror sheen)
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-
-    // Continents are dark/black (matte, low specular reflection)
-    ctx.fillStyle = '#080808';
-    for (let i = 0; i < 480; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.68 + 0.16) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 65 + 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Ice caps have medium reflectivity
-    ctx.fillStyle = '#888888';
-    ctx.fillRect(0, 0, w, h * 0.08);
-    ctx.fillRect(0, h * 0.92, w, h * 0.08);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.needsUpdate = true;
-    return tex;
+  createClouds: () => canvasTexture(synthesizeClouds(1024, 512), 1024, 512),
+  createMoon: () => surfaceTexture('moon'),
+  createMoonBump: () => {
+    const s = getSurface('moon');
+    return canvasTexture(s.height, s.width, s.rows, false);
   },
-
-  createEarthBump(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Ocean neutral depth
-    ctx.fillStyle = '#7f7f7f';
-    ctx.fillRect(0, 0, w, h);
-
-    // Landmass plateaus
-    ctx.fillStyle = '#9e9e9e';
-    for (let i = 0; i < 480; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.68 + 0.16) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 65 + 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Mountain ridges (Himalayas, Andes, Rockies, Alps)
-    ctx.fillStyle = '#f0f0f0';
-    for (let i = 0; i < 180; i++) {
-      const cx = Math.random() * w, cy = (Math.random() * 0.55 + 0.22) * h;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.random() * 22 + 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.needsUpdate = true;
-    return tex;
+  createMoonRoughness: () => {
+    const s = getSurface('moon');
+    return canvasTexture(s.roughness, s.width, s.rows, false);
   },
-
-  createEarthNight(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Space / ocean darkness
-    ctx.fillStyle = '#010308';
-    ctx.fillRect(0, 0, w, h);
-
-    // City clusters (North America, Europe, East Asia, Latin America)
-    const cityCenters = [
-      { x: 0.24, y: 0.38, spread: 45, density: 120 }, // North America East Coast
-      { x: 0.52, y: 0.32, spread: 40, density: 160 }, // Western Europe
-      { x: 0.82, y: 0.42, spread: 50, density: 180 }, // East Asia / Tokyo / Shanghai
-      { x: 0.72, y: 0.48, spread: 35, density: 110 }, // India
-      { x: 0.33, y: 0.72, spread: 35, density: 70 },  // Coastal Brazil (Rio/São Paulo)
-      { x: 0.88, y: 0.78, spread: 25, density: 40 },  // Australia
-    ];
-
-    cityCenters.forEach(cLoc => {
-      const cx = cLoc.x * w;
-      const cy = cLoc.y * h;
-
-      for (let i = 0; i < cLoc.density; i++) {
-        const ox = (Math.random() - 0.5) * cLoc.spread * 2;
-        const oy = (Math.random() - 0.5) * cLoc.spread * 1.5;
-        const r = Math.random() * 2.5 + 0.6;
-
-        ctx.fillStyle = 'rgba(255, 210, 110, 0.85)';
-        ctx.beginPath();
-        ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        // City halo glow
-        ctx.fillStyle = 'rgba(255, 170, 50, 0.15)';
-        ctx.beginPath();
-        ctx.arc(cx + ox, cy + oy, r * 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createClouds(): THREE.CanvasTexture {
-    const w = 2048, h = 1024, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, w, h);
-
-    // Dynamic swirling cloud systems & weather fronts
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-    for (let i = 0; i < 800; i++) {
-      ctx.beginPath();
-      ctx.ellipse(
-        Math.random() * w,
-        Math.random() * h,
-        Math.random() * 75 + 20,
-        Math.random() * 24 + 6,
-        Math.random() * 0.35 - 0.17,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-
-    // Swirling storm spirals (cyclones)
-    for (let i = 0; i < 6; i++) {
-      const cx = Math.random() * w;
-      const cy = (Math.random() * 0.6 + 0.2) * h;
-      for (let r = 5; r < 60; r += 8) {
-        ctx.strokeStyle = `rgba(255, 255, 255, ${0.45 - r * 0.005})`;
-        ctx.lineWidth = 6;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, r * 0.2, r * 0.2 + Math.PI * 1.4);
-        ctx.stroke();
-      }
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createMoon(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Light grey anorthosite crust highlands
-    ctx.fillStyle = '#8e9094';
-    ctx.fillRect(0, 0, w, h);
-
-    // Dark lunar basalt maria (Sea of Tranquility, Oceanus Procellarum, Sea of Serenity)
-    const maria = [
-      { x: 0.32, y: 0.38, rx: 110, ry: 80, a: 0.45 },
-      { x: 0.44, y: 0.32, rx: 90, ry: 75, a: 0.5 },
-      { x: 0.25, y: 0.52, rx: 130, ry: 95, a: 0.55 },
-      { x: 0.52, y: 0.48, rx: 70, ry: 60, a: 0.42 },
-      { x: 0.38, y: 0.65, rx: 85, ry: 65, a: 0.4 }
-    ];
-
-    maria.forEach(m => {
-      ctx.fillStyle = `rgba(38, 40, 44, ${m.a})`;
-      ctx.beginPath();
-      ctx.ellipse(m.x * w, m.y * h, m.rx, m.ry, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    // Hundreds of impact craters with bright ejecta rays
-    for (let i = 0; i < 450; i++) {
-      const cx = Math.random() * w;
-      const cy = Math.random() * h;
-      const cr = Math.random() * 14 + 1.5;
-
-      ctx.fillStyle = 'rgba(20, 20, 22, 0.65)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, cr, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Rim highlight
-      ctx.strokeStyle = 'rgba(230, 235, 240, 0.55)';
-      ctx.lineWidth = Math.max(0.8, cr * 0.22);
-      ctx.stroke();
-
-      // Large craters have bright radial ray systems (e.g. Tycho / Copernicus)
-      if (cr > 9 && i % 4 === 0) {
-        ctx.strokeStyle = 'rgba(240, 245, 255, 0.22)';
-        ctx.lineWidth = 1;
-        for (let ray = 0; ray < 10; ray++) {
-          const angle = (ray / 10) * Math.PI * 2;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(
-            cx + Math.cos(angle) * (cr * 4 + Math.random() * 35),
-            cy + Math.sin(angle) * (cr * 4 + Math.random() * 35)
-          );
-          ctx.stroke();
-        }
-      }
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createMars(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Base iron-oxide red terrain
-    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
-    baseGrad.addColorStop(0, '#752613');
-    baseGrad.addColorStop(0.5, '#b04a29');
-    baseGrad.addColorStop(1, '#752613');
-    ctx.fillStyle = baseGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Dark volcanic basalt regions (Syrtis Major, Acidalia Planitia)
-    ctx.fillStyle = 'rgba(64, 25, 14, 0.45)';
-    for (let i = 0; i < 180; i++) {
-      ctx.beginPath();
-      ctx.arc(Math.random() * w, (Math.random() * 0.6 + 0.2) * h, Math.random() * 60 + 15, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Valles Marineris canyon rift
-    ctx.strokeStyle = 'rgba(40, 12, 6, 0.7)';
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.35, h * 0.52);
-    ctx.bezierCurveTo(w * 0.45, h * 0.56, w * 0.55, h * 0.48, w * 0.65, h * 0.54);
-    ctx.stroke();
-
-    // Olympus Mons caldera
-    ctx.fillStyle = 'rgba(150, 60, 30, 0.8)';
-    ctx.beginPath();
-    ctx.arc(w * 0.28, h * 0.44, 26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#220803';
-    ctx.beginPath();
-    ctx.arc(w * 0.28, h * 0.44, 8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Polar ice caps (Dry ice & water ice)
-    ctx.fillStyle = '#f0f5fa';
-    ctx.fillRect(0, 0, w, h * 0.05);
-    ctx.fillRect(0, h * 0.95, w, h * 0.05);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createJupiter(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Alternating dark belts and bright zones
-    const bands = [
-      '#4f311c', '#a87950', '#e3ceb6', '#7a4a2b',
-      '#c2946c', '#ebddca', '#6d391c', '#b08259',
-      '#dec7af', '#5a3116', '#a17349', '#e3d2be'
-    ];
-    const bh = h / bands.length;
-    bands.forEach((col, idx) => {
-      ctx.fillStyle = col;
-      ctx.fillRect(0, idx * bh, w, bh);
-    });
-
-    // Zonal jet stream turbulence
-    for (let y = 0; y < h; y += 3) {
-      const alpha = 0.08 + Math.abs(Math.sin(y * 0.09)) * 0.06;
-      ctx.fillStyle = `rgba(30, 15, 5, ${alpha})`;
-      ctx.fillRect(Math.sin(y * 0.06) * 35, y, w, 2);
-    }
-
-    // Great Red Spot with concentric storm whorls
-    const grsX = w * 0.65;
-    const grsY = h * 0.64;
-    ctx.fillStyle = '#b83218';
-    ctx.beginPath();
-    ctx.ellipse(grsX, grsY, 52, 28, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#df5536';
-    ctx.beginPath();
-    ctx.ellipse(grsX, grsY, 34, 18, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ff7b57';
-    ctx.beginPath();
-    ctx.ellipse(grsX, grsY, 16, 9, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    // White oval storms
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-    for (let i = 0; i < 8; i++) {
-      ctx.beginPath();
-      ctx.ellipse(w * (0.2 + i * 0.09), h * 0.76, 12, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createSaturn(): THREE.CanvasTexture {
-    const w = 1024, h = 512, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    // Warm golden-cream atmospheric banding
-    const bands = [
-      '#8f7c5a', '#bda984', '#dfd0b2', '#c9b48c',
-      '#e8ddc7', '#d0be97', '#ab966f', '#cbb993',
-      '#e0d2b4', '#998460'
-    ];
-    const bh = h / bands.length;
-    bands.forEach((col, idx) => {
-      ctx.fillStyle = col;
-      ctx.fillRect(0, idx * bh, w, bh);
-    });
-
-    for (let y = 0; y < h; y += 2) {
-      ctx.fillStyle = 'rgba(120, 100, 70, 0.04)';
-      ctx.fillRect(Math.sin(y * 0.05) * 15, y, w, 2);
-    }
-
-    // Polar hexagon shading
-    ctx.fillStyle = 'rgba(80, 95, 80, 0.35)';
-    ctx.fillRect(0, 0, w, h * 0.08);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
+  createMars: () => surfaceTexture('mars'),
+  createJupiter: () => surfaceTexture('jupiter'),
+  createSaturn: () => surfaceTexture('saturn'),
   createRings(planetId: string = 'saturn'): THREE.CanvasTexture {
     const w = 2048, h = 1, c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -765,122 +368,25 @@ export const TextureGen = {
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
+    tex.anisotropy = 4;
     return tex;
   },
 
-  createUranus(): THREE.CanvasTexture {
-    const w = 512, h = 256, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#82e8eb');
-    grad.addColorStop(0.3, '#62d2db');
-    grad.addColorStop(0.5, '#52c6d1');
-    grad.addColorStop(0.7, '#62d2db');
-    grad.addColorStop(1, '#82e8eb');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createNeptune(): THREE.CanvasTexture {
-    const w = 512, h = 256, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#1a33a8');
-    grad.addColorStop(0.4, '#2449db');
-    grad.addColorStop(0.6, '#1f40c7');
-    grad.addColorStop(1, '#1a33a8');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Great Dark Spot
-    ctx.fillStyle = 'rgba(12, 22, 90, 0.8)';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.4, h * 0.42, 28, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Scooter cirrus clouds (bright methane crystals)
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.42, h * 0.48, 14, 4, 0.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.ellipse(w * 0.7, h * 0.65, 20, 5, -0.05, 0, Math.PI * 2);
-    ctx.fill();
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
-
-  createPluto(): THREE.CanvasTexture {
-    const w = 512, h = 256, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    ctx.fillStyle = '#8f684c';
-    ctx.fillRect(0, 0, w, h);
-
-    // Dark tholin regions (Cthulhu Macula)
-    ctx.fillStyle = '#422818';
-    for (let i = 0; i < 40; i++) {
-      ctx.beginPath();
-      ctx.arc(Math.random() * w, (Math.random() * 0.6 + 0.3) * h, Math.random() * 40 + 10, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Bright heart-shaped nitrogen ice glacier (Sputnik Planitia)
-    ctx.fillStyle = '#eddac7';
-    ctx.beginPath();
-    const hx = w * 0.52, hy = h * 0.48;
-    ctx.arc(hx - 15, hy, 22, 0, Math.PI * 2);
-    ctx.arc(hx + 15, hy, 22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(hx - 35, hy + 5);
-    ctx.lineTo(hx, hy + 38);
-    ctx.lineTo(hx + 35, hy + 5);
-    ctx.closePath();
-    ctx.fill();
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  },
+  createUranus: () => surfaceTexture('uranus'),
+  createNeptune: () => surfaceTexture('neptune'),
+  createPluto: () => surfaceTexture('pluto'),
 
   createCratered(baseCol: string, darkCol: string): THREE.CanvasTexture {
-    const w = 512, h = 256, c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return new THREE.CanvasTexture(c);
-
-    ctx.fillStyle = baseCol;
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = darkCol;
-    for (let i = 0; i < 300; i++) {
-      ctx.beginPath();
-      ctx.arc(Math.random() * w, Math.random() * h, Math.random() * 20 + 2, 0, Math.PI * 2);
-      ctx.fill();
+    const surface = synthesizePlanetSurface('cratered', 512, 256);
+    const bright = new THREE.Color(baseCol), dark = new THREE.Color(darkCol);
+    // THREE.Color is linear; the texture's RGB values are sRGB encoded.
+    bright.convertLinearToSRGB(); dark.convertLinearToSRGB();
+    for (let i = 0; i < surface.color.length; i += 4) {
+      const t = surface.color[i] / 175;
+      surface.color[i] = (dark.r + (bright.r - dark.r) * t) * 255;
+      surface.color[i + 1] = (dark.g + (bright.g - dark.g) * t) * 255;
+      surface.color[i + 2] = (dark.b + (bright.b - dark.b) * t) * 255;
     }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+    return canvasTexture(surface.color, surface.width, surface.rows);
   }
 };

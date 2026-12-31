@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "spacetest-observatorio",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,7 +8,8 @@
     "build": "vite build && node scripts/prepare-pages.js",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node --import tsx --test 'src/**/*.test.ts'"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

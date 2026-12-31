@@ -151,3 +151,44 @@ src/
 - A publicação automatizada valida tipos, executa testes e gera o bundle de produção antes de enviar ao GitHub Pages.
 
 `node --import tsx --test src/utils/*.test.ts src/audio/*.test.ts src/components/*.test.ts` executa a suíte local.
+
+## SpaceTest — evolução do observatório
+
+### Experiência
+
+- **Órbita:** Via Láctea procedural, núcleos galácticos e poeira interestelar, distribuição espectral de estrelas e nebulosas iluminadas. O brilho e a cor usam pós-processamento que preserva detalhes nas sombras e nos realces.
+- **Mundos:** texturas materiais determinísticas e alinhadas, com relevo, crateras e rugosidade; principais luas e espaçonaves com geometria e materiais próprios. Imagens astronômicas existentes continuam sendo utilizadas quando disponíveis.
+- **Exploração em primeira pessoa:** aceleração, gravidade por corpo, colisões e resistência a inclinações; saltos de duração dependente da gravidade; equipamento de exploração próximo à zona de pouso; cursor capturado opcionalmente. Nos gigantes gasosos e no Sol, a exploração representa uma sonda conceitual, não uma superfície sólida.
+- **HUD:** orientação contextual de câmera, corpo selecionado, velocidade temporal, qualidade e resolução automática, com adaptação para toque e mouse.
+- **Player:** fila e transporte remodelados, controles acessíveis, integração com os players oficiais de streaming e visualização do sinal de áudio local. A disponibilidade de conteúdo externo depende do provedor.
+- **Desempenho:** atlas celeste filtrado, redução de cálculos por pixel, resolução dinâmica com orçamento de pixels, anti-aliasing e cache dos motores React/Three.js em chunks separados.
+- **Compatibilidade:** requer navegador com WebGL 2. Em vez de uma tela preta, apresenta orientações se o contexto 3D estiver indisponível.
+
+### Comandos da exploração
+
+| Ação | Teclado/mouse |
+|---|---|
+| Movimento | WASD ou setas |
+| Correr (mundo sólido) | Shift |
+| Saltar / elevar sonda | Espaço |
+| Agachar / baixar sonda | C |
+| Alternar visão FPS (mouse capturado) | V |
+| Retornar à base | R |
+| Zoom óptico | Scroll |
+| Sair do modo / liberar mouse | Esc |
+
+No celular, joystick e botões exibem as ações equivalentes, com arraste para olhar e pinça para zoom.
+
+### Desenvolvimento e validação
+
+Use Node.js 24:
+
+```sh
+npm ci
+npm run dev
+npm run lint
+npm test
+npm run build
+```
+
+O build agora gera somente `dist/`, com fallback 404 e `.nojekyll`. O workflow do GitHub Actions testa e publica esse diretório a partir da branch `main`. A configuração de renderização é armazenada localmente no navegador; nenhum cadastro é necessário.

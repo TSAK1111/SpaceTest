@@ -23,6 +23,7 @@
 
 import * as THREE from 'three';
 import { SurfaceWorldProfile } from './surfaceProfiles';
+import { getExplorationMode } from './surfaceTraversal';
 
 export interface RealSurfaceUpdateResult {
   sunElevDeg: number;
@@ -37,6 +38,7 @@ export interface RealSurfaceHorizonHandle {
   setWorld: (profile: SurfaceWorldProfile) => void;
   setVisible: (visible: boolean) => void;
   getGroundHeight: (wx: number, wz: number) => number;
+  isBlocked: (wx: number, wz: number) => boolean;
   update: (
     dt: number,
     anchorPos: THREE.Vector3,
@@ -99,7 +101,7 @@ function hash2(x: number, y: number, seed: number): number {
     Math.imul(Math.floor(x), 374761393) +
     Math.imul(Math.floor(y), 668265263) +
     Math.imul(seed, 1442695041);
-  n = (n ^ (n >>> 13)) * 1274126177;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
@@ -160,19 +162,26 @@ export function terrainHeightAt(
   let h = 0;
   switch (profile.terrainType) {
     case 'craters': {
-      // Bowl-shaped impact craters layered on rolling regolith
-      const cellX = Math.floor(wx / 68);
-      const cellZ = Math.floor(wz / 68);
-      const cx = (cellX + 0.25 + hash2(cellX, cellZ, seed + 11) * 0.5) * 68;
-      const cz = (cellZ + 0.25 + hash2(cellX, cellZ, seed + 23) * 0.5) * 68;
-      const cr = 10 + hash2(cellX, cellZ, seed + 37) * 18;
-      const d = Math.hypot(wx - cx, wz - cz) / cr;
+      // Smooth crater bowls + ejecta rims sampled across adjacent cells, so no
+      // discontinuities or invisible collision walls at procedural tile boundaries.
+      const spacing = 76;
+      const cellX = Math.floor(wx / spacing);
+      const cellZ = Math.floor(wz / spacing);
       let crater = 0;
-      if (d < 1.35) {
-        if (d < 0.88) crater = -3.8 * (1 - (d / 0.88) ** 2);
-        else crater = 2.6 * Math.exp(-Math.pow((d - 1.0) / 0.18, 2));
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const cx = cellX + dx, cz = cellZ + dz;
+        const centerX = (cx + 0.16 + hash2(cx, cz, seed + 11) * 0.68) * spacing;
+        const centerZ = (cz + 0.16 + hash2(cx, cz, seed + 23) * 0.68) * spacing;
+        const radius = 8 + Math.pow(hash2(cx, cz, seed + 37), 1.6) * 25;
+        const d = Math.hypot(wx - centerX, wz - centerZ) / radius;
+        if (d >= 1.5) continue;
+        const bowl = -radius * 0.19 * (1 - THREE.MathUtils.smoothstep(d, 0.30, 0.96));
+        const rim = radius * 0.065 * Math.exp(-Math.pow((d - 0.98) / 0.15, 2));
+        crater += (bowl + rim) * (1 - THREE.MathUtils.smoothstep(d, 1.15, 1.5));
       }
-      h = (macro - 0.45) * 12 + (mid - 0.5) * 3.6 + crater * 1.15 + (fine - 0.5) * 0.6;
+      const mare = smoothNoise(wx * 0.0016, wz * 0.0016, seed + 89);
+      h = (macro - 0.45) * (profile.id === 'moon' ? 9 + mare * 7 : 14)
+        + (mid - 0.5) * 4.8 + crater + (fine - 0.5) * 0.7;
       break;
     }
     case 'dunes': {
@@ -345,7 +354,7 @@ function buildLandingBeacon(
   });
   const shMesh = new THREE.Mesh(shGeo, shMat);
   shMesh.position.y = 0.08;
-  g.add(shMesh);
+  if (getExplorationMode(profile) === 'walk') g.add(shMesh);
   disposables.push(shGeo, shMat);
 
   // 1. Octagonal descent stage baseplate
@@ -471,6 +480,7 @@ export function createRealSurfaceHorizon(
   const shadowTex = createContactShadowTex();
 
   let currentProfile = initialProfile;
+  let built = false;
   let elapsed = 0;
   let disposables: Array<{ dispose: () => void }> = [];
 
@@ -491,6 +501,8 @@ export function createRealSurfaceHorizon(
   let lastPropSnapX = Number.NaN;
   let lastPropSnapZ = Number.NaN;
   let landerGroup: THREE.Group | null = null;
+  // Packed collider coordinates, radius squared; rebuilt only with the prop grid.
+  const rockColliders: number[] = [];
   let beaconTipMat: THREE.MeshBasicMaterial | null = null;
   const beaconBaseColor = new THREE.Color(0xffb347);
   let meteors: MeteorItem[] = [];
@@ -498,8 +510,14 @@ export function createRealSurfaceHorizon(
 
   // Terrain grid configuration: 1200×1200 m (r = 600) smoothly wrapped around walker!
   const TERRAIN_SIZE = 1200;
-  const TERRAIN_SEGS = 84;
-  const TERRAIN_STEP = TERRAIN_SIZE / TERRAIN_SEGS;
+  // Non-uniform grid: meter-scale detail around the walker, coarser toward
+  // the silhouette. Fixed topology and snapped rebuilds avoid mesh churn.
+  const TERRAIN_SEGS = 96;
+  const TERRAIN_STEP = 12;
+  const terrainAxis = Float32Array.from({ length: TERRAIN_SEGS + 1 }, (_, i) => {
+    const t = i * 2 / TERRAIN_SEGS - 1;
+    return (TERRAIN_SIZE * 0.5) * (0.115 * t + 0.885 * t * t * t);
+  });
   const PROP_CELL = 24;
   const PROP_RADIUS_CELLS = 9; // ~216 m radius populated around walker
 
@@ -520,6 +538,7 @@ export function createRealSurfaceHorizon(
   const rebuildTerrainGeometry = (centerSnapX: number, centerSnapZ: number) => {
     if (!terrainGeo) return;
     const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const profileSeed = worldSeed(currentProfile.id);
     const col = terrainGeo.attributes.color as THREE.BufferAttribute;
 
     const baseCol = _tmpColor.setRGB(...currentProfile.groundColorDay);
@@ -532,13 +551,12 @@ export function createRealSurfaceHorizon(
     else if (currentProfile.id === 'sun') peakCol.setRGB(1.0, 0.88, 0.42);
     else peakCol.multiplyScalar(1.38);
 
-    const half = TERRAIN_SIZE * 0.5;
     let idx = 0;
     for (let iz = 0; iz <= TERRAIN_SEGS; iz++) {
-      const lz = iz * TERRAIN_STEP - half;
+      const lz = terrainAxis[iz];
       const wz = centerSnapZ + lz;
       for (let ix = 0; ix <= TERRAIN_SEGS; ix++) {
-        const lx = ix * TERRAIN_STEP - half;
+        const lx = terrainAxis[ix];
         const wx = centerSnapX + lx;
         const h = terrainHeightAt(wx, wz, currentProfile);
         // Subtle horizon bowl dip past 400m so planetary curvature feels palpable!
@@ -559,7 +577,9 @@ export function createRealSurfaceHorizon(
           normH < 0.55
             ? THREE.MathUtils.lerp(baseCol.b, midCol.b, normH / 0.55)
             : THREE.MathUtils.lerp(midCol.b, peakCol.b, (normH - 0.55) / 0.45);
-        col.setXYZ(idx, r, g, b);
+        const patchNoise = smoothNoise(wx * 0.019, wz * 0.019, profileSeed + 107);
+        const shade = 0.84 + patchNoise * 0.32;
+        col.setXYZ(idx, r * shade, g * shade, b * shade);
         idx++;
       }
     }
@@ -574,6 +594,7 @@ export function createRealSurfaceHorizon(
     const seed = worldSeed(currentProfile.id);
     const isGas = currentProfile.terrainType === 'clouds';
     const isPlasma = currentProfile.terrainType === 'plasma';
+    rockColliders.length = 0;
     const maxRocks = rockInstanced.instanceMatrix.count;
     const maxSpires = spireInstanced.instanceMatrix.count;
     let rCount = 0;
@@ -601,7 +622,7 @@ export function createRealSurfaceHorizon(
           hPick > 0.78;
 
         if (isGas) {
-          // Subtle floating atmospheric ice/vapor wisps far apart instead of boulders
+          // Sparse atmospheric wisps, never solid collision surfaces.
           if (hPick < 0.88 || rCount >= maxRocks) continue;
           const sc = 0.8 + hash2(cx, cz, seed + 59) * 1.4;
           _dummyObj.position.set(wx, gy - 0.6, wz);
@@ -627,8 +648,9 @@ export function createRealSurfaceHorizon(
           spireInstanced.setMatrixAt(sCount, _dummyObj.matrix);
           const shade = 0.78 + hash2(cx, cz, seed + 97) * 0.42;
           _tmpColorC.copy(baseTint).multiplyScalar(shade);
-          if (isPlasma) _tmpColorC.setRGB(1.0, 0.56 + Math.random() * 0.2, 0.14);
+          if (isPlasma) _tmpColorC.setRGB(1.0, 0.56 + hash2(cx, cz, seed + 211) * 0.2, 0.14);
           spireInstanced.setColorAt(sCount, _tmpColorC);
+          if (getExplorationMode(currentProfile) === 'walk') rockColliders.push(wx, wz, (sc * 0.56 + 0.30) ** 2);
           sCount++;
         } else if (rCount < maxRocks) {
           const sc = 0.42 + Math.pow(hash2(cx, cz, seed + 109), 1.9) * 3.1;
@@ -649,6 +671,7 @@ export function createRealSurfaceHorizon(
           const shade = 0.68 + t * 0.56;
           _tmpColorC.copy(baseTint).lerp(altTint, t * 0.5).multiplyScalar(shade);
           rockInstanced.setColorAt(rCount, _tmpColorC);
+          if (sc > 0.72 && getExplorationMode(currentProfile) === 'walk') rockColliders.push(wx, wz, (sc * 0.87 + 0.28) ** 2);
           rCount++;
         }
       }
@@ -680,6 +703,7 @@ export function createRealSurfaceHorizon(
     terrainMesh = null;
     terrainMat = null;
     terrainGeo = null;
+    rockColliders.length = 0;
     ridgeMats = [];
     particlePoints = null;
     prominenceGroup = null;
@@ -697,6 +721,7 @@ export function createRealSurfaceHorizon(
 
   const build = (profile: SurfaceWorldProfile) => {
     clear();
+    built = true;
     currentProfile = profile;
     dayZenith.setRGB(...profile.rayleighZenith);
     dayHorizon.setRGB(...profile.rayleighHorizon);
@@ -992,7 +1017,8 @@ export function createRealSurfaceHorizon(
     const plane = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGS, TERRAIN_SEGS);
     plane.rotateX(-Math.PI / 2);
     const vertCount = plane.attributes.position.count;
-    plane.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3));
+    (plane.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    plane.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3).setUsage(THREE.DynamicDrawUsage));
     terrainGeo = plane;
 
     terrainMat = new THREE.ShaderMaterial({
@@ -1006,7 +1032,9 @@ export function createRealSurfaceHorizon(
         uWalkOffset: { value: new THREE.Vector2(0, 0) },
         uIsPlasma: { value: profile.terrainType === 'plasma' ? 1.0 : 0.0 },
         uIsVolcanic: { value: profile.terrainType === 'volcanic' ? 1.0 : 0.0 },
-        uIsIce: { value: profile.terrainType === 'ice' ? 1.0 : 0.0 }
+        uIsIce: { value: profile.terrainType === 'ice' ? 1.0 : 0.0 },
+        uIsCloud: { value: profile.terrainType === 'clouds' ? 1.0 : 0.0 },
+        uAirless: { value: profile.atmoDensity < 0.06 ? 1.0 : 0.0 }
       },
       vertexShader: `
         attribute vec3 color;
@@ -1031,6 +1059,8 @@ export function createRealSurfaceHorizon(
         uniform float uIsPlasma;
         uniform float uIsVolcanic;
         uniform float uIsIce;
+        uniform float uIsCloud;
+        uniform float uAirless;
         varying vec3 vColor;
         varying vec3 vNormalLocal;
         varying vec3 vLocalPos;
@@ -1060,11 +1090,13 @@ export function createRealSurfaceHorizon(
 
           vec3 n = normalize(vNormalLocal);
           // Filtered micro-relief light response rather than a flat color overlay.
-          float bump = (regolith - 0.5) * 0.22 * gritWeight;
+          float bump = (regolith - 0.5) * 0.24 * gritWeight;
           n = normalize(n + vec3(bump, 0.0, -bump));
+          float pebble = noise(wuv * 4.7 + 2.0);
+          detail *= 1.0 - (1.0 - smoothstep(0.07, 0.22, pebble)) * 0.18 * gritWeight;
           vec3 sDir = normalize(uSunDir);
           float ndl = max(0.0, dot(n, sDir));
-          float diffuse = mix(0.24, 1.18, ndl) * uLightFactor;
+          float diffuse = mix(mix(0.24, 0.045, uAirless), 1.18, ndl) * uLightFactor;
 
           // Subtle crisp specular glint on nitrogen ice / Earth snow
           vec3 col = vColor * detail * diffuse + uAmbientTint * (0.45 + (1.0 - uLightFactor) * 0.65);
@@ -1076,6 +1108,12 @@ export function createRealSurfaceHorizon(
           if (uIsVolcanic > 0.5) {
             float vein = smoothstep(0.66, 0.82, micro * (1.0 - grit * 0.35));
             col += vec3(1.0, 0.34, 0.05) * vein * (0.45 + 0.25 * sin(uTime * 1.8));
+          }
+          if (uIsCloud > 0.5) {
+            vec2 wind = wuv * 0.022 + vec2(uTime * 0.08, -uTime * 0.035);
+            float turbulence = noise(wind) * 0.58 + noise(wind * 2.1 + 11.0) * 0.28 + noise(wind * 4.3 - 5.0) * 0.14;
+            float bands = 0.5 + 0.5 * sin(wind.y * 3.4 + turbulence * 5.0);
+            col = vColor * (0.52 + turbulence * 0.65 + bands * 0.32) * uLightFactor + uAmbientTint * 0.45;
           }
           if (uIsPlasma > 0.5) {
             col = vColor * (0.92 + micro * 0.32) + vec3(1.0, 0.72, 0.20) * pow(micro * grit, 1.15) * 1.15;
@@ -1176,6 +1214,48 @@ export function createRealSurfaceHorizon(
     propGroup.add(landerGroup);
     disposables.push(...lander.disposables);
 
+    if (profile.id === 'moon') {
+      // A survey station with original geometric insignia: a static marker in
+      // lunar vacuum, sample containers and two solar panels.
+      const equipment = new THREE.Group();
+      equipment.position.set(LANDER_X - 5.2, terrainHeightAt(LANDER_X - 5.2, LANDER_Z + 2.8, profile), LANDER_Z + 2.8);
+      const silver = new THREE.MeshStandardMaterial({ color: 0xc3cbd0, roughness: 0.52, metalness: 0.48, transparent:true });
+      const orange = new THREE.MeshStandardMaterial({ color: 0xdda352, roughness: 0.73, transparent:true });
+      const panelMaterial = new THREE.MeshStandardMaterial({ color: 0x274a77, metalness: 0.35, roughness: 0.28, transparent: true });
+      const poleGeo = new THREE.CylinderGeometry(0.045, 0.045, 2.6, 8);
+      const crateGeo = new THREE.BoxGeometry(0.68, 0.46, 0.54);
+      const panelGeo = new THREE.BoxGeometry(1.6, 0.075, 0.9);
+      const pole = new THREE.Mesh(poleGeo, silver);
+      pole.position.y = 1.3; equipment.add(pole);
+      const marker = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.50), orange);
+      marker.material.side = THREE.DoubleSide;
+      marker.position.set(0.43, 2.31, 0); equipment.add(marker);
+      const emblem = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.145, 24), silver);
+      emblem.material.side = THREE.DoubleSide;
+      emblem.position.set(0.43, 2.31, 0.005); equipment.add(emblem);
+      for (let i = 0; i < 3; i++) {
+        const crate = new THREE.Mesh(crateGeo, i === 1 ? orange : silver);
+        crate.position.set(1.65 + i * 0.75, 0.24, 0.45 + i * 0.34);
+        crate.rotation.y = -0.15 * i; equipment.add(crate);
+      }
+      for (const side of [-1, 1]) {
+        const panel = new THREE.Mesh(panelGeo, panelMaterial);
+        panel.position.set(0.8 + side * 1.2, 0.9, -1.4);
+        panel.rotation.z = side * 0.25; equipment.add(panel);
+        for (let i = -2; i <= 2; i++) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.023, 0.9), silver);
+          rail.position.set(i * 0.27, 0.05, 0); panel.add(rail);
+          disposables.push(rail.geometry);
+        }
+      }
+      equipment.traverse(obj => { if ((obj as THREE.Mesh).isMesh) obj.renderOrder = 8; });
+      propGroup.add(equipment);
+      disposables.push(silver, orange, panelMaterial, poleGeo, crateGeo, panelGeo, marker.geometry, emblem.geometry);
+    } else if (getExplorationMode(profile) !== 'walk') {
+      // Remote survey spacecraft above cloud decks/photosphere — not a lander on a fictional solid surface.
+      landerGroup.position.y += 12;
+    }
+
     // 9. TRIPLE Parallax Colossal Horizon Ranges (r = 320 / 640 / 1080 m)
     const rings = [
       { radius: 320, baseH: 34, fog: 0.28, seed: 19 },
@@ -1247,7 +1327,7 @@ export function createRealSurfaceHorizon(
     }
 
     // 10. Multi-Layer Wind-Driven Foreground Atmospheric Motes (dust, diamond ice, solar sparks)
-    const pCount = 340;
+    const pCount = profile.atmoDensity < 0.06 ? 0 : 340;
     const pGeo = new THREE.BufferGeometry();
     const pArr = new Float32Array(pCount * 3);
     for (let i = 0; i < pCount; i++) {
@@ -1282,16 +1362,15 @@ export function createRealSurfaceHorizon(
     lastPropSnapZ = 0;
   };
 
-  build(initialProfile);
-
   return {
     group,
     setWorld(profile) {
-      if (profile.id !== currentProfile.id) {
+      if (!built || profile.id !== currentProfile.id) {
         build(profile);
       }
     },
     setVisible(visible) {
+      if (visible && !built) build(currentProfile);
       group.visible = visible;
       if (!visible) {
         localSunLight.intensity = 0;
@@ -1300,6 +1379,16 @@ export function createRealSurfaceHorizon(
     },
     getGroundHeight(wx, wz) {
       return terrainHeightAt(wx, wz, currentProfile);
+    },
+    isBlocked(wx, wz) {
+      if (getExplorationMode(currentProfile) !== 'walk') return false;
+      const lx = wx - LANDER_X, lz = wz - LANDER_Z;
+      if (lx * lx + lz * lz < 2.25 * 2.25) return true;
+      for (let i = 0; i < rockColliders.length; i += 3) {
+        const dx = wx - rockColliders[i], dz = wz - rockColliders[i + 1];
+        if (dx * dx + dz * dz < rockColliders[i + 2]) return true;
+      }
+      return false;
     },
     update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
@@ -1412,7 +1501,7 @@ export function createRealSurfaceHorizon(
 
       // Shooting-star meteors streaking across night/dusk/airless skies
       if (!paused) {
-        const allowMeteors = nightF > 0.25 || duskF > 0.35 || currentProfile.atmoDensity < 0.08;
+        const allowMeteors = currentProfile.atmoDensity > 0.10 && (nightF > 0.25 || duskF > 0.35);
         if (allowMeteors) {
           meteorCooldown -= safeDt;
           if (meteorCooldown <= 0) {
@@ -1454,7 +1543,9 @@ export function createRealSurfaceHorizon(
         terrainMat.uniforms.uTime.value = elapsed;
         terrainMat.uniforms.uSunDir.value.copy(_localSunDir);
         terrainMat.uniforms.uFogColor.value.copy(mixHorizon);
-        terrainMat.uniforms.uLightFactor.value = Math.min(1.25, 0.22 + dayF * 0.92 + duskF * 0.56);
+        terrainMat.uniforms.uLightFactor.value = currentProfile.atmoDensity < 0.06
+          ? 0.05 + THREE.MathUtils.smoothstep(sunElevDeg, -0.4, 8) * 1.10
+          : Math.min(1.25, 0.22 + dayF * 0.92 + duskF * 0.56);
         terrainMat.uniforms.uAmbientTint.value.setRGB(...currentProfile.groundColorNight);
         terrainMat.uniforms.uWalkOffset.value.set(snapX, snapZ);
       }

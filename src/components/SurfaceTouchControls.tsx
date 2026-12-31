@@ -7,6 +7,9 @@ interface SurfaceTouchControlsProps {
   sprintActive: boolean;
   onToggleSprint: () => void;
   onZoomStep: (deltaFov: number) => void;
+  crouchActive?: boolean;
+  onToggleCrouch?: () => void;
+  hover?: boolean;
 }
 
 const STICK_RADIUS = 44;
@@ -23,7 +26,10 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
   onJump,
   sprintActive,
   onToggleSprint,
-  onZoomStep
+  onZoomStep,
+  crouchActive = false,
+  onToggleCrouch,
+  hover = false
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -48,7 +54,9 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
 
       setKnobTransform(dx, dy);
       // Screen up (-Y) maps to forward (+1), screen right (+X) maps to strafe right (+1)
-      onMoveChange(dx / STICK_RADIUS, -dy / STICK_RADIUS);
+      // Radial dead-zone rejects accidental thumb drift near center.
+      const strength = Math.max(0, (clamped / STICK_RADIUS - 0.12) / 0.88);
+      onMoveChange(Math.cos(angle) * strength, -Math.sin(angle) * strength);
     },
     [onMoveChange, setKnobTransform]
   );
@@ -179,6 +187,13 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {onToggleCrouch && (
+            <button type="button" onPointerDown={e => { e.stopPropagation(); onToggleCrouch(); }}
+              aria-pressed={crouchActive} aria-label={hover ? 'Descer sonda' : 'Agachar'}
+              className={`h-11 px-3 rounded-full border text-[10px] font-medium ${crouchActive ? 'bg-sky-200 text-slate-950 border-sky-100' : 'bg-[#080d18]/72 text-slate-100 border-white/18'}`}>
+              {hover ? '↓ Descer' : 'Agachar'}
+            </button>
+          )}
           <button
             type="button"
             id="touch-sprint"
@@ -192,7 +207,7 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
                 : 'bg-[#080d18]/72 border-white/18 text-slate-100 active:bg-white/22'
             }`}
           >
-            {sprintActive ? 'Correndo' : 'Correr'}
+            {sprintActive ? (hover ? 'Turbo' : 'Correndo') : (hover ? 'Turbo' : 'Correr')}
           </button>
           <button
             type="button"
@@ -204,7 +219,7 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
             className="w-16 h-16 rounded-full bg-[#080d18]/78 border border-sky-200/38 text-sky-100 text-[11px] font-semibold tracking-wide active:bg-sky-200 active:text-[#090e18] active:scale-95 transition-transform flex flex-col items-center justify-center shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer"
           >
             <span className="text-sm leading-none">↑</span>
-            <span className="mt-0.5 text-[9.5px]">Pular</span>
+            <span className="mt-0.5 text-[9.5px]">{hover ? 'Subir' : 'Pular'}</span>
           </button>
         </div>
       </div>

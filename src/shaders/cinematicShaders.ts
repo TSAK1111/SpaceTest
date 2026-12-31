@@ -30,7 +30,7 @@ export const CinematicColorGradingShader = {
     uFlashIntensity: { value: 0.0 },
     uChroma: { value: 0.0004 },
     uTime: { value: 0.0 },
-    uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+    uResolution: { value: new THREE.Vector2(1, 1) }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -58,7 +58,8 @@ export const CinematicColorGradingShader = {
     varying vec2 vUv;
 
     float filmHash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7)) + uTime * 17.3) * 43758.5453);
+      // Interleaved gradient noise: no expensive trig in the full-screen pass.
+      return fract(52.9829189 * fract(dot(p + floor(uTime * 12.0) * 0.75487766, vec2(0.06711056, 0.00583715))));
     }
 
     // ACES-inspired filmic shoulder rolloff prevents blown-out solar & highlight clipping
@@ -112,11 +113,20 @@ export const CinematicColorGradingShader = {
       baseCol = max(vec3(0.0), baseCol) * uExposure;
       baseCol += uBrightness;
 
-      // Filmic highlight rolloff first so contrast never crushes bright planetary detail
-      baseCol = mix(baseCol, softRolloff(baseCol * 1.02), 0.78);
-      baseCol = clamp((baseCol - 0.5) * uContrast + 0.5, 0.0, 1.0);
-
-      float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));
+      // Hue-preserving filmic shoulder. Applying a separate ACES curve per
+      // channel desaturates intense sunsets and coloured nebulae; scale RGB
+      // by the peak channel instead. Preserve the black toe so faint dust
+      // lanes, night-side planets and pinpoint stars survive contrast.
+      baseCol = max(baseCol, vec3(0.0));
+      float peak = max(baseCol.r, max(baseCol.g, baseCol.b));
+      float mappedPeak = softRolloff(vec3(peak)).r;
+      float shoulderMix = smoothstep(0.18, 0.95, peak);
+      baseCol *= mix(1.0, mappedPeak / max(peak, 0.0001), shoulderMix);
+      baseCol = clamp(baseCol, 0.0, 1.0);
+      float luma = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
+      float contrastCurve = clamp(luma + (uContrast-1.0)*4.0*luma*(1.0-luma)*(luma-0.5), 0.0, 1.0);
+      baseCol *= contrastCurve / max(luma, 0.0001);
+      luma = contrastCurve;
 
       // Subtle IMAX split-toning: cool deep-space shadows, restrained warm sunlit highlights
       vec3 coolShadow = vec3(0.96, 0.99, 1.05);
@@ -133,8 +143,9 @@ export const CinematicColorGradingShader = {
       float vig = 1.0 - smoothstep(0.24, 0.98, dist * uVignette);
       baseCol *= clamp(vig, 0.0, 1.0);
 
-      // Ultra-subtle cinema film grain (prevents color banding in dark space gradients)
-      float grain = (filmHash(floor(vUv * uResolution)) - 0.5) * 0.004 * smoothstep(0.005, 0.12, luma);
+      // Subtle temporally stable dither, concentrated in midtones instead of
+      // injecting visible grain into the black background.
+      float grain = (filmHash(floor(vUv * uResolution)) - 0.5) * 0.0025 * smoothstep(0.006, 0.20, luma);
       baseCol = clamp(baseCol + grain, 0.0, 1.0);
 
       gl_FragColor = vec4(baseCol, 1.0);
@@ -294,8 +305,14 @@ export const SunShader = {
       vec3 p = nPos + warp;
       float n1 = snoise(p * 0.065 + vec3(0.0, 0.0, t * 0.25));
       float n2 = snoise(p * 0.158 - vec3(t * 0.20, 0.0, 0.0));
-      float n3 = snoise(nPos * 0.38 + vec3(0.0, t * 0.15, 0.0));
-      float n4 = snoise(p * 0.56 - vec3(0.0, t * 0.11, t * 0.10));
+      // Frequency filtering keeps close-up convection crisp without busy
+      // boiling alias patterns at orbital distances. Skip high-frequency
+      // samples completely if their footprint is too fine to resolve.
+      float footprint = length(fwidth(nPos));
+      float detailFade = 1.0 - smoothstep(1.6, 3.5, footprint);
+      float fineFade = 1.0 - smoothstep(0.9, 2.2, footprint);
+      float n3 = detailFade > 0.005 ? snoise(nPos * 0.38 + vec3(0.0, t * 0.15, 0.0)) * detailFade : 0.0;
+      float n4 = fineFade > 0.005 ? snoise(p * 0.56 - vec3(0.0, t * 0.11, t * 0.10)) * fineFade : 0.0;
 
       // Sharp convective cell lanes (dark cool intergranular boundaries contrasting bright plasma domes)
       float cellRaw = abs(snoise(p * 0.28 + vec3(t * 0.09, -t * 0.07, 0.0)));
@@ -309,8 +326,9 @@ export const SunShader = {
       float spotField = snoise(nPos * 0.046 - vec3(t * 0.042, t * 0.022, 0.0));
       float spotDetail = snoise(nPos * 0.12 + vec3(0.0, -t * 0.03, 0.0)) * 0.24;
       float spotThresh = mix(-0.92, -0.24, clamp(uSpotCoverage, 0.0, 1.0) * (0.45 + activeBelt * 0.78));
-      float spotMask = smoothstep(spotThresh - 0.15, spotThresh + 0.12, spotField + spotDetail);
-      float penumbra = smoothstep(spotThresh + 0.07, spotThresh + 0.26, spotField + spotDetail) - spotMask;
+      float spotPattern = spotField + spotDetail;
+      float umbra = 1.0 - smoothstep(spotThresh - 0.15, spotThresh + 0.045, spotPattern);
+      float penumbra = (1.0 - smoothstep(spotThresh + 0.035, spotThresh + 0.25, spotPattern)) * (1.0 - umbra);
       float activePlage = smoothstep(0.32, 0.80, n1 + n2 * 0.45) * (0.45 + activeBelt * 0.60) * uFlareActivity;
 
       // Incandescent magnetic plasma filaments & bright flare knots
@@ -329,8 +347,8 @@ export const SunShader = {
       // Bright incandescent magnetic faculae veins
       col += mix(uRimColor, hotCore, 0.72) * ridges * 0.13 * (0.5 + uFlareActivity * 0.5);
       // Dark magnetic sunspot umbra with striated penumbra rim
-      col = mix(spotUmbra, col, mix(0.20, 1.0, spotMask));
-      col = mix(col, spotPenumbra, clamp(penumbra, 0.0, 0.7) * 0.45);
+      col = mix(col, spotPenumbra, penumbra * 0.70);
+      col = mix(col, spotUmbra, umbra * 0.92);
 
       // Physically based solar limb darkening (deeper orange/red edge, hot core)
       vec3 viewDir = normalize(vViewPosition);
@@ -343,7 +361,7 @@ export const SunShader = {
       float rim = 1.0 - ndotv;
       float boost = 1.0 + uAudioBoost * 0.38;
       float rimWave = 0.78 + 0.22 * snoise(dirN * 7.5 + vec3(t * 0.65, -t * 0.45, 0.0));
-      col += (uRimColor * 1.35 + uCoreColor * 0.25) * pow(rim, 3.2) * rimWave * (0.85 + uFlareActivity * 0.35) * boost;
+      col += (uRimColor * 1.25 + uCoreColor * 0.20) * pow(rim, 4.3) * rimWave * (0.76 + uFlareActivity * 0.28) * boost;
       col *= (1.0 + uAudioBoost * 0.14);
 
       gl_FragColor = vec4(col, 1.0);
@@ -439,8 +457,11 @@ export const SunCoronaShader = {
       float s1 = sin(angle * 7.0 + lat * 2.4 + time * 0.55);
       float s2 = cos(angle * 13.0 - lat * 4.2 - time * 0.92);
       float s3 = sin(angle * 21.0 + lat * 1.6 + time * 1.25);
-      float rayCrest = pow(0.5 + 0.5 * sin(angle * 9.0 - time * 0.28 + s1 * 0.7), 3.0);
-      float streamers = (0.72 + s1 * 0.14 + s2 * 0.09 + s3 * 0.05 + rayCrest * 0.24 * uStreamerContrast) * eqBand;
+      float radial = 1.0 - ndotv;
+      float rayCrest = pow(0.5 + 0.5 * sin(angle * 9.0 - time * 0.16 + s1 * 0.7 + radial * 1.35), 4.0);
+      float braid = pow(0.5 + 0.5*sin(angle*15.0 + s2*0.85 - radial*2.8), 3.5);
+      float streamers = (0.58 + s1 * 0.12 + s2 * 0.08 + s3 * 0.05 +
+                        (rayCrest * 0.33 + braid * 0.13) * uStreamerContrast) * eqBand;
 
       float alpha = clamp((radialFade * streamers + softHalo) * uOpacityScale * (0.90 + uAudioBoost * 0.28), 0.0, 0.78);
       vec3 whiteHot = vec3(1.0, 0.96, 0.88);
@@ -501,11 +522,13 @@ export const EarthNightShader = {
     varying vec2 vUv;
     varying vec3 vNormal;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
     void main() {
       vUv = uv;
       vNormal = normalize(normalMatrix * normal);
       vec4 worldPos = modelMatrix * vec4(position, 1.0);
       vWorldPosition = worldPos.xyz;
+      vWorldCenter = modelMatrix[3].xyz;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
   `,
@@ -515,21 +538,24 @@ export const EarthNightShader = {
     varying vec2 vUv;
     varying vec3 vNormal;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
 
     void main() {
       vec3 sunDir = normalize(uSunPosition - vWorldPosition);
-      float sunFacing = dot(normalize(vWorldPosition), sunDir);
+      float sunFacing = dot(normalize(vWorldPosition-vWorldCenter), sunDir);
       // Smooth twilight transition where city lights ignite right after dusk
-      float nightFactor = smoothstep(0.14, -0.22, sunFacing);
+      float nightFactor = (1.0 - smoothstep(-0.22, 0.14, sunFacing));
 
       if (nightFactor <= 0.001) {
         discard;
       }
 
       vec4 lights = texture2D(tNightLights, vUv);
-      vec3 goldenGlow = lights.rgb * vec3(1.48, 1.12, 0.72);
+      vec3 goldenGlow = lights.rgb * vec3(1.35, 1.08, 0.78);
       float intensity = max(lights.r, max(lights.g, lights.b));
-      float alpha = max(lights.a, intensity) * nightFactor * 0.98;
+      // Some imported textures are completely opaque; only actual light
+      // emission should contribute coverage and never paint a black shell.
+      float alpha = smoothstep(0.015,0.23,intensity) * nightFactor * 0.94;
       gl_FragColor = vec4(goldenGlow, clamp(alpha, 0.0, 1.0));
     }
   `
@@ -674,10 +700,12 @@ export const AtmosphereShader = {
     varying vec3 vNormal;
     varying vec3 vViewPosition;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
     void main() {
       vNormal = normalize(normalMatrix * normal);
       vec4 worldPos = modelMatrix * vec4(position, 1.0);
       vWorldPosition = worldPos.xyz;
+      vWorldCenter = modelMatrix[3].xyz;
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
       vViewPosition = -mvPosition.xyz;
       gl_Position = projectionMatrix * mvPosition;
@@ -692,6 +720,7 @@ export const AtmosphereShader = {
     varying vec3 vNormal;
     varying vec3 vViewPosition;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
 
     void main() {
       vec3 viewDir = normalize(vViewPosition);
@@ -700,12 +729,15 @@ export const AtmosphereShader = {
 
       // Directional Rayleigh/Mie scattering with warm twilight glow near the terminator
       vec3 sunDir = normalize(uSunPosition - vWorldPosition);
-      vec3 radial = normalize(vWorldPosition - vec3(0.0));
+      vec3 radial = normalize(vWorldPosition-vWorldCenter);
       float sunFacing = dot(radial, sunDir);
-      float dayLit = clamp(mix(0.38, 1.24, smoothstep(-0.35, 0.65, -sunFacing)), 0.46, 1.24);
-      float terminator = exp(-pow(sunFacing * 4.0, 2.0));
-      vec3 duskTint = mix(uColor, vec3(1.0, 0.56, 0.28), 0.42);
-      vec3 col = mix(uColor, duskTint, terminator * 0.48);
+      float dayLit = mix(0.10, 1.12, smoothstep(-0.22, 0.42, sunFacing));
+      float terminator = exp(-pow(sunFacing * 5.4, 2.0));
+      vec3 worldView = normalize(cameraPosition-vWorldPosition);
+      float forwardScatter = pow(max(0.0, dot(worldView, -sunDir)), 7.0);
+      vec3 duskTint = mix(uColor, vec3(1.0, 0.58, 0.32), 0.58);
+      vec3 col = mix(uColor, duskTint, terminator * forwardScatter * 0.72);
+      dayLit += terminator * forwardScatter * 0.22;
 
       gl_FragColor = vec4(col * (1.0 + factor * 0.36), clamp(factor * uIntensity * dayLit, 0.0, 0.92));
     }
@@ -716,6 +748,7 @@ export const EarthAtmosphereShader = {
   vertexShader: `
     varying vec3 vNormal;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
     varying vec3 vViewPosition;
     varying vec3 vLocalPos;
     void main() {
@@ -723,6 +756,7 @@ export const EarthAtmosphereShader = {
       vNormal = normalize(normalMatrix * normal);
       vec4 worldPos = modelMatrix * vec4(position, 1.0);
       vWorldPosition = worldPos.xyz;
+      vWorldCenter = modelMatrix[3].xyz;
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
       vViewPosition = -mvPosition.xyz;
       gl_Position = projectionMatrix * mvPosition;
@@ -737,6 +771,7 @@ export const EarthAtmosphereShader = {
     uniform float uTime;
     varying vec3 vNormal;
     varying vec3 vWorldPosition;
+    varying vec3 vWorldCenter;
     varying vec3 vViewPosition;
     varying vec3 vLocalPos;
 
@@ -747,19 +782,23 @@ export const EarthAtmosphereShader = {
 
       // Sun terminator angle in world space
       vec3 sunDir = normalize(uSunPosition - vWorldPosition);
-      float sunFacing = dot(normalize(vWorldPosition), sunDir);
-      float dayFactor = clamp(sunFacing * 1.45 + 0.42, 0.16, 1.08);
+      float sunFacing = dot(normalize(vWorldPosition-vWorldCenter), sunDir);
+      float dayFactor = mix(0.085, 1.1, smoothstep(-0.20, 0.40, sunFacing));
+      vec3 worldView = normalize(cameraPosition-vWorldPosition);
+      float forwardScatter = pow(max(0.0,dot(worldView,-sunDir)),7.0);
 
       // Warm golden-amber sunset scattering band right at the twilight terminator
       float terminator = exp(-pow(sunFacing * 4.2, 2.0));
-      vec3 atmoCol = mix(uTwilightColor, uAtmoColor, clamp(sunFacing * 1.8 + 0.52, 0.0, 1.0));
-      atmoCol += vec3(1.0, 0.48, 0.18) * terminator * 0.48;
+      vec3 atmoCol = uAtmoColor;
+      atmoCol = mix(atmoCol, uTwilightColor, terminator * (0.25 + forwardScatter * 0.62));
+      atmoCol += vec3(1.0, 0.48, 0.18) * terminator * forwardScatter * 0.20;
+      dayFactor += terminator * forwardScatter * 0.24;
 
       // Subtle animated polar aurora curtains (emerald/cyan glow near poles on the night side)
       float polarBand = exp(-pow((abs(vLocalPos.y) - 0.80) * 14.0, 2.0));
       float lon = atan(vLocalPos.z, vLocalPos.x);
       float curtain = 0.5 + 0.5 * sin(lon * 9.0 + uTime * 0.85 + sin(lon * 3.0 - uTime * 0.4) * 2.0);
-      float nightMask = smoothstep(0.15, -0.35, sunFacing);
+      float nightMask = (1.0 - smoothstep(-0.35, 0.15, sunFacing));
       vec3 auroraCol = mix(vec3(0.08, 1.0, 0.58), vec3(0.28, 0.62, 1.0), curtain);
       float auroraStrength = polarBand * curtain * nightMask * 0.42;
 
