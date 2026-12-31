@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CINEMATIC_LENS_GLSL } from './cinematicLens';
 
 export interface FilterPreset {
   color: [number, number, number];
@@ -26,11 +27,15 @@ export const CinematicColorGradingShader = {
     uFilterStrength: { value: 0.0 },
     uVignette: { value: 0.72 },
     uCinematicBars: { value: 0.0 },
+    uCinemaAspect: { value: 2.39 },
     uFlashColor: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
     uFlashIntensity: { value: 0.0 },
     uChroma: { value: 0.0004 },
     uTime: { value: 0.0 },
-    uResolution: { value: new THREE.Vector2(1, 1) }
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uCinematicAmount: { value: 0.0 },
+    uLensQuality: { value: 1.0 },
+    uReducedMotion: { value: 0.0 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -50,12 +55,18 @@ export const CinematicColorGradingShader = {
     uniform float uFilterStrength;
     uniform float uVignette;
     uniform float uCinematicBars;
+    uniform float uCinemaAspect;
     uniform vec3 uFlashColor;
     uniform float uFlashIntensity;
     uniform float uChroma;
     uniform float uTime;
     uniform vec2 uResolution;
+    uniform float uCinematicAmount;
+    uniform float uLensQuality;
+    uniform float uReducedMotion;
     varying vec2 vUv;
+
+    ${CINEMATIC_LENS_GLSL}
 
     float filmHash(vec2 p) {
       // Interleaved gradient noise: no expensive trig in the full-screen pass.
@@ -75,16 +86,26 @@ export const CinematicColorGradingShader = {
     void main() {
       if (uCinematicBars > 0.5) {
         float aspect = uResolution.x / max(1.0, uResolution.y);
-        float targetAspect = 2.39;
-        if (aspect < targetAspect) {
-          float barHeight = (1.0 - (aspect / targetAspect)) * 0.5;
-          if (vUv.y < barHeight || vUv.y > (1.0 - barHeight)) {
-            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-            return;
-          }
+        float targetAspect = clamp(uCinemaAspect, 0.50, 4.0);
+        float ratio = aspect/targetAspect;
+        // Letterbox portrait/standard displays, pillarbox wider ones; exact
+        // capture output aspect is unmasked (allow a one-pixel rounding error).
+        float barHeight = ratio < 0.998 ? (1.0-ratio)*0.5 : 0.0;
+        float barWidth = ratio > 1.002 ? (1.0-1.0/ratio)*0.5 : 0.0;
+        if (vUv.y < barHeight || vUv.y > 1.0-barHeight ||
+            vUv.x < barWidth || vUv.x > 1.0-barWidth) {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
         }
       }
 
+      // Keep exploration/anamorphic-only behavior bit-for-bit unchanged.
+      // During the actual Cinema director mode, switch to the HDR lens-grade
+      // pipeline; fractional amounts support brief smooth transitions.
+      if (uCinematicAmount >= 0.999) {
+        gl_FragColor = vec4(renderCinemaGrade(vUv), 1.0);
+        return;
+      }
       vec2 uvCenter = vUv - vec2(0.5);
       float dist = length(uvCenter);
 
@@ -148,6 +169,9 @@ export const CinematicColorGradingShader = {
       float grain = (filmHash(floor(vUv * uResolution)) - 0.5) * 0.0025 * smoothstep(0.006, 0.20, luma);
       baseCol = clamp(baseCol + grain, 0.0, 1.0);
 
+      if (uCinematicAmount > 0.001) {
+        baseCol = mix(baseCol, renderCinemaGrade(vUv), clamp(uCinematicAmount,0.0,1.0));
+      }
       gl_FragColor = vec4(baseCol, 1.0);
     }
   `

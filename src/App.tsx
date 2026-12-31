@@ -1,3 +1,9 @@
+import { createCinematicHeroDetail } from './scene/cinematicHeroDetail';
+import { cinematicLensProfile } from './shaders/cinematicLens';
+import { CINEMA_SHOTS, firstCinemaShotIndex, nextCinemaShotIndex, manualCinemaShot, cinemaShotDuration, cinemaAspectValue, sampleCinemaPose, type CinemaShot, type CinemaShotStyle, type CinemaAspect } from './cinematography/cinematicDirector';
+import { getCinematicQualityProfile, nextCinematicAdaptiveScale, type CinematicQuality } from './utils/cinematicQuality';
+import { captureCinemaFrame, downloadCinemaFrame, type CinemaCaptureHeight } from './utils/cinematicCapture';
+import { CinematicStudio } from './components/CinematicStudio';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -93,7 +99,7 @@ import {
 } from './scene/surfaceProfiles';
 
 type CameraMode = 'ORBITAL' | 'FREE' | 'CHASE' | 'SURFACE' | 'TOP' | 'SIDE' | 'ECLIPSE' | 'POLE' | 'RINGS' | 'DRONE' | 'SYSTEM' | 'TOUR' | 'CINEMATIC' | 'CUTSCENE';
-type CinematicShotStyle = 'AUTO' | 'ORBIT_SWEEP' | 'HORIZON_FLYBY' | 'RING_GLIDE' | 'ECLIPSE_REVEAL' | 'LOW_CRESCENT' | 'VERTIGO_PULL' | 'SOLAR_PANORAMA';
+type CinematicShotStyle = CinemaShotStyle;
 type CinemaGradePreset = 'IMAX' | 'NOIR' | 'GOLDEN' | 'SCIFI';
 type CinemaPace = 'slow' | 'normal' | 'dynamic';
 type PhotoAspectRatio = '16:9' | '2.39:1' | '1:1' | '9:16';
@@ -194,7 +200,15 @@ export default function App() {
 
   // Cinematic Mode State
   const [cinematicShotStyle, setCinematicShotStyle] = useState<CinematicShotStyle>('AUTO');
-  const [cinematicShotLabel, setCinematicShotLabel] = useState<string>('DOLLY ORBITAL PROFUNDO');
+  const [cinemaShot, setCinemaShot] = useState<CinemaShot>(CINEMA_SHOTS[0]);
+  const [cinemaIndex, setCinemaIndex] = useState(0);
+  const [cinemaQuality, setCinemaQuality] = useState<CinematicQuality>('STUDIO');
+  const [cinemaAspect, setCinemaAspect] = useState<CinemaAspect>('2.39:1');
+  const [cinemaClean,setCinemaClean]=useState(false);
+  const [cinemaCaptureBusy,setCinemaCaptureBusy]=useState(false);
+  const [cinemaCaptureStatus,setCinemaCaptureStatus]=useState('');
+  const cinemaTelemetryRef=useRef<HTMLSpanElement|null>(null);
+  const cinemaBloomBufferScaleRef=useRef(1);
   const [cinemaGrade, setCinemaGrade] = useState<CinemaGradePreset>('IMAX');
   const [cinemaPace, setCinemaPace] = useState<CinemaPace>('normal');
   const [cinemaAutoPaused, setCinemaAutoPaused] = useState<boolean>(false);
@@ -202,9 +216,7 @@ export default function App() {
   const [cinemaTitleVisible, setCinemaTitleVisible] = useState<boolean>(false);
   const [cinemaTitleKey, setCinemaTitleKey] = useState<number>(0);
   const cinemaProgressBarRef = useRef<HTMLDivElement | null>(null);
-  const cinemaCutTimerRef = useRef<number | null>(null);
   const cinemaTitleTimerRef = useRef<number | null>(null);
-  const cinemaSnapNextFrameRef = useRef<boolean>(false);
 
   // Untethered Free Camera Speed & Telemetry
   const [freeFlySpeedUi, setFreeFlySpeedUi] = useState<number>(7.0);
@@ -467,6 +479,19 @@ export default function App() {
   const cinemaAutoPausedRef = useRef<boolean>(false);
   const cinematicTimerRef = useRef<number>(0);
   const cinematicSubShotRef = useRef<number>(0);
+  const activeCinemaShotRef=useRef<CinemaShot>(CINEMA_SHOTS[0]);
+  const cinemaQualityRef=useRef<CinematicQuality>('STUDIO');
+  const cinemaAspectRef=useRef<CinemaAspect>('2.39:1');
+  const cinemaSoftwareRef=useRef(false);
+  const cinemaPendingRef=useRef<{shot:CinemaShot;index:number;remaining:number}|null>(null);
+  const cinemaReturnRef=useRef<{
+    mode:CameraMode;selectedId:string;position:THREE.Vector3;quaternion:THREE.Quaternion;up:THREE.Vector3;
+    target:THREE.Vector3;center:THREE.Vector3|null;fov:number;near:number;far:number;anamorphic:boolean;photo:boolean;
+    grading:{[key:string]:number|THREE.Vector3};controlsEnabled:boolean;controlsPan:boolean;
+    pov:typeof planetPOVRef.current;earthPov:typeof earthPerspectiveRef.current;
+    walker:typeof surfaceWalkRef.current;surfaceYaw:number;surfacePitch:number;surfaceAzimuth:number;surfaceLon:number;
+    surfaceTime:typeof surfaceTimeModeRef.current;surfaceFov:number;
+  }|null>(null);
   const tourTimerRef = useRef<number>(0);
   const tourIndexRef = useRef<number>(3);
 
@@ -772,31 +797,69 @@ export default function App() {
     cinemaAutoPausedRef.current = cinemaAutoPaused;
   }, [cinemaAutoPaused]);
 
-  const triggerCinemaTitleAndCut = (withFadeCut = false) => {
-    setCinemaTitleKey(k => k + 1);
-    setCinemaTitleVisible(true);
-    if (cinemaTitleTimerRef.current !== null) window.clearTimeout(cinemaTitleTimerRef.current);
-    cinemaTitleTimerRef.current = window.setTimeout(() => {
-      setCinemaTitleVisible(false);
-      cinemaTitleTimerRef.current = null;
-    }, 3400);
-    if (withFadeCut) {
-      cinemaSnapNextFrameRef.current = true;
-      setCinemaCutFlash(true);
-      if (cinemaCutTimerRef.current !== null) window.clearTimeout(cinemaCutTimerRef.current);
-      cinemaCutTimerRef.current = window.setTimeout(() => {
-        setCinemaCutFlash(false);
-        cinemaCutTimerRef.current = null;
-      }, 380);
-    }
+  const commitCinemaShot = (shot:CinemaShot,index:number) => {
+    activeCinemaShotRef.current=shot; cinematicSubShotRef.current=index;
+    cinematicTimerRef.current=0;
+    setCinemaIndex(index);setCinemaShot(shot);
+    const selected=CELESTIAL_DATA.find(b=>b.id===shot.bodyId)??MOON_DATA;
+    selectedBodyIdRef.current=shot.bodyId;setSelectedBody(selected);
+    triggerCinemaTitleAndCut();
   };
-
-  useEffect(() => {
-    return () => {
-      if (cinemaCutTimerRef.current !== null) window.clearTimeout(cinemaCutTimerRef.current);
-      if (cinemaTitleTimerRef.current !== null) window.clearTimeout(cinemaTitleTimerRef.current);
-    };
-  }, []);
+  const requestCinemaShot=(shot:CinemaShot,index:number,immediate=false)=>{
+    if(immediate){cinemaPendingRef.current=null;commitCinemaShot(shot,index);return;}
+    // Fade fully out before changing worlds; no interplanetary interpolation.
+    cinemaPendingRef.current={shot,index,remaining:.32};
+    setCinemaCutFlash(true);
+  };
+  const nextCinemaShot=(direction:1|-1)=>{
+    const index=nextCinemaShotIndex(cinemaPendingRef.current?.index??cinematicSubShotRef.current,direction);
+    const next=CINEMA_SHOTS[index];
+    const style=cinematicStyleRef.current;
+    if(style==='AUTO')requestCinemaShot(next,index);
+    else {
+      // Manual shot style remains selected while traversing the atlas.
+      const bodies=[...CELESTIAL_DATA,MOON_DATA];
+      const current=bodies.findIndex(b=>b.id===activeCinemaShotRef.current.bodyId);
+      if(style==='EARTH_MOON'||style==='SOLAR_PANORAMA')requestCinemaShot(manualCinemaShot(activeCinemaShotRef.current.bodyId,style),index);
+      else if(style==='RING_GLIDE'){
+        const rings=bodies.filter(b=>b.hasRings);const j=rings.findIndex(b=>b.id===activeCinemaShotRef.current.bodyId);
+        const b=rings[(j+direction+rings.length)%rings.length];requestCinemaShot(manualCinemaShot(b.id,style),index);
+      } else {
+        const b=bodies[(current+direction+bodies.length)%bodies.length];requestCinemaShot(manualCinemaShot(b.id,style),index);
+      }
+    }
+    audioRef.current?.playWhoosh();
+  };
+  const setCinemaStyle=(style:CinemaShotStyle)=>{
+    cinematicStyleRef.current=style;setCinematicShotStyle(style);
+    const index=firstCinemaShotIndex(activeCinemaShotRef.current.bodyId);
+    requestCinemaShot(style==='AUTO'?CINEMA_SHOTS[index]:manualCinemaShot(activeCinemaShotRef.current.bodyId,style),index);
+  };
+  const setCinemaPaused=(value:boolean)=>{
+    if(!value&&cinematicTimerRef.current>=cinemaShotDuration(activeCinemaShotRef.current,cinemaPaceRef.current))cinematicTimerRef.current=0;
+    cinemaAutoPausedRef.current=value;setCinemaAutoPaused(value);
+  };
+  const handleCinemaCapture=async(height:CinemaCaptureHeight)=>{
+    const renderer=rendererRef.current,composer=composerRef.current,camera=cameraRef.current;
+    if(!renderer||!composer||!camera||cinemaCaptureBusy)return;
+    setCinemaCaptureBusy(true);setCinemaCaptureStatus('Renderizando…');
+    try{
+      const aspect=cinemaAspectValue(cinemaAspectRef.current);
+      const fov=THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,aspect/camera.aspect)));
+      const scale=cinemaBloomBufferScaleRef.current;
+      const result=await captureCinemaFrame({renderer,composer,camera,requestedHeight:height,aspect,fov,software:cinemaSoftwareRef.current,
+        afterRestore:(w,h)=>bloomPassRef.current?.setSize(Math.max(1,Math.floor(w*scale)),Math.max(1,Math.floor(h*scale)))});
+      downloadCinemaFrame(result);
+      setCinemaCaptureStatus(`${result.width} × ${result.height} · PNG`);
+    }catch(e){setCinemaCaptureStatus(e instanceof Error?e.message:'Não foi possível exportar.');}
+    finally{setCinemaCaptureBusy(false);}
+  };
+  const triggerCinemaTitleAndCut = () => {
+    setCinemaTitleKey(k=>k+1);setCinemaTitleVisible(true);
+    if(cinemaTitleTimerRef.current!==null)window.clearTimeout(cinemaTitleTimerRef.current);
+    cinemaTitleTimerRef.current=window.setTimeout(()=>{setCinemaTitleVisible(false);cinemaTitleTimerRef.current=null;},3400);
+  };
+  useEffect(()=>()=>{if(cinemaTitleTimerRef.current!==null)window.clearTimeout(cinemaTitleTimerRef.current);},[]);
 
   // Audio volume change handler
   const handleVolumeChange = (newVal: number) => {
@@ -826,6 +889,7 @@ export default function App() {
     let data = CELESTIAL_DATA.find(x => x.id === id);
     if (!data && id === 'moon') data = MOON_DATA;
     if (!data) return;
+    if(cameraModeRef.current==='CINEMATIC'){const idx=firstCinemaShotIndex(id);const style=cinematicStyleRef.current;requestCinemaShot(style==='AUTO'?CINEMA_SHOTS[idx]:manualCinemaShot(id,style),idx);return;}
     setSelectedPhenomenon(null);
     setSelectedBody(data);
     const previousBodyId=selectedBodyIdRef.current;
@@ -1110,6 +1174,20 @@ export default function App() {
     setSurfaceCrouchActive(false);
 
     const prevMode = cameraModeRef.current;
+    const liveCam=cameraRef.current,liveControls=controlsRef.current;
+    if(mode==='CINEMATIC'&&prevMode!=='CINEMATIC'&&liveCam&&liveControls){
+      const grading:{[key:string]:number|THREE.Vector3}={};
+      const uniforms=gradingPassRef.current?.uniforms;
+      for(const key of ['uContrast','uSaturation','uVignette','uFilterStrength','uFilterColor','uCinematicBars','uCinemaAspect']){const value=uniforms?.[key]?.value;if(typeof value==='number')grading[key]=value;else if(value instanceof THREE.Vector3)grading[key]=value.clone();}
+      cinemaReturnRef.current={mode:prevMode,selectedId:selectedBodyIdRef.current,position:liveCam.position.clone(),quaternion:liveCam.quaternion.clone(),up:liveCam.up.clone(),
+        target:liveControls.target.clone(),center:planetsMapRef.current.get(selectedBodyIdRef.current)?.mesh.getWorldPosition(new THREE.Vector3())??null,grading,controlsEnabled:liveControls.enabled,controlsPan:liveControls.enablePan,fov:liveCam.fov,near:liveCam.near,far:liveCam.far,anamorphic:!!gradingPassRef.current?.uniforms.uCinematicBars?.value,photo:isPhotoModeRef.current,
+        pov:planetPOVRef.current,earthPov:earthPerspectiveRef.current,walker:{...surfaceWalkRef.current},surfaceYaw:surfaceYawRef.current,
+        surfacePitch:surfacePitchRef.current,surfaceAzimuth:surfaceAzimuthRef.current,surfaceLon:surfaceLonOffsetRef.current,surfaceTime:surfaceTimeModeRef.current,surfaceFov:surfaceFovRef.current};
+      setIsPhotoMode(false);isPhotoModeRef.current=false;
+    }
+    if(prevMode==='CINEMATIC'&&mode!=='CINEMATIC'){
+      cinemaPendingRef.current=null;setCinemaCutFlash(false);setCinemaTitleVisible(false);setCinemaClean(false);
+    }
     if(prevMode==='SURFACE' && mode!=='SURFACE' && selectedBodyIdRef.current==='earth'){
       surfaceTimeModeRef.current=nonEarthSurfaceTimeRef.current;setSurfaceTimeMode(nonEarthSurfaceTimeRef.current);
     }
@@ -1164,13 +1242,15 @@ export default function App() {
     } else if (mode === 'CINEMATIC') {
       controls.enabled = false;
       cinematicTimerRef.current = 0;
-      setCinemaAutoPaused(false);
-      cinemaAutoPausedRef.current = false;
+      setCinemaPaused(false);setCinemaClean(false);setCinemaCaptureStatus('');
+      const idx=firstCinemaShotIndex(selectedBodyIdRef.current);
+      const style=cinematicStyleRef.current;
+      requestCinemaShot(style==='AUTO'?CINEMA_SHOTS[idx]:manualCinemaShot(selectedBodyIdRef.current,style),idx,true);
       setIsAnamorphic(true);
       if (gradingPassRef.current) {
         gradingPassRef.current.uniforms.uCinematicBars.value = 1.0;
       }
-      triggerCinemaTitleAndCut(true);
+      triggerCinemaTitleAndCut();
     } else if (mode === 'CHASE') {
       controls.enabled = false;
       cameraOffsetRef.current.set(0, 0, 0);
@@ -1216,6 +1296,31 @@ export default function App() {
       camTransitionOffsetRef.current.copy(getTopOrSideOffset(mode, selectedBodyIdRef.current));
       camTransitionActiveRef.current = true;
     }
+  };
+
+  const exitCinema=()=>{
+    const saved=cinemaReturnRef.current;cinemaReturnRef.current=null;
+    if(!saved){handleChangeCameraMode('ORBITAL');return;}
+    const body=CELESTIAL_DATA.find(b=>b.id===saved.selectedId)??MOON_DATA;
+    setSelectedBody(body);selectedBodyIdRef.current=saved.selectedId;
+    handleChangeCameraMode(saved.mode);
+    setPlanetPOV(saved.pov);planetPOVRef.current=saved.pov;
+    setEarthPerspective(saved.earthPov);earthPerspectiveRef.current=saved.earthPov;
+    const cam=cameraRef.current,controls=controlsRef.current;
+    const translation=new THREE.Vector3();
+    if(saved.center&&saved.mode!=='FREE'&&saved.mode!=='SYSTEM') { const actual=planetsMapRef.current.get(saved.selectedId)?.mesh.getWorldPosition(new THREE.Vector3());if(actual)translation.subVectors(actual,saved.center); }
+    if(cam){cam.position.copy(saved.position).add(translation);cam.quaternion.copy(saved.quaternion);cam.up.copy(saved.up);cam.fov=saved.fov;cam.near=saved.near;cam.far=saved.far;cam.updateProjectionMatrix();}
+    if(controls){controls.target.copy(saved.target).add(translation);controls.minDistance=getBodySafeCameraRadius(saved.selectedId);controls.enabled=saved.controlsEnabled;controls.enablePan=saved.controlsPan;}
+    if(saved.mode==='FREE'&&cam){const dir=new THREE.Vector3();cam.getWorldDirection(dir);freeFlyRef.current.position.copy(cam.position);freeFlyRef.current.velocity.set(0,0,0);freeFlyRef.current.yaw=Math.atan2(-dir.x,-dir.z);freeFlyRef.current.pitch=Math.asin(THREE.MathUtils.clamp(dir.y,-.98,.98));}
+    camTransitionActiveRef.current=false;
+    if(saved.mode==='SURFACE'){
+      surfaceWalkRef.current=saved.walker;surfaceYawRef.current=saved.surfaceYaw;surfacePitchRef.current=saved.surfacePitch;
+      surfaceAzimuthRef.current=saved.surfaceAzimuth;surfaceLonOffsetRef.current=saved.surfaceLon;surfaceFovRef.current=saved.surfaceFov;
+      surfaceTimeModeRef.current=saved.surfaceTime;setSurfaceTimeMode(saved.surfaceTime);
+    }
+    setIsAnamorphic(saved.anamorphic);
+    setIsPhotoMode(saved.photo);isPhotoModeRef.current=saved.photo;
+    if(gradingPassRef.current){const u=gradingPassRef.current.uniforms;for(const [key,val] of Object.entries(saved.grading)){if(!u[key])continue;if(val instanceof THREE.Vector3)u[key].value.copy(val);else u[key].value=val;}u.uCinematicBars.value=saved.anamorphic?1:0;}
   };
 
   // Aim the existing free camera at a real scene landmark (not a fake
@@ -1772,6 +1877,9 @@ export default function App() {
 
       if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       if (cameraModeRef.current === 'SURFACE' && e.code.startsWith('Arrow')) e.preventDefault();
+      if(cameraModeRef.current==='CINEMATIC'&&['Space','ArrowRight','BracketRight','ArrowLeft','BracketLeft','Escape'].includes(e.code)){
+        e.preventDefault();if(e.code==='Space')setCinemaPaused(!cinemaAutoPausedRef.current);else if(e.code==='Escape')exitCinema();else nextCinemaShot(e.code==='ArrowRight'||e.code==='BracketRight'?1:-1);return;
+      }
       if (e.code === 'KeyH') {
         toggleUi();
       } else if (e.code === 'KeyP') {
@@ -1885,6 +1993,7 @@ export default function App() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(window.innerWidth, window.innerHeight);
     let qualityScale = 1;
+    let cinemaScale=1;let lastResolutionKey='';
     renderer.setPixelRatio(qualityPixelRatio(graphicsQualityRef.current, window.devicePixelRatio, window.innerWidth, window.innerHeight, isSoftwareGl));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = toneMappingExp;
@@ -2946,6 +3055,7 @@ export default function App() {
     }
 
     // Attach composite 3D spacecraft (JWST, Voyager 1, Cassini) & major moons (Galilean moons, Titan)
+    const cinemaHero=createCinematicHeroDetail(planetsMapRef.current,{softwareGl:isSoftwareGl,maxAnisotropy:renderer.capabilities.getMaxAnisotropy()});
     const spacecraftPack = attachSpacecraftAndMoons(scene, planetsMapRef.current);
     spacecraftPackRef.current = spacecraftPack;
 
@@ -2973,17 +3083,28 @@ export default function App() {
 
     // A single resolution path keeps renderer, composer and shader pixel sizes
     // synchronized. Changing only the renderer previously left bloom buffers stale.
+    const cinemaCaps=()=>({width:window.innerWidth,height:window.innerHeight,dpr:window.devicePixelRatio,software:isSoftwareGl,mobile:window.matchMedia('(pointer: coarse)').matches,maxTextureSize:renderer.capabilities.maxTextureSize,maxRenderbufferSize:Number(renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE))});
+    cinemaSoftwareRef.current=isSoftwareGl;
+    let lastCinemaActive=false,lastCinemaQuality=cinemaQualityRef.current;
     const syncResolution = () => {
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
-      const ratio = qualityPixelRatio(graphicsQualityRef.current, window.devicePixelRatio, w, h, isSoftwareGl) * qualityScale;
+      const cinema=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
+      const profile=cinema?getCinematicQualityProfile(cinemaQualityRef.current,cinemaCaps(),cinemaScale):null;
+      const ratio=profile?.ratio??qualityPixelRatio(graphicsQualityRef.current,window.devicePixelRatio,w,h,isSoftwareGl)*qualityScale;
+      const key=[w,h,ratio,cinema,profile?.bloomSizeScale,graphicsQualityRef.current].join(':');
+      if(key===lastResolutionKey)return;lastResolutionKey=key;
       renderer.setPixelRatio(ratio);
       renderer.setSize(w, h);
       composer.setPixelRatio(ratio);
       composer.setSize(w, h);
       gradingPass.uniforms.uResolution.value.set(canvas.width, canvas.height);
       antialiasPass.uniforms.resolution.value.set(1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
-      antialiasPass.enabled = graphicsQualityRef.current !== 'LOW' && !isSoftwareGl;
+      antialiasPass.enabled = profile?profile.antialias:graphicsQualityRef.current !== 'LOW' && !isSoftwareGl;
+      cinemaBloomBufferScaleRef.current=profile?.bloomSizeScale??1;
+      if(profile&&cinemaTelemetryRef.current)cinemaTelemetryRef.current.textContent=`${canvas.width} × ${canvas.height}`;
+      if(profile)bloomPass.setSize(Math.max(1,Math.floor(canvas.width*profile.bloomSizeScale)),Math.max(1,Math.floor(canvas.height*profile.bloomSizeScale)));
+      else bloomPass.setSize(canvas.width,canvas.height);
     };
     applyResolutionRef.current = () => { qualityScale = 1; syncResolution(); };
     const handleResize = () => {
@@ -3195,6 +3316,9 @@ export default function App() {
       const delta = Math.min(rawDelta, 0.05);
       elapsedReal += delta;
       const now = performance.now();
+      const cinemaActive=cameraModeRef.current==='CINEMATIC'&&!cutsceneRef.current.active;
+      const simulationPaused=isPausedRef.current||(cinemaActive&&cinemaAutoPausedRef.current);
+      if(cinemaActive!==lastCinemaActive||cinemaQualityRef.current!==lastCinemaQuality){lastCinemaActive=cinemaActive;lastCinemaQuality=cinemaQualityRef.current;cinemaScale=1;syncResolution();}
       if (!document.hidden && lastFrameAt > 0 && now - lastFrameAt < 1000) {
         frameSampleMs += now - lastFrameAt;
         frameCount++;
@@ -3204,7 +3328,11 @@ export default function App() {
         if (frameCount > 3) {
           const avg = frameSampleMs / frameCount;
           if (fpsRef.current) fpsRef.current.textContent = `${Math.round(1000 / avg)} FPS · ${Math.round(qualityScale * 100)}%`;
-          if (adaptiveResolutionRef.current && !isPhotoModeRef.current && !isSoftwareGl && !document.hidden) {
+          if(cinemaActive){
+            const profile=getCinematicQualityProfile(cinemaQualityRef.current,cinemaCaps(),cinemaScale);
+            if(cinemaTelemetryRef.current)cinemaTelemetryRef.current.textContent=`${canvas.width} × ${canvas.height} · ${Math.round(1000/avg)} FPS`;
+            if(profile.adaptive&&!document.hidden){const next=nextCinematicAdaptiveScale(cinemaScale,avg,profile.targetMs,profile.minScale);if(next!==cinemaScale){cinemaScale=next;syncResolution();}}
+          } else if (adaptiveResolutionRef.current && !isPhotoModeRef.current && !isSoftwareGl && !document.hidden) {
             const next = nextAdaptiveScale(qualityScale, avg, 1000 / 50);
             if (next !== qualityScale) { qualityScale = next; syncResolution(); }
           }
@@ -3214,7 +3342,7 @@ export default function App() {
         sampleStartedAt = now;
       }
 
-      if (!isPausedRef.current && !cutsceneRef.current.active) {
+      if (!simulationPaused && !cutsceneRef.current.active) {
         simTimeRef.current += delta * simSpeedRef.current;
       }
 
@@ -3249,7 +3377,7 @@ export default function App() {
       );
 
       // Gentle asteroid & Kuiper belt orbital drift
-      if (!isPausedRef.current && !cutsceneRef.current.active) {
+      if (!simulationPaused && !cutsceneRef.current.active) {
         const beltSpin = delta * 0.008 * simSpeedRef.current * (1 + mEnergy * 0.45);
         if (asteroidBeltRef.current) asteroidBeltRef.current.rotation.y += beltSpin;
         if (asteroidRocksRef.current) asteroidRocksRef.current.rotation.y += beltSpin;
@@ -3258,7 +3386,7 @@ export default function App() {
 
       // Animate spacecraft (JWST, Voyager 1, Cassini) & major moons (Galilean, Titan)
       if (!cutsceneRef.current.active) {
-        spacecraftPack.update(delta * Math.abs(simSpeedRef.current || 1), isPausedRef.current);
+        spacecraftPack.update(delta * Math.abs(simSpeedRef.current || 1), simulationPaused);
       }
 
       // Smooth auto-exposure trim in CINEMATIC mode or when gazing straight into the Sun
@@ -3266,7 +3394,7 @@ export default function App() {
       if (cameraModeRef.current === 'CINEMATIC' && !cutsceneRef.current.active) {
         const grade = cinemaGradeRef.current;
         targetAutoDim *=
-          grade === 'NOIR' ? 0.86 : grade === 'SCIFI' ? 0.87 : grade === 'GOLDEN' ? 0.88 : 0.90;
+          grade === 'NOIR' ? 0.90 : grade === 'SCIFI' ? 0.93 : grade === 'GOLDEN' ? 0.96 : 0.98;
       }
       if (selectedBodyIdRef.current === 'sun') {
         targetAutoDim *= 0.86;
@@ -3283,6 +3411,11 @@ export default function App() {
       if (gradingPassRef.current) {
         const gp = gradingPassRef.current.uniforms;
         gp.uTime.value = elapsedReal;
+        if(gp.uCinematicAmount)gp.uCinematicAmount.value=cinemaActive?1:0;
+        if(gp.uLensQuality)gp.uLensQuality.value=cinematicLensProfile(cinemaQualityRef.current==='FIDELITY'?'ULTRA':cinemaQualityRef.current==='STUDIO'?'HIGH':'MEDIUM',isSoftwareGl).lensQuality;
+        if(gp.uReducedMotion)gp.uReducedMotion.value=prefersReducedMotion?1:0;
+        if(gp.uCinemaAspect)gp.uCinemaAspect.value=cinemaActive?cinemaAspectValue(cinemaAspectRef.current):2.39;
+        if(cinemaActive)gp.uCinematicBars.value=1;
         if (!cutsceneRef.current.active) {
           gp.uExposure.value = exposureBaseRef.current * autoDim;
           gp.uChroma.value = chromaBaseRef.current + Math.min(0.0022, mBeat * 0.0014);
@@ -3290,11 +3423,11 @@ export default function App() {
           gp.uGlowBoost.value =
             (anamorphicStreakRef.current + Math.min(0.24, mEnergy * 0.12 + mBeat * 0.10)) * streakTrim;
 
-          if (cameraModeRef.current === 'CINEMATIC') {
+          if (cinemaActive) {
             const grade = cinemaGradeRef.current;
             let targetContrast = 1.14;
             let targetSat = 1.16;
-            let targetVig = 0.78;
+            let targetVig = 0.40;
             let targetFr = 0.98;
             let targetFg = 0.99;
             let targetFb = 1.02;
@@ -3302,7 +3435,7 @@ export default function App() {
             if (grade === 'GOLDEN') {
               targetContrast = 1.16;
               targetSat = 1.18;
-              targetVig = 0.80;
+              targetVig = 0.48;
               targetFr = 1.06;
               targetFg = 0.95;
               targetFb = 0.80;
@@ -3310,7 +3443,7 @@ export default function App() {
             } else if (grade === 'SCIFI') {
               targetContrast = 1.18;
               targetSat = 1.14;
-              targetVig = 0.82;
+              targetVig = 0.50;
               targetFr = 0.84;
               targetFg = 0.97;
               targetFb = 1.09;
@@ -3318,7 +3451,7 @@ export default function App() {
             } else if (grade === 'NOIR') {
               targetContrast = 1.28;
               targetSat = 0.06;
-              targetVig = 0.88;
+              targetVig = 0.60;
               targetFr = 0.96;
               targetFg = 0.98;
               targetFb = 1.02;
@@ -3377,7 +3510,7 @@ export default function App() {
       );
       const smoothAxialMul = currentAxialSpeedRef.current;
 
-      const isSunAxialAllowed = shouldPlanetRotateAxially('sun', isPausedRef.current, pausedAxialPlanetsRef.current);
+      const isSunAxialAllowed = shouldPlanetRotateAxially('sun', simulationPaused, pausedAxialPlanetsRef.current);
       sunSpinFactorRef.current = THREE.MathUtils.damp(sunSpinFactorRef.current, isSunAxialAllowed ? 1.0 : 0.0, 6.5, delta);
       if (sunMeshRef.current && sunSpinFactorRef.current > 1e-4) {
         const sunSimScale = THREE.MathUtils.clamp(simSpeedRef.current, -3.0, 3.0);
@@ -3425,7 +3558,7 @@ export default function App() {
           rimLightRef.current.intensity = rimIntensityRef.current + mTreble * 0.10;
         }
         if (bloomPassRef.current) {
-          const cinemaBloomScale = cameraModeRef.current === 'CINEMATIC' ? 0.78 : 1.0;
+          const cinemaBloomScale = cinemaActive ? cinematicLensProfile(cinemaQualityRef.current==='FIDELITY'?'ULTRA':cinemaQualityRef.current==='STUDIO'?'HIGH':'MEDIUM',isSoftwareGl).bloomScale : 1.0;
           bloomPassRef.current.strength =
             (bloomBaseRef.current + Math.min(0.22, mBeat * 0.14 + mEnergy * 0.06)) * cinemaBloomScale * (0.7 + autoDim * 0.3);
         }
@@ -3604,7 +3737,7 @@ export default function App() {
           const item = planetsMapRef.current.get(p.id);
           if (!item) continue;
 
-          if (!isPausedRef.current && p.period > 0) {
+          if (!simulationPaused && p.period > 0) {
             const meanMotion = (Math.PI * 2) / (p.period * 0.15);
             item.orbitAngle += meanMotion * delta * simSpeedRef.current;
           }
@@ -3615,7 +3748,7 @@ export default function App() {
           const r = (a * (1 - e * e)) / (1 + e * Math.cos(theta));
 
           item.mesh.position.set(r * Math.cos(theta), 0, r * Math.sin(theta));
-          const isAxialAllowed = shouldPlanetRotateAxially(p.id, isPausedRef.current, pausedAxialPlanetsRef.current);
+          const isAxialAllowed = shouldPlanetRotateAxially(p.id, simulationPaused, pausedAxialPlanetsRef.current);
           const nextSpinFactor = THREE.MathUtils.damp(
             item.currentSpinFactor ?? 1.0,
             isAxialAllowed ? 1.0 : 0.0,
@@ -3739,11 +3872,11 @@ export default function App() {
 
             // Moon orbit motion (decoupled from Earth's axial spin)
             const moonPivot = item.mesh.getObjectByName('moon-pivot') as THREE.Group;
-            if (moonPivot && !isPausedRef.current) {
+            if (moonPivot && !simulationPaused) {
               moonPivot.rotation.y += 0.0028 * simSpeedRef.current * (delta * 60);
             }
             // Synchronous lunar tidal locking with gentle optical libration
-            const isMoonAxialAllowed = shouldPlanetRotateAxially('moon', isPausedRef.current, pausedAxialPlanetsRef.current);
+            const isMoonAxialAllowed = shouldPlanetRotateAxially('moon', simulationPaused, pausedAxialPlanetsRef.current);
             moonSpinFactorRef.current = THREE.MathUtils.damp(
               moonSpinFactorRef.current,
               isMoonAxialAllowed ? 1.0 : 0.0,
@@ -3757,7 +3890,7 @@ export default function App() {
 
             // ISS orbit motion (rapid 92-minute orbit, decoupled from Earth's surface spin)
             const issPivot = item.mesh.getObjectByName('iss-pivot') as THREE.Group;
-            if (issPivot && !isPausedRef.current) {
+            if (issPivot && !simulationPaused) {
               issPivot.rotation.y += 0.038 * simSpeedRef.current * (delta * 60);
             }
           }
@@ -3786,7 +3919,7 @@ export default function App() {
                 ag.arcGroup.scale.x = getPhysicalAxialSpinRate(selEntry.data.axialTilt, selEntry.data.rotSpeed) < 0 ? -1 : 1;
               }
               const spinRate = getPhysicalAxialSpinRate(selEntry.data.axialTilt, selEntry.data.rotSpeed);
-              const isSelAllowed = shouldPlanetRotateAxially(selId, isPausedRef.current, pausedAxialPlanetsRef.current);
+              const isSelAllowed = shouldPlanetRotateAxially(selId, simulationPaused, pausedAxialPlanetsRef.current);
               if (isSelAllowed) {
                 ag.arcGroup.rotation.y += spinRate * simSpeedRef.current * smoothAxialMul * 0.55 * (delta * 60);
               }
@@ -3800,20 +3933,22 @@ export default function App() {
       // Camera Mode Handlers (zero-GC scratch vectors + frame-rate-independent exponential damping)
       const cMode = cameraModeRef.current;
       const isEarthSurface=cMode==='SURFACE'&&selectedBodyIdRef.current==='earth';
-      if(!cutsceneRef.current.active&&(isEarthSurface || earthOverlayWasActiveRef.current)){
+      const inCinema=cMode==='CINEMATIC';
+      const suppressOverlays=isEarthSurface||inCinema;
+      if(!cutsceneRef.current.active&&(suppressOverlays || earthOverlayWasActiveRef.current)){
         const prefs=surfaceLayerPreferencesRef.current;
-        const showTrail=isEarthSurface?earthOrbitOverlayRef.current:prefs.orbits;
+        const showTrail=inCinema?false:isEarthSurface?earthOrbitOverlayRef.current:prefs.orbits;
         orbitLinesMapRef.current.forEach(l=>{l.visible=showTrail;});
         orbitBeamsMapRef.current.forEach(l=>{l.visible=showTrail;});
-        if(asteroidBeltRef.current)asteroidBeltRef.current.visible=!isEarthSurface&&prefs.belts;
-        if(asteroidRocksRef.current)asteroidRocksRef.current.visible=!isEarthSurface&&prefs.belts;
-        if(kuiperBeltRef.current)kuiperBeltRef.current.visible=!isEarthSurface&&prefs.belts;
-        if(axisGuideRef.current)axisGuideRef.current.group.visible=!isEarthSurface&&showAxisGuidesRef.current;
-        if(isEarthSurface!==earthOverlayWasActiveRef.current)spacecraftPackRef.current?.setSpacecraftVisible(!isEarthSurface&&prefs.spacecraft);
+        if(asteroidBeltRef.current)asteroidBeltRef.current.visible=!suppressOverlays&&prefs.belts;
+        if(asteroidRocksRef.current)asteroidRocksRef.current.visible=!suppressOverlays&&prefs.belts;
+        if(kuiperBeltRef.current)kuiperBeltRef.current.visible=!suppressOverlays&&prefs.belts;
+        if(axisGuideRef.current)axisGuideRef.current.group.visible=!suppressOverlays&&showAxisGuidesRef.current;
+        if(suppressOverlays!==earthOverlayWasActiveRef.current)spacecraftPackRef.current?.setSpacecraftVisible(!suppressOverlays&&prefs.spacecraft);
         const earthMesh=planetsMapRef.current.get('earth')?.mesh;
         const localOrbit=earthMesh?.getObjectByName('moon-orbit-line');if(localOrbit)localOrbit.visible=showTrail;
-        if(issPivotRef.current)issPivotRef.current.visible=!isEarthSurface;
-        earthOverlayWasActiveRef.current=isEarthSurface;
+        if(issPivotRef.current)issPivotRef.current.visible=!suppressOverlays;
+        earthOverlayWasActiveRef.current=suppressOverlays;
       }
       const damp = (rate: number) => 1 - Math.exp(-rate * delta);
       const smoothFov = (targetFov: number, rate = 4.5) => {
@@ -3838,7 +3973,7 @@ export default function App() {
         const orbitNear = cMode === 'ORBITAL' && selectedObj
           ? orbitalNearPlane(getPlanetCameraProfile(selectedObj.data.id).visualRadius)
           : 0.5;
-        if (Math.abs(camera.near - orbitNear) > 0.005) {
+        if (cMode!=='CINEMATIC'&&Math.abs(camera.near - orbitNear) > 0.005) {
           camera.near = orbitNear;
           camera.up.set(0, 1, 0);
           camera.updateProjectionMatrix();
@@ -3885,237 +4020,38 @@ export default function App() {
           freeCoordsRef.current.innerText = `${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
         }
       } else if (cMode === 'CINEMATIC' && !cutsceneRef.current.active) {
-        const paceMul = cinemaPaceRef.current === 'slow' ? 0.56 : cinemaPaceRef.current === 'dynamic' ? 1.52 : 1.0;
-        const shotDuration = cinemaPaceRef.current === 'slow' ? 14.0 : cinemaPaceRef.current === 'dynamic' ? 6.8 : 9.8;
-        if (!cinemaAutoPausedRef.current) {
-          cinematicTimerRef.current += delta;
+        const motionDt=document.hidden?0:Math.min(.40,Math.max(0,rawDelta));
+        const pending=cinemaPendingRef.current;
+        if(pending){
+          pending.remaining-=motionDt;
+          if(pending.remaining<=0){cinemaPendingRef.current=null;commitCinemaShot(pending.shot,pending.index);setCinemaCutFlash(false);}
         }
-        const style = cinematicStyleRef.current;
-        const shotProgress = Math.min(1, cinematicTimerRef.current / shotDuration);
-        if (cinemaProgressBarRef.current) {
-          cinemaProgressBarRef.current.style.width = style === 'AUTO' && !cinemaAutoPausedRef.current ? `${(shotProgress * 100).toFixed(1)}%` : '0%';
+        const shot=activeCinemaShotRef.current;
+        const duration=cinemaShotDuration(shot,cinemaPaceRef.current);
+        if(!cinemaAutoPausedRef.current&&!pending)cinematicTimerRef.current+=motionDt;
+        let progress=Math.min(1,cinematicTimerRef.current/duration);
+        if(progress>=1&&!pending&&!cinemaAutoPausedRef.current){
+          if(cinematicStyleRef.current==='AUTO')nextCinemaShot(1);
+          else {cinematicTimerRef.current=duration;setCinemaPaused(true);}
         }
-
-        let activeShot: Exclude<CinematicShotStyle, 'AUTO'> = style === 'AUTO' ? 'ORBIT_SWEEP' : style;
-        if (style === 'AUTO') {
-          if (!cinemaAutoPausedRef.current && cinematicTimerRef.current >= shotDuration) {
-            cinematicTimerRef.current = 0;
-            cinematicSubShotRef.current = (cinematicSubShotRef.current + 1) % 7;
-            tourIndexRef.current = (tourIndexRef.current + 1) % CELESTIAL_DATA.length;
-            const nextBody = CELESTIAL_DATA[tourIndexRef.current];
-            setSelectedBody(nextBody);
-            selectedBodyIdRef.current = nextBody.id;
-
-            // Intelligent shot director matches signature IMAX angles to each body's anatomy
-            const autoMap: Record<number, [Exclude<CinematicShotStyle, 'AUTO'>, string]> = {
-              0: ['ORBIT_SWEEP', 'DOLLY ORBITAL IMAX'],
-              1: ['ECLIPSE_REVEAL', 'ECLIPSE & HALO SOLAR'],
-              2: ['LOW_CRESCENT', 'CREPÚSCULO DO TERMINADOR'],
-              3: ['RING_GLIDE', 'VOO DE CREPÚSCULO & ANÉIS'],
-              4: ['HORIZON_FLYBY', 'RASANTE ATMOSFÉRICO'],
-              5: ['VERTIGO_PULL', 'EFEITO VERTIGO (DOLLY-ZOOM)'],
-              6: ['SOLAR_PANORAMA', 'PANORAMA SOLAR ÉPICO']
-            };
-            let picked = autoMap[cinematicSubShotRef.current];
-            if (nextBody.id === 'saturn' || nextBody.id === 'uranus') {
-              picked = ['RING_GLIDE', 'VOO DE CREPÚSCULO & ANÉIS'];
-            } else if (nextBody.id === 'earth' && cinematicSubShotRef.current % 2 === 0) {
-              picked = ['LOW_CRESCENT', 'CREPÚSCULO & LUZES DA TERRA'];
-            } else if (nextBody.id === 'sun') {
-              picked = ['SOLAR_PANORAMA', 'PANORAMA SOLAR ÉPICO'];
-            }
-            setCinematicShotLabel(picked[1]);
-            triggerCinemaTitleAndCut(true);
-            audioRef.current?.playWhoosh();
-          }
-          const sub = cinematicSubShotRef.current;
-          const activeId = selectedBodyIdRef.current;
-          if (activeId === 'sun') {
-            activeShot = 'SOLAR_PANORAMA';
-          } else if ((activeId === 'saturn' || activeId === 'uranus') && sub % 2 === 0) {
-            activeShot = 'RING_GLIDE';
-          } else if (activeId === 'earth' && sub % 2 === 0) {
-            activeShot = 'LOW_CRESCENT';
-          } else {
-            activeShot =
-              sub === 0 ? 'ORBIT_SWEEP'
-              : sub === 1 ? 'ECLIPSE_REVEAL'
-              : sub === 2 ? 'LOW_CRESCENT'
-              : sub === 3 ? 'RING_GLIDE'
-              : sub === 4 ? 'HORIZON_FLYBY'
-              : sub === 5 ? 'VERTIGO_PULL'
-              : 'SOLAR_PANORAMA';
-          }
+        if(cinemaProgressBarRef.current)cinemaProgressBarRef.current.style.width=`${(progress*100).toFixed(1)}%`;
+        const targetObj=planetsMapRef.current.get(shot.bodyId);
+        if(targetObj){
+          targetObj.mesh.getWorldPosition(_scratchB);
+          const sunObj=planetsMapRef.current.get('sun');
+          sunObj?.mesh.getWorldPosition(_scratchOrigin);
+          const moon=planetsMapRef.current.get('moon')?.mesh.getWorldPosition(new THREE.Vector3());
+          const earth=planetsMapRef.current.get('earth')?.mesh.getWorldPosition(new THREE.Vector3());
+          const axis=targetObj.tiltGroup?new THREE.Vector3(0,1,0).applyQuaternion(targetObj.tiltGroup.getWorldQuaternion(new THREE.Quaternion())):undefined;
+          const framing=cinemaAspectValue(cinemaAspectRef.current);
+          const pose=sampleCinemaPose(shot,progress,{center:_scratchB,sun:_scratchOrigin,moon,earth,ringNormal:axis,aspect:framing,reducedMotion:prefersReducedMotion});
+          // Match visible crop rather than stretching the scene. The physical
+          // projection remains the viewport aspect; shader supplies the mask.
+          camera.position.copy(pose.position);camera.up.copy(pose.up);camera.lookAt(pose.target);
+          camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(pose.fov/2))*Math.max(1,framing/camera.aspect)));
+          camera.near=pose.near;camera.updateProjectionMatrix();
+          controls.target.copy(pose.target);
         }
-
-        const t = (simTimeRef.current * 0.28 + cinematicTimerRef.current * 0.26) * paceMul;
-        let desiredRoll = 0;
-        // Subtle dual-harmonic handheld space-dolly breathing
-        const breathing = Math.sin(elapsedReal * 0.42) * 0.011 + Math.sin(elapsedReal * 0.97) * 0.004;
-        const bassFovPulse = musicActive ? Math.min(2.2, mBass * 1.4) : 0;
-        const shouldSnap = cinemaSnapNextFrameRef.current;
-        const moveAlpha = shouldSnap ? 1.0 : damp(2.6);
-
-        if (activeShot === 'SOLAR_PANORAMA') {
-          const targetFov = 41 + Math.sin(t * 0.25) * 3.5 + bassFovPulse;
-          if (shouldSnap) {
-            camera.fov = targetFov;
-            camera.updateProjectionMatrix();
-          } else {
-            smoothFov(targetFov);
-          }
-          desiredRoll = Math.sin(t * 0.18) * 0.055;
-          const pR = 620 + Math.sin(t * 0.22) * 145;
-          _scratchA.set(Math.cos(t * 0.30) * pR, 165 + Math.sin(t * 0.22) * 120, Math.sin(t * 0.30) * pR);
-          camera.position.lerp(_scratchA, shouldSnap ? 1.0 : damp(2.2));
-          // Rule-of-thirds slight lateral framing offset around the Sun
-          _scratchC.set(Math.sin(t * 0.18) * 36, Math.cos(t * 0.14) * 18, 0);
-          camera.lookAt(_scratchC);
-        } else if (selectedObj) {
-          selectedObj.mesh.getWorldPosition(_scratchB);
-          const profile = getPlanetCameraProfile(selectedObj.data.id);
-          const rad = profile.visualRadius;
-          const sweepBase = profile.cinematicSweepFactor * rad;
-          const len = Math.hypot(_scratchB.x, _scratchB.z) || 1;
-          const awayX = _scratchB.x / len;
-          const awayZ = _scratchB.z / len;
-          const sideX = -awayZ;
-          const sideZ = awayX;
-
-          if (activeShot === 'ECLIPSE_REVEAL') {
-            // Dramatic backlit solar eclipse silhouette sliding outward to unveil the sunlit crescent
-            const targetFov = 35 + bassFovPulse * 0.6;
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov);
-            }
-            desiredRoll = Math.sin(t * 0.28) * 0.065;
-            const revealSlide = Math.sin(shotProgress * Math.PI) * 1.55 - 0.38;
-            const backDist = Math.max(profile.outerExtent * 1.52, rad * 2.65);
-            _scratchA.set(
-              _scratchB.x + awayX * backDist + sideX * rad * revealSlide,
-              _scratchB.y + rad * (0.18 + Math.sin(t * 0.4) * 0.22),
-              _scratchB.z + awayZ * backDist + sideZ * rad * revealSlide
-            );
-            camera.position.lerp(_scratchA, moveAlpha);
-            // Frame planet slightly off-center toward the peeking Sun
-            _scratchC.copy(_scratchB).lerp(_scratchOrigin, 0.24);
-            camera.lookAt(_scratchC);
-          } else if (activeShot === 'LOW_CRESCENT') {
-            // Ultra-cinematic backlit terminator sweep highlighting Rayleigh atmosphere & Earth night lights
-            const targetFov = 37 + bassFovPulse * 0.7;
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov);
-            }
-            desiredRoll = Math.sin(t * 0.36) * 0.11;
-            const az = 112 + Math.sin(t * 0.34) * 32; // Grazing crescent angle
-            const elev = 0.18 + Math.sin(t * 0.46) * 0.12;
-            const off = computeSunlitCameraOffset(profile, _scratchB.x, _scratchB.y, _scratchB.z, 0.88, az, elev);
-            _scratchA.set(_scratchB.x + off.x, _scratchB.y + off.y, _scratchB.z + off.z);
-            camera.position.lerp(_scratchA, shouldSnap ? 1.0 : damp(2.5));
-            // Rule-of-thirds: look slightly across the dark limb toward the glowing horizon
-            _scratchC.set(
-              _scratchB.x + sideX * rad * 0.22 - awayX * rad * 0.12,
-              _scratchB.y + rad * 0.08,
-              _scratchB.z + sideZ * rad * 0.22 - awayZ * rad * 0.12
-            );
-            camera.lookAt(_scratchC);
-          } else if (activeShot === 'VERTIGO_PULL') {
-            // True Hitchcock/IMAX dolly-zoom: lock apparent planet height while warping background perspective
-            const wave = 0.5 + 0.5 * Math.sin(t * 0.56);
-            const targetFov = THREE.MathUtils.lerp(58, 22, wave);
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov, 4.0);
-            }
-            const halfExtent = Math.max(rad * 1.15, profile.outerExtent * 0.86);
-            const vertigoDist = Math.max(
-              profile.outerExtent * 1.32,
-              halfExtent / Math.tan(THREE.MathUtils.degToRad(Math.max(14, targetFov) * 0.5)) * 1.55
-            );
-            const az = profile.focusAzimuthDeg + Math.sin(t * 0.24) * 20;
-            const off = computeSunlitCameraOffset(
-              profile,
-              _scratchB.x,
-              _scratchB.y,
-              _scratchB.z,
-              vertigoDist / profile.focusDistance,
-              az,
-              profile.focusElevationRatio * 0.88
-            );
-            _scratchA.set(_scratchB.x + off.x, _scratchB.y + off.y, _scratchB.z + off.z);
-            camera.position.lerp(_scratchA, moveAlpha);
-            camera.lookAt(_scratchB);
-          } else if (activeShot === 'HORIZON_FLYBY') {
-            const targetFov = 38 + bassFovPulse * 0.8;
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov);
-            }
-            desiredRoll = Math.sin(t * 0.48) * 0.135;
-            const sweepAngle = t * 0.62;
-            const dist = Math.max(profile.outerExtent * 1.32, rad * profile.lowOrbitFactor * 1.32);
-            _scratchA.set(
-              _scratchB.x + Math.cos(sweepAngle) * dist,
-              _scratchB.y + Math.sin(sweepAngle * 0.7) * rad * 0.48 + (selectedObj.data.id === 'saturn' ? rad * 0.48 : 0),
-              _scratchB.z + Math.sin(sweepAngle) * dist
-            );
-            camera.position.lerp(_scratchA, shouldSnap ? 1.0 : damp(3.0));
-            _scratchC.copy(_scratchB).lerp(_scratchOrigin, 0.10);
-            camera.lookAt(_scratchC);
-          } else if (activeShot === 'RING_GLIDE') {
-            // Golden-hour terminator sweep showing backlit rings & atmospheric limb glow
-            const targetFov = 39 + bassFovPulse * 0.6;
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov);
-            }
-            desiredRoll = Math.cos(t * 0.34) * 0.085;
-            const az = profile.focusAzimuthDeg + Math.sin(t * 0.42) * 46;
-            const elev = profile.focusElevationRatio + Math.sin(t * 0.56) * 0.15;
-            const off = computeSunlitCameraOffset(profile, _scratchB.x, _scratchB.y, _scratchB.z, 1.02, az, elev);
-            _scratchA.set(_scratchB.x + off.x, _scratchB.y + off.y, _scratchB.z + off.z);
-            camera.position.lerp(_scratchA, shouldSnap ? 1.0 : damp(2.7));
-            camera.lookAt(_scratchB);
-          } else {
-            const targetFov = profile.fov + bassFovPulse * 0.5;
-            if (shouldSnap) {
-              camera.fov = targetFov;
-              camera.updateProjectionMatrix();
-            } else {
-              smoothFov(targetFov);
-            }
-            const sweepAngle = t * 0.38;
-            const dist = sweepBase + Math.sin(t * 0.48) * rad * 0.58;
-            _scratchA.set(
-              _scratchB.x + Math.cos(sweepAngle) * dist,
-              _scratchB.y + dist * profile.focusElevationRatio * (0.85 + 0.38 * Math.cos(sweepAngle * 0.45)),
-              _scratchB.z + Math.sin(sweepAngle) * dist
-            );
-            camera.position.lerp(_scratchA, moveAlpha);
-            // Subtle rule-of-thirds lead toward sunlit hemisphere
-            _scratchC.set(
-              _scratchB.x - awayX * rad * 0.14 + sideX * rad * Math.sin(t * 0.22) * 0.16,
-              _scratchB.y,
-              _scratchB.z - awayZ * rad * 0.14 + sideZ * rad * Math.sin(t * 0.22) * 0.16
-            );
-            camera.lookAt(_scratchC);
-          }
-        }
-        cinemaSnapNextFrameRef.current = false;
-        cameraRollRef.current = THREE.MathUtils.damp(cameraRollRef.current, desiredRoll + breathing, 2.8, delta);
-        camera.up.set(Math.sin(cameraRollRef.current), Math.cos(cameraRollRef.current), 0);
       } else if (cMode === 'CHASE' && selectedObj) {
         // Wingman orbital pursuit camera: rides sunlit 3/4 escort angle with dynamic bank & FOV breathing
         const profile = getPlanetCameraProfile(selectedObj.data.id);
@@ -4777,6 +4713,11 @@ export default function App() {
         });
       }
 
+      // Cinema-only close-body geometry, detail maps and ring particle budget.
+      const heroTarget=cinemaActive?planetsMapRef.current.get(activeCinemaShotRef.current.bodyId):undefined;
+      const heroDistance=heroTarget?heroTarget.mesh.getWorldPosition(_scratchD).distanceTo(camera.position):undefined;
+      cinemaHero.update(heroTarget?.data.id??null,cinemaActive,isSoftwareGl?.35:cinemaQualityRef.current==='FIDELITY'?1:cinemaQualityRef.current==='STUDIO'?.85:.65,heroDistance,elapsedReal);
+
       // Update Julian Date telemetry text without React re-render
       if (julianDateRef.current && elapsedReal - lastTelemetryAt >= 0.2) {
         lastTelemetryAt = elapsedReal;
@@ -4789,7 +4730,7 @@ export default function App() {
         !prefersReducedMotion &&
         !isPhotoModeRef.current &&
         mBeat > 0.62 &&
-        (cMode === 'ORBITAL' || cMode === 'CINEMATIC');
+        cMode === 'ORBITAL';
 
       if (applyBeatKick) {
         _scratchC.copy(camera.position);
@@ -4820,6 +4761,7 @@ export default function App() {
       window.removeEventListener('pointerup', handleSurfacePointerUp);
       window.removeEventListener('pointercancel', handleSurfacePointerUp);
       canvas.removeEventListener('wheel', handleSurfaceWheel);
+      cinemaHero.dispose();
       realSurface.dispose();
       deepSpaceEnv.dispose();
       spacecraftPack.dispose();
@@ -4864,12 +4806,12 @@ export default function App() {
       {/* Anamorphic Widescreen Bars 2.39:1 */}
       <div
         className={`cinema-bar cinema-bar-top ${
-          isAnamorphic || cameraMode === 'CINEMATIC' ? 'h-[9vh]' : 'h-0'
+          isAnamorphic && cameraMode!=='CINEMATIC' ? 'h-[9vh]' : 'h-0'
         }`}
       />
       <div
         className={`cinema-bar cinema-bar-bottom ${
-          isAnamorphic || cameraMode === 'CINEMATIC' ? 'h-[9vh]' : 'h-0'
+          isAnamorphic && cameraMode!=='CINEMATIC' ? 'h-[9vh]' : 'h-0'
         }`}
       />
 
@@ -4949,199 +4891,26 @@ export default function App() {
       {/* Cinematic Cut Fade Curtain */}
       <div
         className={`fixed inset-0 z-[35] bg-black pointer-events-none transition-opacity duration-300 ${
-          cinemaCutFlash ? 'opacity-75' : 'opacity-0'
+          cinemaCutFlash && cameraMode==='CINEMATIC' ? 'opacity-100' : 'opacity-0'
         }`}
       />
 
-      {/* Cinematic IMAX Title Card (appears briefly on planet/shot transitions, then gracefully fades out) */}
-      {cameraMode === 'CINEMATIC' && !cutsceneActive && (
-        <div
-          key={cinemaTitleKey}
-          className={`fixed top-[12vh] left-1/2 -translate-x-1/2 z-40 pointer-events-none text-center transition-all duration-700 ${
-            cinemaTitleVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2'
-          }`}
-        >
-          <div className="text-[10px] tracking-[0.26em] text-slate-300/85 tabular-nums drop-shadow-[0_1px_8px_rgba(0,0,0,0.95)]">
-            {String(Math.max(1, CELESTIAL_DATA.findIndex(b => b.id === selectedBody.id) + 1)).padStart(2, '0')} / {String(CELESTIAL_DATA.length).padStart(2, '0')} · {cinematicShotLabel}
-          </div>
-          <div className="font-orbitron text-2xl sm:text-4xl font-semibold tracking-[0.2em] text-white mt-1.5 drop-shadow-[0_2px_20px_rgba(0,0,0,0.95)]">
-            {selectedBody.name}
-          </div>
-          <div className="w-16 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent mx-auto mt-2.5" />
-          <div className="text-[10.5px] tracking-wide text-slate-200/85 mt-2 drop-shadow-[0_1px_8px_rgba(0,0,0,0.95)]">
-            {selectedBody.category} · {selectedBody.periodStr} · {selectedBody.temp}
-          </div>
-          <div className="text-[10px] text-slate-300/75 max-w-md mx-auto mt-1 drop-shadow-[0_1px_8px_rgba(0,0,0,0.95)]">
-            {selectedBody.curiosity}
-          </div>
-        </div>
-      )}
-
-      {/* Cinematic Mode Director Bar (calm obsidian bar inside bottom letterbox region) */}
-      {cameraMode === 'CINEMATIC' && !cutsceneActive && (
-        <div
-          id="cinematic-director-bar"
-          className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] overflow-hidden bg-[#0a0f18]/94 border border-white/10 rounded-2xl shadow-[0_14px_38px_rgba(0,0,0,0.68)] transition-all duration-500 ${
-            !uiVisible || isIdleHidden ? 'opacity-0 invisible pointer-events-none translate-y-2' : 'opacity-100 visible translate-y-0'
-          }`}
-        >
-          <div className="h-[2px] w-full bg-white/8">
-            <div
-              ref={cinemaProgressBarRef}
-              className="h-full bg-white/80 transition-[width] duration-75"
-              style={{ width: '0%' }}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2 px-3.5 py-2">
-            <div className="flex items-center gap-2 pr-3 border-r border-white/10">
-              <PlanetIcon id={selectedBody.id} size={22} className="shrink-0" />
-              <div className="flex flex-col leading-tight">
-                <span className="text-[9px] text-slate-400">
-                  Cinema 2.39:1
-                </span>
-                <span className="text-[10.5px] text-white font-medium whitespace-nowrap">
-                  {selectedBody.name}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  ['AUTO', 'Auto', 'Diretor automático'],
-                  ['ORBIT_SWEEP', 'Dolly', 'Dolly orbital IMAX'],
-                  ['LOW_CRESCENT', 'Crepúsculo', 'Crepúsculo do terminador'],
-                  ['HORIZON_FLYBY', 'Rasante', 'Rasante atmosférico'],
-                  ['RING_GLIDE', 'Anéis', 'Voo de crepúsculo e anéis'],
-                  ['ECLIPSE_REVEAL', 'Eclipse', 'Eclipse e halo solar'],
-                  ['VERTIGO_PULL', 'Vertigo', 'Efeito Vertigo (dolly-zoom)'],
-                  ['SOLAR_PANORAMA', 'Panorama', 'Panorama solar']
-                ] as const
-              ).map(([st, label, desc]) => (
-                <button
-                  key={st}
-                  onClick={() => {
-                    setCinematicShotStyle(st);
-                    setCinematicShotLabel(desc);
-                    cinematicTimerRef.current = 0;
-                    triggerCinemaTitleAndCut(false);
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className={`px-2 py-1 rounded-lg text-[9.5px] cursor-pointer transition-colors whitespace-nowrap ${
-                    cinematicShotStyle === st
-                      ? 'bg-white text-[#0a0f18] font-medium'
-                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {/* Cinema Color Grade Looks */}
-            <div className="flex items-center gap-1 pl-2 border-l border-white/10">
-              {(
-                [
-                  ['IMAX', 'IMAX'],
-                  ['GOLDEN', 'Ouro'],
-                  ['SCIFI', 'Frio'],
-                  ['NOIR', 'Noir']
-                ] as const
-              ).map(([g, gLabel]) => (
-                <button
-                  key={g}
-                  onClick={() => {
-                    setCinemaGrade(g);
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className={`px-2 py-1 rounded-lg text-[9px] cursor-pointer transition-colors whitespace-nowrap ${
-                    cinemaGrade === g
-                      ? 'bg-white/18 text-white font-medium'
-                      : 'text-slate-400 hover:bg-white/8 hover:text-white'
-                  }`}
-                  title="Graduação de cor cinematográfica"
-                >
-                  {gLabel}
-                </button>
-              ))}
-            </div>
-
-            {/* Director Pace & Pause */}
-            <div className="flex items-center gap-1 pl-2 border-l border-white/10">
-              {(
-                [
-                  ['slow', 'Lento'],
-                  ['normal', 'Normal'],
-                  ['dynamic', 'Rápido']
-                ] as const
-              ).map(([pKey, pLabel]) => (
-                <button
-                  key={pKey}
-                  onClick={() => {
-                    setCinemaPace(pKey);
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className={`px-2 py-1 rounded-lg text-[9px] cursor-pointer transition-colors whitespace-nowrap ${
-                    cinemaPace === pKey
-                      ? 'bg-white/18 text-white font-medium'
-                      : 'text-slate-400 hover:bg-white/8 hover:text-white'
-                  }`}
-                >
-                  {pLabel}
-                </button>
-              ))}
-              <button
-                onClick={() => {
-                  setCinemaAutoPaused(v => !v);
-                  audioRef.current?.playHoloClick();
-                }}
-                className="px-2 py-1 rounded-lg text-[9.5px] cursor-pointer bg-white/[0.06] text-slate-200 hover:bg-white/14 transition-colors"
-                title={cinemaAutoPaused ? 'Retomar corte automático' : 'Fixar tomada atual'}
-              >
-                {cinemaAutoPaused ? 'Retomar' : 'Pausar'}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1 pl-2 border-l border-white/10">
-              <button
-                onClick={() => {
-                  tourIndexRef.current = (tourIndexRef.current - 1 + CELESTIAL_DATA.length) % CELESTIAL_DATA.length;
-                  const prevBody = CELESTIAL_DATA[tourIndexRef.current];
-                  cinematicTimerRef.current = 0;
-                  handleSelectPlanet(prevBody.id, false);
-                  triggerCinemaTitleAndCut(true);
-                  audioRef.current?.playWhoosh();
-                }}
-                className="px-2 py-1 rounded-lg text-[10px] bg-white/[0.06] text-slate-200 hover:bg-white/14 transition-colors cursor-pointer"
-                title="Astro anterior"
-                aria-label="Astro anterior"
-              >
-                ‹
-              </button>
-              <button
-                onClick={() => {
-                  tourIndexRef.current = (tourIndexRef.current + 1) % CELESTIAL_DATA.length;
-                  const nextBody = CELESTIAL_DATA[tourIndexRef.current];
-                  cinematicTimerRef.current = 0;
-                  handleSelectPlanet(nextBody.id, false);
-                  triggerCinemaTitleAndCut(true);
-                  audioRef.current?.playWhoosh();
-                }}
-                className="px-2.5 py-1 rounded-lg text-[9.5px] bg-white/[0.08] text-white hover:bg-white/18 transition-colors cursor-pointer font-medium whitespace-nowrap"
-                title="Próximo astro"
-              >
-                Próximo ›
-              </button>
-            </div>
-
-            <button
-              onClick={() => handleChangeCameraMode('ORBITAL')}
-              className="px-2.5 py-1 rounded-lg text-[9.5px] bg-white/10 text-slate-100 hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Sair
-            </button>
-          </div>
-        </div>
+      {cameraMode==='CINEMATIC'&&!cutsceneActive&&(
+        <CinematicStudio
+          bodyId={selectedBody.id} bodyName={selectedBody.name} title={cinemaShot.title} subtitle={cinemaShot.subtitle}
+          titleVisible={cinemaTitleVisible} titleKey={cinemaTitleKey} shotIndex={cinemaIndex+1} shotCount={CINEMA_SHOTS.length}
+          style={cinematicShotStyle} grade={cinemaGrade} pace={cinemaPace} paused={cinemaAutoPaused}
+          visible={uiVisible&&!isIdleHidden} progressRef={cinemaProgressBarRef} onStyle={setCinemaStyle}
+          onGrade={g=>{cinemaGradeRef.current=g;setCinemaGrade(g);}} onPace={pace=>{
+            const old=cinemaShotDuration(activeCinemaShotRef.current,cinemaPaceRef.current);
+            const next=cinemaShotDuration(activeCinemaShotRef.current,pace);cinematicTimerRef.current*=next/old;
+            cinemaPaceRef.current=pace;setCinemaPace(pace);
+          }}
+          onPause={()=>setCinemaPaused(!cinemaAutoPausedRef.current)} onNext={nextCinemaShot} onExit={exitCinema}
+          quality={cinemaQuality} onQuality={q=>{cinemaQualityRef.current=q;setCinemaQuality(q);}} aspect={cinemaAspect}
+          aspectOptions={['2.39:1','16:9','1:1','9:16']} onAspect={a=>{cinemaAspectRef.current=a;setCinemaAspect(a);}} clean={cinemaClean} onToggleClean={()=>setCinemaClean(v=>!v)}
+          telemetryRef={cinemaTelemetryRef} onCapture={handleCinemaCapture} captureBusy={cinemaCaptureBusy} captureStatus={cinemaCaptureStatus}
+        />
       )}
 
       {/* Photo Mode Studio Overlay */}
@@ -5433,7 +5202,7 @@ export default function App() {
 
             <button
               onClick={() =>
-                handleChangeCameraMode(cameraMode === 'CINEMATIC' ? 'ORBITAL' : 'CINEMATIC')
+                cameraMode === 'CINEMATIC' ? exitCinema() : handleChangeCameraMode('CINEMATIC')
               }
               id="btn-cinematic-mode"
               className={`px-2 py-1 text-[10px] rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
@@ -5750,7 +5519,7 @@ export default function App() {
                     <button
                       id="cam-cinematic-left"
                       onClick={() =>
-                        handleChangeCameraMode(cameraMode === 'CINEMATIC' ? 'ORBITAL' : 'CINEMATIC')
+                        cameraMode === 'CINEMATIC' ? exitCinema() : handleChangeCameraMode('CINEMATIC')
                       }
                       className={`py-1.5 text-[9.5px] rounded-lg transition-colors cursor-pointer ${
                         cameraMode === 'CINEMATIC'

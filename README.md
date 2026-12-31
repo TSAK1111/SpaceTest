@@ -250,3 +250,28 @@ destinos de exploração.
 O ambiente terrestre tem limites de detalhe por qualidade e hardware; os
 outros mundos, o observatório orbital e a sequência de cataclismo foram
 preservados.
+
+## Estúdio cinematográfico
+
+O modo Cinema possui direção automática de 17 tomadas, seleção manual e
+transições controladas, com enquadramentos monumentais do horizonte planetário,
+terminador, anéis, Terra–Lua e superfície solar. A escala visual é de fotografia
+cinematográfica: os astros continuam seguindo a escala ilustrativa do simulador,
+sem pretensão de distâncias astronômicas reais na tela.
+
+- **Adaptativo:** perfil cinematográfico com ajuste dinâmico.
+- **Estúdio:** orçamento de renderização superior, supersampling e bloom com
+  buffers maiores; selecionado por padrão.
+- **Fidelidade:** máxima resolução dentro dos limites do dispositivo, capaz de
+  exigir mais da GPU em troca de menor fluidez. Dispositivos móveis, renderização
+  por software e memória limitada mantêm limites de segurança.
+
+O cinema melhora o detalhe próximo de planetas e anéis, remove trajetórias
+artificiais que prejudicam a composição e usa gradação cinematográfica,
+difração luminosa seletiva e microcontraste. As preferências de qualidade da
+exploração são preservadas ao retornar ao observatório.
+
+O painel mostra a resolução física e FPS medidos, não um FPS garantido.
+Há quatro proporções de enquadramento e captura PNG **renderizada de verdade**,
+solicitada em 1080p, 1440p ou 2160p, limitada pela capacidade do dispositivo.
+O enquadramento e os render targets do modo ao vivo são restaurados após a captura.
