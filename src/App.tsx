@@ -59,6 +59,8 @@ import {
   FILTER_PRESETS
 } from './shaders/cinematicShaders';
 import { ExplorationHUD } from './components/ExplorationHUD';
+import { PhenomenaNavigator, PHENOMENON_NAMES } from './components/PhenomenaNavigator';
+import type { PhenomenonKind } from './scene/environmentPhenomena';
 import { qualityPixelRatio, nextAdaptiveScale, readRenderPreferences, saveRenderPreferences, QUALITY_POSTFX, type GraphicsQuality } from './utils/renderQuality';
 import { TextureGen, loadRealPlanetTexture } from './textures/proceduralTextures';
 import { PlanetIcon } from './components/PlanetIcon';
@@ -66,6 +68,9 @@ import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
 import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, getJumpImpulse, stepSurfaceWalker } from './scene/surfaceTraversal';
+import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
+import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
+import { CosmicEventHUD } from './components/CosmicEventHUD';
 import { orbitalFocusBlend, orbitalNearPlane, orbitalFocusTolerance } from './scene/orbitalFocus';
 import {
   LightingStudioPanel,
@@ -91,6 +96,19 @@ type PhotoAspectRatio = '16:9' | '2.39:1' | '1:1' | '9:16';
 type LeftTab = 'SYSTEM' | 'LIGHTING' | 'FILTERS';
 type PlanetPOV = 'DEFAULT' | 'LOW_ORBIT' | 'SURFACE_SKY' | 'LOOK_AT_SUN';
 type PovTransitionSpeed = 'fast' | 'smooth' | 'cinematic';
+
+type CataclysmObjectState = { object: THREE.Object3D; position: THREE.Vector3; scale: THREE.Vector3; quaternion: THREE.Quaternion; visible: boolean; worldDistance: number };
+type CataclysmSnapshot = {
+  objects: Map<THREE.Object3D, CataclysmObjectState>;
+  bodies: Map<string, CataclysmObjectState>;
+  cameraPosition: THREE.Vector3; cameraQuaternion: THREE.Quaternion; cameraUp: THREE.Vector3;
+  cameraFov: number; cameraNear: number; cameraFar: number;
+  controlsTarget: THREE.Vector3; controlsEnabled: boolean; controlsPan: boolean;
+  cameraOffset: THREE.Vector3; cameraMode: CameraMode; wasAnamorphic: boolean; wasPhoto: boolean;
+  cameraTransition: boolean; transitionOffset: THREE.Vector3;
+  sunTint?: THREE.Vector3; sunFlare?: number; sunTurbulence?: number; sunLight?: number;
+  bloom?: number; grading: Record<string, number | THREE.Vector3>;
+};
 
 const PLANET_POV_ORDER: PlanetPOV[] = ['DEFAULT', 'LOW_ORBIT', 'SURFACE_SKY', 'LOOK_AT_SUN'];
 
@@ -251,6 +269,8 @@ export default function App() {
   const [showBelts, setShowBelts] = useState<boolean>(true);
   const [showNebula, setShowNebula] = useState<boolean>(true);
   const [showStars, setShowStars] = useState<boolean>(true);
+  const [showPhenomena, setShowPhenomena] = useState(true);
+  const [selectedPhenomenon, setSelectedPhenomenon] = useState<PhenomenonKind | null>(null);
 
   // Image Adjustment & Advanced Graphics Options
   const [initialRenderPrefs] = useState(readRenderPreferences);
@@ -281,6 +301,8 @@ export default function App() {
   const [cutsceneActive, setCutsceneActive] = useState<boolean>(false);
   const [cutsceneText, setCutsceneText] = useState<string>('');
   const [cutsceneFinished, setCutsceneFinished] = useState<boolean>(false);
+  const [cutscenePhase, setCutscenePhase] = useState(0);
+  const [cutsceneProgress, setCutsceneProgress] = useState(0);
 
   // Earth Immensity & Scale Perspectives
   const [earthPerspective, setEarthPerspective] = useState<'DEFAULT' | 'STRATOSPHERE' | 'EARTHRISE' | 'PALE_BLUE_DOT'>('DEFAULT');
@@ -348,8 +370,8 @@ export default function App() {
   const spacecraftPackRef = useRef<SpacecraftPackHandle | null>(null);
 
   // Supernova & Black Hole Singularity specific meshes
-  const shockwavesRef = useRef<THREE.Mesh[]>([]);
-  const roseDustRef = useRef<THREE.Points | null>(null);
+  const cosmicFxRef = useRef<ReturnType<typeof createCosmicExplosionFX> | null>(null);
+  const cutsceneSnapshotRef = useRef<CataclysmSnapshot | null>(null);
   const rogueColliderRef = useRef<THREE.Mesh | null>(null);
   const blackHoleGroupRef = useRef<THREE.Group | null>(null);
   const accretionMatRef = useRef<THREE.ShaderMaterial | null>(null);
@@ -417,10 +439,9 @@ export default function App() {
   // Cutscene Runtime State
   const cutsceneRef = useRef({
     active: false,
-    stage: 0,
-    timer: 0,
-    planetIndex: CELESTIAL_DATA.length - 1,
-    shake: 0.0
+    elapsed: 0,
+    lastPhase: -1,
+    lastProgressUpdate: -1
   });
 
   // Initialize Audio Engine once
@@ -707,9 +728,11 @@ export default function App() {
 
   // Select body
   const handleSelectPlanet = (id: string, animate = true) => {
+    if (cutsceneRef.current.active) return;
     let data = CELESTIAL_DATA.find(x => x.id === id);
     if (!data && id === 'moon') data = MOON_DATA;
     if (!data) return;
+    setSelectedPhenomenon(null);
     setSelectedBody(data);
     selectedBodyIdRef.current = id;
     setPlanetPOV('DEFAULT');
@@ -982,6 +1005,8 @@ export default function App() {
 
   // Change camera mode
   const handleChangeCameraMode = (mode: CameraMode) => {
+    if (mode !== 'FREE' && mode !== 'CUTSCENE') setSelectedPhenomenon(null);
+    if (cutsceneRef.current.active && mode !== 'CUTSCENE') return;
     if (mode !== 'SURFACE' && document.pointerLockElement === canvasRef.current) document.exitPointerLock?.();
     surfaceJumpQueuedRef.current = false;
     surfaceCrouchRef.current = false;
@@ -1089,6 +1114,35 @@ export default function App() {
       camTransitionOffsetRef.current.copy(getTopOrSideOffset(mode, selectedBodyIdRef.current));
       camTransitionActiveRef.current = true;
     }
+  };
+
+  // Aim the existing free camera at a real scene landmark (not a fake
+  // overlay or teleported observer). A short control target avoids OrbitControls
+  // clamping a multi-thousand-unit distant target and moving the camera.
+  const handleLocatePhenomenon = (kind: PhenomenonKind) => {
+    if (cutsceneRef.current.active) return;
+    const environment = deepSpaceEnvRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const spec = environment?.phenomenaCatalog.find(item => item.kind === kind);
+    if (!environment || !camera || !controls || !spec) return;
+    if (!showStars) { setShowStars(true); environment.setStarsVisible(true); }
+    if (!showPhenomena) { setShowPhenomena(true); environment.setPhenomenaVisible(true); }
+    handleChangeCameraMode('FREE');
+    const direction = new THREE.Vector3(...spec.direction).normalize().multiplyScalar(spec.distance).sub(camera.position).normalize();
+    camera.up.set(0, 1, 0);
+    freeFlyRef.current.velocity.set(0, 0, 0);
+    freeFlyRef.current.keys = {};
+    freeFlyRef.current.position.copy(camera.position);
+    freeFlyRef.current.yaw = Math.atan2(-direction.x, -direction.z);
+    freeFlyRef.current.pitch = Math.asin(THREE.MathUtils.clamp(direction.y, -0.98, 0.98));
+    camera.fov = 48;
+    camera.updateProjectionMatrix();
+    controls.target.copy(camera.position).addScaledVector(direction, 120);
+    camera.lookAt(controls.target);
+    controls.update();
+    setSelectedPhenomenon(kind);
+    setLeftPanelOpen(false);
   };
 
   // Toggle Photo Mode Studio
@@ -1426,144 +1480,180 @@ export default function App() {
     audioRef.current?.playHoloClick();
   };
 
-  // Start Supernova Cutscene
+  // Capture the real scene and display settings exactly once, so abort, replay
+  // and automatic completion never lose the user's camera/visibility choices.
+  const captureCataclysm = (): CataclysmSnapshot | null => {
+    const camera = cameraRef.current, controls = controlsRef.current;
+    if (!camera || !controls) return null;
+    const objects = new Map<THREE.Object3D, CataclysmObjectState>();
+    const bodies = new Map<string, CataclysmObjectState>();
+    const worldPosition = new THREE.Vector3();
+    const saveObject = (object?: THREE.Object3D | null) => {
+      if (!object) return undefined;
+      const existing = objects.get(object);
+      if (existing) return existing;
+      object.getWorldPosition(worldPosition);
+      const state: CataclysmObjectState = {
+        object, position: object.position.clone(), scale: object.scale.clone(), quaternion: object.quaternion.clone(),
+        visible: object.visible || hiddenSurfaceMeshesRef.current.includes(object), worldDistance: worldPosition.length()
+      };
+      objects.set(object, state);
+      return state;
+    };
+    planetsMapRef.current.forEach((body, id) => {
+      const snapshot = saveObject(body.mesh);
+      if (snapshot) bodies.set(id, snapshot);
+    });
+    orbitLinesMapRef.current.forEach(saveObject);
+    orbitBeamsMapRef.current.forEach(saveObject);
+    [asteroidBeltRef.current, asteroidRocksRef.current, kuiperBeltRef.current, coronaMeshRef.current,
+      outerCoronaMeshRef.current, sunProminencesRef.current, sunHaloSpriteRef.current, axisGuideRef.current?.group].forEach(saveObject);
+    const pack = spacecraftPackRef.current;
+    if (pack) [pack.jwstPivot, pack.voyagerPivot, pack.cassiniPivot, pack.jupiterMoonsPivot, pack.saturnTitanPivot].forEach(saveObject);
+    const grading: CataclysmSnapshot['grading'] = {};
+    const uniforms = gradingPassRef.current?.uniforms;
+    if (uniforms) ['uCinematicBars','uFlashIntensity','uFlashColor','uChroma','uExposure','uGlowBoost','uSaturation','uContrast','uVignette'].forEach(key => {
+      const value = uniforms[key]?.value;
+      if (typeof value === 'number') grading[key] = value;
+      else if (value instanceof THREE.Vector3) grading[key] = value.clone();
+    });
+    return { objects, bodies, cameraPosition:camera.position.clone(), cameraQuaternion:camera.quaternion.clone(),
+      cameraUp:camera.up.clone(), cameraFov:camera.fov, cameraNear:camera.near, cameraFar:camera.far,
+      controlsTarget:controls.target.clone(), controlsEnabled:controls.enabled, controlsPan:controls.enablePan,
+      cameraOffset:cameraOffsetRef.current.clone(), cameraMode:cameraModeRef.current, wasAnamorphic:isAnamorphic,
+      wasPhoto:isPhotoModeRef.current, cameraTransition:camTransitionActiveRef.current,
+      transitionOffset:camTransitionOffsetRef.current.clone(), sunTint:sunUniformsRef.current?.sunTint.value.clone(),
+      sunFlare:sunUniformsRef.current?.uFlareActivity.value, sunTurbulence:sunUniformsRef.current?.uTurbulenceSpeed.value,
+      sunLight:sunLightRef.current?.intensity, bloom:bloomPassRef.current?.strength, grading };
+  };
+
+  const restoreCataclysmObjects = (snap:CataclysmSnapshot) => {
+    snap.objects.forEach(state => {
+      state.object.position.copy(state.position);
+      state.object.scale.copy(state.scale);
+      state.object.quaternion.copy(state.quaternion);
+      state.object.visible = state.visible;
+    });
+    if (sunUniformsRef.current) {
+      if (snap.sunTint) sunUniformsRef.current.sunTint.value.copy(snap.sunTint);
+      if (snap.sunFlare !== undefined) sunUniformsRef.current.uFlareActivity.value = snap.sunFlare;
+      if (snap.sunTurbulence !== undefined) sunUniformsRef.current.uTurbulenceSpeed.value = snap.sunTurbulence;
+    }
+    if (sunLightRef.current && snap.sunLight !== undefined) sunLightRef.current.intensity = snap.sunLight;
+    if (bloomPassRef.current && snap.bloom !== undefined) bloomPassRef.current.strength = snap.bloom;
+    const uniforms = gradingPassRef.current?.uniforms;
+    if (uniforms) Object.entries(snap.grading).forEach(([key,value]) => {
+      if (!uniforms[key]) return;
+      if (typeof value === 'number') uniforms[key].value = value;
+      else uniforms[key].value.copy(value);
+    });
+  };
+
+  const resetCataclysmRuntime = (elapsed = 0) => {
+    const cs = cutsceneRef.current;
+    audioRef.current?.stopCataclysmAudio();
+    cs.elapsed = elapsed;
+    cs.lastPhase = -1;
+    cs.lastProgressUpdate = -1;
+    lastChimeIdxRef.current = 0;
+    cosmicFxRef.current?.reset();
+    if (rogueColliderRef.current) rogueColliderRef.current.visible = false;
+    if (blackHoleGroupRef.current) blackHoleGroupRef.current.visible = false;
+    if (accretionMatRef.current) accretionMatRef.current.uniforms.uIntensity.value = 0;
+    const frame = cataclysmFrameAt(elapsed);
+    setCutscenePhase(frame.index);
+    setCutsceneProgress(frame.overallProgress);
+    setCutsceneText(CATACLYSM_PHASES[frame.index].detail);
+    setCutsceneFinished(false);
+  };
+
+  const seekCataclysmCamera = (elapsed:number) => {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    const pose = {x:0,y:0,z:0,fov:48};
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    cataclysmCameraPose(cataclysmFrameAt(elapsed),reducedMotion,pose);
+    camera.position.set(pose.x,pose.y,pose.z);
+    camera.up.set(0,1,0);
+    camera.fov = pose.fov;
+    camera.near = 0.5;
+    camera.lookAt(0,0,0);
+    camera.updateProjectionMatrix();
+  };
+
+  // Start cinematic cataclysm
   const startSupernovaCutscene = () => {
     if (cutsceneRef.current.active) return;
+    const snap = captureCataclysm();
+    if (!snap) return;
+    cutsceneSnapshotRef.current = snap;
+    resetCataclysmRuntime();
     cutsceneRef.current.active = true;
-    cutsceneRef.current.stage = 0;
-    cutsceneRef.current.timer = 0;
-    cutsceneRef.current.planetIndex = CELESTIAL_DATA.length - 1;
-
     setCutsceneActive(true);
-    setCutsceneFinished(false);
-    setIsAnamorphic(true);
-    setCutsceneText('SEQUÊNCIA INICIADA: INSPEÇÃO DE CORPOS CELESTES');
-    if (gradingPassRef.current) {
-      gradingPassRef.current.uniforms.uCinematicBars.value = 1.0;
-    }
-
+    setIsPhotoMode(false);
+    isPhotoModeRef.current = false;
+    setIsMusicModalOpen(false);
+    freeFlyRef.current.keys = {};
     handleChangeCameraMode('CUTSCENE');
-    audioRef.current?.playWarningPulse();
+    if (controlsRef.current) controlsRef.current.enabled = false;
+    seekCataclysmCamera(0);
+    setIsAnamorphic(true);
+    if (gradingPassRef.current) gradingPassRef.current.uniforms.uCinematicBars.value = 1;
   };
 
-  // Jump straight to rogue collider collision
+  const replayCataclysm = () => {
+    if (!cutsceneRef.current.active || !cutsceneSnapshotRef.current) return;
+    restoreCataclysmObjects(cutsceneSnapshotRef.current);
+    resetCataclysmRuntime();
+    seekCataclysmCamera(0);
+  };
+
+  // Skip is legal only before impact; seek deterministically instead of replaying audio.
   const jumpToImpact = () => {
-    if (!cutsceneRef.current.active) return;
-    cutsceneRef.current.stage = 1;
-    cutsceneRef.current.timer = 0;
-    if (rogueColliderRef.current) {
-      rogueColliderRef.current.visible = true;
-      rogueColliderRef.current.position.set(1600, 500, -1100);
-    }
-    setCutsceneText('ALERTA: OBJETO HIPERDENSO EM ROTA DE IMPACTO!');
-    audioRef.current?.playSupernovaRiser(4.5);
+    if (!cutsceneRef.current.active || cutsceneRef.current.elapsed >= CATACLYSM_IMPACT_TIME) return;
+    const snap = cutsceneSnapshotRef.current;
+    if (snap) restoreCataclysmObjects(snap);
+    resetCataclysmRuntime(CATACLYSM_IMPACT_TIME);
+    seekCataclysmCamera(CATACLYSM_IMPACT_TIME);
   };
 
-  // Restore Solar System
+  // Restore exact transforms and camera. Never overwrite user settings with defaults.
   const handleRestoreSystem = () => {
+    if (!cutsceneRef.current.active) return;
+    const snap = cutsceneSnapshotRef.current;
     cutsceneRef.current.active = false;
-    cutsceneRef.current.stage = 0;
-    cutsceneRef.current.timer = 0;
-
+    resetCataclysmRuntime();
+    cutsceneSnapshotRef.current = null;
     setCutsceneActive(false);
-    setCutsceneFinished(false);
-    setIsAnamorphic(false);
-
-    if (gradingPassRef.current) {
-      gradingPassRef.current.uniforms.uCinematicBars.value = 0.0;
-      gradingPassRef.current.uniforms.uFlashIntensity.value = 0.0;
-      gradingPassRef.current.uniforms.uChroma.value = 0.0005;
+    if (!snap) return;
+    restoreCataclysmObjects(snap);
+    setIsAnamorphic(snap.wasAnamorphic);
+    setIsPhotoMode(snap.wasPhoto);
+    isPhotoModeRef.current = snap.wasPhoto;
+    setCameraMode(snap.cameraMode);
+    cameraModeRef.current = snap.cameraMode;
+    cameraOffsetRef.current.copy(snap.cameraOffset);
+    camTransitionActiveRef.current = snap.cameraTransition;
+    camTransitionOffsetRef.current.copy(snap.transitionOffset);
+    const camera = cameraRef.current, controls = controlsRef.current;
+    if (camera) {
+      camera.position.copy(snap.cameraPosition); camera.quaternion.copy(snap.cameraQuaternion); camera.up.copy(snap.cameraUp);
+      camera.fov = snap.cameraFov; camera.near = snap.cameraNear; camera.far = snap.cameraFar;
+      camera.updateProjectionMatrix();
     }
-    if (blackHoleGroupRef.current) {
-      blackHoleGroupRef.current.visible = false;
+    if (controls) {
+      controls.target.copy(snap.controlsTarget); controls.enabled = snap.controlsEnabled; controls.enablePan = snap.controlsPan;
     }
-    if (accretionMatRef.current) {
-      accretionMatRef.current.uniforms.uIntensity.value = 0.0;
-    }
-    lastChimeIdxRef.current = 0;
-    if (bloomPassRef.current) {
-      bloomPassRef.current.strength = bloomBaseRef.current;
-    }
-
-    if (sunMeshRef.current) {
-      sunMeshRef.current.scale.set(1, 1, 1);
-    }
-    const curPreset = STELLAR_COLOR_PRESETS.find(p => p.id === sunColorPreset) || STELLAR_COLOR_PRESETS[0];
-    sunPresetScaleRef.current = curPreset.coronaScale;
-    sunProminenceOpacityRef.current = curPreset.prominenceOpacity;
-    if (sunUniformsRef.current) {
-      sunUniformsRef.current.sunTint.value.set(...curPreset.tint);
-      sunUniformsRef.current.uCoreColor.value.set(...curPreset.coreColor);
-      sunUniformsRef.current.uRimColor.value.set(...curPreset.rimColor);
-      sunUniformsRef.current.uGranuleScale.value = curPreset.granuleScale;
-      sunUniformsRef.current.uTurbulenceSpeed.value = curPreset.turbulenceSpeed;
-      sunUniformsRef.current.uSpotCoverage.value = curPreset.spotCoverage;
-      sunUniformsRef.current.uFlareActivity.value = curPreset.flareActivity;
-    }
-    if (coronaMeshRef.current && coronaMeshRef.current.material instanceof THREE.ShaderMaterial) {
-      coronaMeshRef.current.material.uniforms.coronaColor.value.setHex(curPreset.coronaColor);
-      if (coronaMeshRef.current.material.uniforms.uStreamerContrast) {
-        coronaMeshRef.current.material.uniforms.uStreamerContrast.value = curPreset.streamerContrast;
-      }
-    }
-    if (outerCoronaMeshRef.current && outerCoronaMeshRef.current.material instanceof THREE.ShaderMaterial) {
-      outerCoronaMeshRef.current.material.uniforms.coronaColor.value.setHex(curPreset.coronaColor);
-    }
-    if (sunProminenceMatRef.current) {
-      sunProminenceMatRef.current.uniforms.uColor.value.setHex(curPreset.coronaColor);
-      sunProminenceMatRef.current.uniforms.uHotColor.value.set(...curPreset.coreColor);
-      sunProminenceMatRef.current.uniforms.uOpacity.value = curPreset.prominenceOpacity;
-      sunProminenceMatRef.current.uniforms.uSpeed.value = curPreset.turbulenceSpeed;
-    }
-    if (sunChromosphereMatRef.current) {
-      sunChromosphereMatRef.current.uniforms.uRimColor.value.set(...curPreset.rimColor);
-      sunChromosphereMatRef.current.uniforms.uCoreColor.value.set(...curPreset.coreColor);
-      sunChromosphereMatRef.current.uniforms.uFlareActivity.value = curPreset.flareActivity;
-      sunChromosphereMatRef.current.uniforms.uTurbulenceSpeed.value = curPreset.turbulenceSpeed;
-    }
-    if (sunHaloSpriteRef.current) {
-      sunHaloSpriteRef.current.material.color.setHex(curPreset.coronaColor);
-    }
-    if (sunProminencesRef.current) {
-      sunProminencesRef.current.visible = true;
-    }
-    if (sunLightRef.current) {
-      sunLightRef.current.intensity = sunIntensity;
-    }
-
-    planetsMapRef.current.forEach(pObj => {
-      pObj.mesh.visible = true;
-    });
-    orbitLinesMapRef.current.forEach(line => {
-      line.visible = true;
-    });
-    orbitBeamsMapRef.current.forEach(beam => {
-      beam.visible = true;
-    });
-
-    shockwavesRef.current.forEach(s => {
-      s.visible = false;
-    });
-    if (roseDustRef.current) {
-      roseDustRef.current.visible = false;
-      const dPos = roseDustRef.current.geometry.attributes.position.array as Float32Array;
-      for (let i = 0; i < dPos.length; i++) dPos[i] = 0;
-      roseDustRef.current.geometry.attributes.position.needsUpdate = true;
-    }
-    if (rogueColliderRef.current) {
-      rogueColliderRef.current.visible = false;
-    }
-
-    handleSetFilter('default');
-    handleChangeCameraMode('ORBITAL');
-    handleSelectPlanet('earth', true);
-    audioRef.current?.playHoloClick();
   };
 
   // Keyboard listeners for H (UI toggle), P (Photo Mode), WASD + Arrows (Free fly)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore shortcuts if typing in an input
+      if (cutsceneRef.current.active) {
+        if (e.code === 'Escape') { e.preventDefault(); handleRestoreSystem(); }
+        return;
+      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -1907,77 +1997,10 @@ export default function App() {
     blackHoleGroupRef.current = bhGroup;
     accretionMatRef.current = accretionMat;
 
-    // Shockwaves (3 tilted multi-color plasma rings)
-    shockwavesRef.current = [];
-    const shockColors = [0xff44aa, 0xffcc55, 0x44ddff];
-    for (let i = 0; i < 3; i++) {
-      const sGeo = new THREE.RingGeometry(1, 16, 72);
-      const sMat = new THREE.MeshBasicMaterial({
-        color: shockColors[i],
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      });
-      const shock = new THREE.Mesh(sGeo, sMat);
-      shock.rotation.x = Math.PI / 2 + (i - 1) * 0.24;
-      shock.rotation.y = i * 0.45;
-      shock.visible = false;
-      shockwavesRef.current.push(shock);
-      supernovaGroup.add(shock);
-    }
-
-    // 20,000 Supernova Nebula Dust Particles (soft circular sprites!)
-    const dustCount = isSoftwareGl ? 10000 : 20000;
-    const dustGeo = new THREE.BufferGeometry();
-    const dustPos = new Float32Array(dustCount * 3);
-    const dustVel = new Float32Array(dustCount * 3);
-    const dustCols = new Float32Array(dustCount * 3);
-    const rosePalette = [
-      new THREE.Color(0xff2a85),
-      new THREE.Color(0xffaa55),
-      new THREE.Color(0x55ddff),
-      new THREE.Color(0xc44dff),
-      new THREE.Color(0xffffff)
-    ];
-
-    for (let i = 0; i < dustCount; i++) {
-      dustPos[i * 3] = 0;
-      dustPos[i * 3 + 1] = 0;
-      dustPos[i * 3 + 2] = 0;
-
-      const speed = THREE.MathUtils.randFloat(14, 52);
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(THREE.MathUtils.randFloatSpread(2));
-
-      dustVel[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      dustVel[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * speed * 0.48;
-      dustVel[i * 3 + 2] = Math.cos(phi) * speed;
-
-      const c = rosePalette[Math.floor(Math.random() * rosePalette.length)];
-      dustCols[i * 3] = c.r;
-      dustCols[i * 3 + 1] = c.g;
-      dustCols[i * 3 + 2] = c.b;
-    }
-
-    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-    dustGeo.setAttribute('velocity', new THREE.BufferAttribute(dustVel, 3));
-    dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCols, 3));
-
-    const dustMat = new THREE.PointsMaterial({
-      map: deepSpaceEnv.softCircleTexture,
-      size: 7.5,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const roseDust = new THREE.Points(dustGeo, dustMat);
-    roseDust.visible = false;
-    supernovaGroup.add(roseDust);
-    roseDustRef.current = roseDust;
+    // Cataclysm particle fields, shell filaments, hot ejecta and nebula are
+    // created once and GPU-animated by the independent cinematic FX module.
+    const cosmicFx = createCosmicExplosionFX(supernovaGroup, { softwareGl: isSoftwareGl });
+    cosmicFxRef.current = cosmicFx;
 
     // Sun with Dual-Scale Domain-Warped Convection, 3D Prominence Loops & Multi-Layer Volumetric Corona
     const sunData = CELESTIAL_DATA[0];
@@ -3052,6 +3075,7 @@ export default function App() {
       }
     };
 
+    const cataclysmPose = { x:0,y:0,z:0,fov:48 };
     const animate = () => {
       if (isDisposed) return;
       const rawDelta = clock.getDelta();
@@ -3294,316 +3318,172 @@ export default function App() {
         }
       }
 
-      // Cutscene Sequencer
+      // Scripted 8-stage cataclysm: wall-clock sequencing, deterministic
+      // transforms, GPU-evolved ejecta, controlled highlights and one-shot sounds.
       if (cutsceneRef.current.active) {
         const cs = cutsceneRef.current;
-        cs.timer += delta;
+        const snap = cutsceneSnapshotRef.current;
+        const motionDt = document.hidden ? 0 : Math.min(0.4, Math.max(0, rawDelta));
+        cs.elapsed = advanceCataclysm(cs.elapsed, motionDt);
+        const frame = cataclysmFrameAt(cs.elapsed);
+        const phase = frame.phase;
+        const p = frame.progress;
+        const beforeImpact = frame.index < 2;
+        const expansion = frame.index >= 2 && frame.index <= 5;
+        const rebuilding = frame.index >= 6;
+        if (axisGuideRef.current) axisGuideRef.current.group.visible = false;
 
-        // Stage 0: Rapid Tour Inspection
-        if (cs.stage === 0) {
-          if (cs.timer > 1.3) {
-            cs.timer = 0;
-            cs.planetIndex--;
+        if (cs.lastPhase !== frame.index) {
+          cs.lastPhase = frame.index;
+          setCutscenePhase(frame.index);
+          setCutsceneText(CATACLYSM_PHASES[frame.index].detail);
+          if (phase === 'approach') audioRef.current?.playWarningPulse();
+          else if (phase === 'collapse') audioRef.current?.playSupernovaRiser(3.4);
+          else if (phase === 'flash') { audioRef.current?.stopCataclysmAudio(); audioRef.current?.playSupernovaExplosion(); }
+          else if (phase === 'shock') audioRef.current?.playExpansionRumble(5.8);
+          else if (phase === 'remnant') audioRef.current?.playBlackHoleCollapse();
+          else if (phase === 'rebirth') { lastChimeIdxRef.current = 0; audioRef.current?.playBigBounce(); }
+          else if (phase === 'complete') setCutsceneFinished(true);
+        }
+        if (cs.elapsed - cs.lastProgressUpdate > 0.12 || cs.elapsed >= CATACLYSM_TOTAL) {
+          cs.lastProgressUpdate = cs.elapsed;
+          setCutsceneProgress(frame.overallProgress);
+        }
 
-            if (cs.planetIndex <= 0) {
-              cs.stage = 1;
-              cs.timer = 0;
-              if (rogueColliderRef.current) {
-                rogueColliderRef.current.visible = true;
-                rogueColliderRef.current.position.set(1600, 500, -1100);
-              }
-              setCutsceneText('ALERTA: OBJETO HIPERDENSO EM ROTA DE IMPACTO!');
-              audioRef.current?.playSupernovaRiser(4.5);
+        // Approach and contraction: coherent stellar motion and displaced orbiting
+        // bodies. World transforms are sampled from the snapshot, never accumulated.
+        const tension = phase === 'approach' ? 0.18 + ease(p) * 0.44 : phase === 'collapse' ? 0.62 + ease(p) * 0.38 : 1;
+        if (rogueColliderRef.current) {
+          const collider = rogueColliderRef.current;
+          collider.visible = beforeImpact;
+          if (beforeImpact) {
+            const inbound = phase === 'approach' ? ease(p) * 0.58 : 0.58 + ease(p) * 0.42;
+            const radius = 1050 * (1-inbound) + 27;
+            collider.position.set(-radius * 0.72, radius * 0.28, radius * 0.64);
+            collider.rotation.set(frame.totalTime*0.22, frame.totalTime*0.40, frame.totalTime*0.16);
+            collider.scale.setScalar(0.8 + tension*0.22);
+          }
+        }
+        if (sunMeshRef.current) {
+          const sun = sunMeshRef.current;
+          const baseScale = snap?.bodies.get('sun')?.scale.x ?? 1;
+          sun.visible = beforeImpact || rebuilding || phase === 'flash' && p < 0.20;
+          const sc = phase === 'approach' ? 1 + 0.12 * Math.sin(p * Math.PI) :
+            phase === 'collapse' ? 1.12 - ease(p) * 0.88 :
+            phase === 'flash' ? 0.24 + ease(p) * 0.50 :
+            rebuilding ? 0.10 + 0.90 * ease(phase === 'complete' ? 1 : frame.time / 2.4) : 0.15;
+          sun.scale.setScalar(Math.max(0.05,baseScale * sc));
+        }
+        if (sunUniformsRef.current) {
+          const uniform = sunUniformsRef.current;
+          uniform.time.value = simTimeRef.current + frame.totalTime * (beforeImpact ? 1 + tension*2.0 : 1);
+          if (beforeImpact) uniform.sunTint.value.set(1.0, 0.72 - tension * 0.23, 0.32 + tension * 0.35);
+          else if (rebuilding && snap?.sunTint) uniform.sunTint.value.set(1,0.85,0.46).lerp(snap.sunTint,phase === 'complete' ? 1 : ease(frame.time/2));
+          uniform.uFlareActivity.value = beforeImpact ? (snap?.sunFlare ?? 0.5) + tension*1.3 : (snap?.sunFlare ?? 0.5);
+          uniform.uTurbulenceSpeed.value = beforeImpact ? (snap?.sunTurbulence ?? 1) * (1 + tension*1.5) : (snap?.sunTurbulence ?? 1);
+        }
+        if (sunLightRef.current) {
+          const base = snap?.sunLight ?? sunIntensityRef.current;
+          sunLightRef.current.intensity = beforeImpact ? base*(1+tension*0.6) :
+            expansion ? base * (phase === 'flash' ? 1.8*(1-p) : 0.10) :
+            base * (0.30 + 0.70*ease(phase === 'complete' ? 1 : frame.time/2.8));
+        }
+
+        // A blast front reaches bodies in radial order, with a short ejection
+        // trajectory before disappearance. Rebirth reconstructs their saved state.
+        if (snap) {
+          let order = 0;
+          const count = Math.max(1,snap.bodies.size - 1);
+          snap.bodies.forEach((state,id) => {
+            if (id === 'sun') return;
+            const obj = state.object;
+            const i = order++;
+            obj.position.copy(state.position);
+            let scale = 1;
+            if (beforeImpact) {
+              const magnitude = tension * tension * Math.min(16,state.worldDistance*0.012);
+              const w = frame.totalTime*1.55 + i*1.31;
+              obj.position.x += Math.cos(w)*magnitude;
+              obj.position.y += Math.sin(w*0.86)*magnitude*0.65;
+              obj.position.z += Math.sin(w)*magnitude;
+            } else if (expansion) {
+              scale = planetBlastScale(state.worldDistance,frame.blastAge);
+              const push = 1 + (1-scale)*0.24;
+              obj.position.multiplyScalar(push);
+              obj.position.y += (1-scale) * Math.sin(i*2.4)* Math.min(70,state.worldDistance*0.055);
             } else {
-              const p = CELESTIAL_DATA[cs.planetIndex];
-              setSelectedBody(p);
-              selectedBodyIdRef.current = p.id;
-              setCutsceneText(`INSPEÇÃO: ${p.name.toUpperCase()} [ÓRBITA ESTÁVEL]`);
-              audioRef.current?.playWarningPulse();
-            }
-          }
-
-          const targetObj = planetsMapRef.current.get(CELESTIAL_DATA[cs.planetIndex].id);
-          if (targetObj) {
-            const pos = new THREE.Vector3();
-            targetObj.mesh.getWorldPosition(pos);
-            const offset = new THREE.Vector3(
-              targetObj.data.radius * 3.5,
-              targetObj.data.radius * 2.0,
-              targetObj.data.radius * 3.5
-            );
-            camera.position.lerp(pos.clone().add(offset), 0.08);
-            camera.lookAt(pos);
-          }
-        }
-        // Stage 1: Collision course towards Sun
-        else if (cs.stage === 1) {
-          if (rogueColliderRef.current) {
-            rogueColliderRef.current.position.lerp(_scratchOrigin, 1 - Math.exp(-1.7 * delta));
-            rogueColliderRef.current.rotation.y += delta * 4.5;
-            rogueColliderRef.current.rotation.z += delta * 1.4;
-
-            _scratchA.set(220, 140, 390);
-            camera.position.lerp(_scratchA, 1 - Math.exp(-2.8 * delta));
-            camera.lookAt(_scratchOrigin);
-
-            // Sun glows hotter & trembles as hyperdense collider approaches
-            const distToSun = rogueColliderRef.current.position.length();
-            if (sunUniformsRef.current && distToSun < 420) {
-              const tension = 1 - Math.max(0, distToSun / 420);
-              sunUniformsRef.current.sunTint.value.set(1.0, 0.58 - tension * 0.42, 0.08 + tension * 0.35);
-            }
-            if (gradingPassRef.current) {
-              gradingPassRef.current.uniforms.uChroma.value = 0.001 + Math.max(0, (400 - distToSun) / 400) * 0.004;
-            }
-            if (distToSun < 42) {
-              cs.stage = 2;
-              cs.timer = 0;
-              setCutsceneText('CRITICIDADE MÁXIMA: DETONAÇÃO SUPERNOVA!');
-
-              audioRef.current?.playSupernovaExplosion();
-              if (bloomPassRef.current) bloomPassRef.current.strength = 1.65;
-              if (gradingPassRef.current) gradingPassRef.current.uniforms.uChroma.value = 0.008;
-              rogueColliderRef.current.visible = false;
-              cs.shake = 1.15;
-              handleSetFilter('pink');
-            }
-          }
-        }
-        // Stage 2: Supernova Detonation & Multi-Ring Shockwaves
-        else if (cs.stage === 2) {
-          cs.shake = Math.max(0, 1.15 - cs.timer * 0.22);
-
-          if (gradingPassRef.current) {
-            if (cs.timer < 1.6) {
-              gradingPassRef.current.uniforms.uFlashIntensity.value = Math.pow(1.0 - cs.timer / 1.6, 1.6);
-              gradingPassRef.current.uniforms.uFlashColor.value.set(1.0, 0.82, 0.94);
-            } else {
-              gradingPassRef.current.uniforms.uFlashIntensity.value = 0.0;
-            }
-            gradingPassRef.current.uniforms.uChroma.value = 0.0015 + Math.max(0, 1.0 - cs.timer * 0.25) * 0.011;
-          }
-
-          shockwavesRef.current.forEach((shock, idx) => {
-            shock.visible = true;
-            const progress = cs.timer - idx * 0.35;
-            if (progress > 0) {
-              const sc = progress * (320 + idx * 75);
-              shock.scale.set(sc, sc, 1);
-              shock.rotation.z += delta * (idx === 1 ? -0.35 : 0.25);
-              if (shock.material instanceof THREE.MeshBasicMaterial) {
-                shock.material.opacity = Math.max(0, 1.0 - progress * 0.21);
+              const local = phase === 'complete' ? 1 : ease((frame.time - 0.7 - i/count*4.7)/0.95);
+              scale = local;
+              if (local > 0.65 && i+1 > lastChimeIdxRef.current && phase === 'rebirth') {
+                lastChimeIdxRef.current = i+1;
+                audioRef.current?.playReconstructionChime(i);
               }
             }
+            obj.visible = state.visible && scale > 0.015;
+            obj.scale.copy(state.scale).multiplyScalar(Math.max(0.015,scale));
+            obj.quaternion.copy(state.quaternion);
           });
-
-          const sunScale = 1.0 + Math.pow(cs.timer, 1.15) * 4.4;
-          if (sunMeshRef.current) sunMeshRef.current.scale.set(sunScale, sunScale, sunScale);
-          if (sunUniformsRef.current) sunUniformsRef.current.sunTint.value.set(1.0, 0.22, 0.65);
-          if (coronaMeshRef.current && (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor) {
-            (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor.value.setHex(0xff0088);
-          }
-
-          if (roseDustRef.current) {
-            roseDustRef.current.visible = true;
-            (roseDustRef.current.material as THREE.PointsMaterial).opacity = Math.min(0.95, cs.timer * 0.38);
-
-            const dPos = roseDustRef.current.geometry.attributes.position.array as Float32Array;
-            const dVel = roseDustRef.current.geometry.attributes.velocity.array as Float32Array;
-            for (let i = 0; i < dPos.length; i += 3) {
-              dPos[i] += dVel[i] * delta * 17;
-              dPos[i + 1] += dVel[i + 1] * delta * 17;
-              dPos[i + 2] += dVel[i + 2] * delta * 17;
-            }
-            roseDustRef.current.geometry.attributes.position.needsUpdate = true;
-          }
-
-          // Hide planets & orbits during supernova blast wave
-          planetsMapRef.current.forEach((pObj, key) => {
-            if (key !== 'sun') pObj.mesh.visible = false;
+          orbitLinesMapRef.current.forEach((line,id) => {
+            const original = snap.objects.get(line);
+            line.visible = Boolean(original?.visible && (beforeImpact || rebuilding && (snap.bodies.get(id)?.object.visible ?? true)
+              || expansion && planetBlastScale(snap.bodies.get(id)?.worldDistance ?? 0,frame.blastAge) > 0.3));
           });
-          orbitLinesMapRef.current.forEach(l => {
-            l.visible = false;
+          orbitBeamsMapRef.current.forEach((beam,id) => {
+            const original = snap.objects.get(beam);
+            beam.visible = Boolean(original?.visible && (beforeImpact || rebuilding && (snap.bodies.get(id)?.object.visible ?? true)
+              || expansion && planetBlastScale(snap.bodies.get(id)?.worldDistance ?? 0,frame.blastAge) > 0.3));
           });
-          orbitBeamsMapRef.current.forEach(b => {
-            b.visible = false;
-          });
-          if (sunProminencesRef.current) sunProminencesRef.current.visible = false;
-
-          _scratchA.set(Math.sin(cs.timer * 0.22) * 380, 880, 2150);
-          camera.position.lerp(_scratchA, 1 - Math.exp(-2.2 * delta));
-          camera.lookAt(_scratchOrigin);
-
-          if (cs.timer > 6.2) {
-            cs.stage = 3;
-            cs.timer = 0;
-            lastChimeIdxRef.current = 0;
-            setCutsceneText('COLAPSO GRAVITACIONAL: SINGULARIDADE & DISCO DE ACREÇÃO');
-            audioRef.current?.playBlackHoleCollapse();
-            if (blackHoleGroupRef.current) blackHoleGroupRef.current.visible = true;
-          }
-        }
-        // Stage 3: Gravitational Collapse into Black Hole Singularity with Relativistic Accretion Disk
-        else if (cs.stage === 3) {
-          const collapseProg = Math.min(1.0, cs.timer * 0.42);
-          const sunScale = Math.max(0.03, (1.0 + 6.2 * 4.4) * (1.0 - Math.pow(collapseProg, 0.72) * 0.99));
-          if (sunMeshRef.current) sunMeshRef.current.scale.set(sunScale, sunScale, sunScale);
-          if (sunUniformsRef.current) sunUniformsRef.current.sunTint.value.set(0.0, 0.0, 0.0);
-          if (coronaMeshRef.current && (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor) {
-            (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor.value.setHex(0x00d9ff);
-          }
-
-          if (blackHoleGroupRef.current) {
-            blackHoleGroupRef.current.visible = true;
-            blackHoleGroupRef.current.rotation.y += delta * 0.55;
-            const bhScale = 0.65 + Math.sin(collapseProg * Math.PI * 0.5) * 0.85;
-            blackHoleGroupRef.current.scale.setScalar(bhScale);
-          }
-          if (accretionMatRef.current) {
-            accretionMatRef.current.uniforms.uTime.value = cs.timer;
-            accretionMatRef.current.uniforms.uIntensity.value = Math.min(1.0, cs.timer * 0.65);
-          }
-          if (bloomPassRef.current) bloomPassRef.current.strength = 1.05 + Math.sin(cs.timer * 5.2) * 0.24;
-          if (gradingPassRef.current) {
-            gradingPassRef.current.uniforms.uChroma.value = 0.002 + Math.sin(cs.timer * 4.0) * 0.0012;
-          }
-
-          // Inward relativistic spiral vortex pulling cosmic debris into the singularity
-          if (roseDustRef.current) {
-            roseDustRef.current.rotation.y += delta * 2.1;
-            const dPos = roseDustRef.current.geometry.attributes.position.array as Float32Array;
-            const suck = Math.exp(-0.92 * delta);
-            for (let i = 0; i < dPos.length; i += 3) {
-              dPos[i] *= suck;
-              dPos[i + 1] *= suck;
-              dPos[i + 2] *= suck;
-            }
-            roseDustRef.current.geometry.attributes.position.needsUpdate = true;
-          }
-
-          shockwavesRef.current.forEach(shock => {
-            shock.visible = false;
-          });
-
-          _scratchA.set(Math.sin(cs.timer * 0.55) * 260, 290, 740);
-          camera.position.lerp(_scratchA, 1 - Math.exp(-2.8 * delta));
-          camera.lookAt(_scratchOrigin);
-
-          if (cs.timer > 5.4) {
-            cs.stage = 4;
-            cs.timer = 0;
-            lastChimeIdxRef.current = 0;
-            setCutsceneText('O GRANDE REBOTE: GÊNESE E RECONSTRUÇÃO DO SISTEMA SOLAR');
-            if (blackHoleGroupRef.current) blackHoleGroupRef.current.visible = false;
-            if (accretionMatRef.current) accretionMatRef.current.uniforms.uIntensity.value = 0.0;
-            audioRef.current?.playBigBounce();
-          }
-        }
-        // Stage 4: Big Bounce Genesis Flash & Staggered Celestial Reconstruction
-        else if (cs.stage === 4) {
-          if (gradingPassRef.current) {
-            if (cs.timer < 1.9) {
-              const flashVal = Math.pow(1.0 - cs.timer / 1.9, 1.4);
-              gradingPassRef.current.uniforms.uFlashIntensity.value = flashVal;
-              gradingPassRef.current.uniforms.uFlashColor.value.set(1.0, 0.96, 0.78);
-            } else {
-              gradingPassRef.current.uniforms.uFlashIntensity.value = 0.0;
-            }
-            gradingPassRef.current.uniforms.uChroma.value = 0.0006 + Math.max(0, 1.0 - cs.timer * 0.4) * 0.008;
-          }
-
-          if (bloomPassRef.current) {
-            bloomPassRef.current.strength = Math.max(bloomBaseRef.current, 1.55 - cs.timer * 0.28);
-          }
-
-          // Re-ignite Sun smoothly
-          const rebirthProg = Math.min(1.0, cs.timer * 0.52);
-          const easedSun = 1 - Math.pow(1 - rebirthProg, 3);
-          if (sunMeshRef.current) {
-            const sc = 0.04 + easedSun * 0.96;
-            sunMeshRef.current.scale.set(sc, sc, sc);
-          }
-          if (sunUniformsRef.current) {
-            sunUniformsRef.current.sunTint.value.set(1.0, 0.88 - rebirthProg * 0.25, 0.45 - rebirthProg * 0.3);
-          }
-          if (coronaMeshRef.current && (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor) {
-            (coronaMeshRef.current.material as THREE.ShaderMaterial).uniforms.coronaColor.value.setHex(0xffaa22);
-          }
-
-          // Gently dissipate leftover supernova nebula dust outward
-          if (roseDustRef.current) {
-            const mat = roseDustRef.current.material as THREE.PointsMaterial;
-            mat.opacity = Math.max(0, 0.72 - cs.timer * 0.16);
-            if (mat.opacity <= 0.01) roseDustRef.current.visible = false;
-          }
-
-          // Sequentially materialize planets with crystalline chimes and elastic overshoot
-          const numPlanets = CELESTIAL_DATA.length - 1;
-          for (let i = 1; i <= numPlanets; i++) {
-            const p = CELESTIAL_DATA[i];
-            const pObj = planetsMapRef.current.get(p.id);
-            const line = orbitLinesMapRef.current.get(p.id);
-            const threshold = (i / numPlanets) * 3.6;
-            if (cs.timer >= threshold) {
-              if (i > lastChimeIdxRef.current) {
-                lastChimeIdxRef.current = i;
-                audioRef.current?.playReconstructionChime(i - 1);
-              }
-              if (pObj) {
-                pObj.mesh.visible = true;
-                const localT = Math.min(1.0, (cs.timer - threshold) * 1.45);
-                const pop = localT < 1 ? 1 + Math.sin(localT * Math.PI) * 0.22 * (1 - localT) : 1;
-                const scaleVal = Math.min(1.18, localT * pop);
-                pObj.mesh.scale.set(scaleVal, scaleVal, scaleVal);
-              }
-              if (line) line.visible = true;
-              const beam = orbitBeamsMapRef.current.get(p.id);
-              if (beam) beam.visible = true;
-            }
-          }
-
-          _scratchA.set(Math.sin(cs.timer * 0.25) * 140, 520, 1460);
-          camera.position.lerp(_scratchA, 1 - Math.exp(-2.4 * delta));
-          camera.lookAt(_scratchOrigin);
-
-          if (cs.timer > 5.6) {
-            cs.stage = 5;
-            cs.timer = 0;
-            setCutsceneText('UNIVERSO RESTAURADO: SISTEMA SOLAR RECONSTRUÍDO');
-            setCutsceneFinished(true);
-          }
-        }
-        // Stage 5: System Stabilized & Graceful Automatic Return to Normal
-        else if (cs.stage === 5) {
-          planetsMapRef.current.forEach(pObj => {
-            pObj.mesh.visible = true;
-            pObj.mesh.scale.set(1, 1, 1);
-          });
-          orbitLinesMapRef.current.forEach(l => {
-            l.visible = true;
-          });
-          orbitBeamsMapRef.current.forEach(b => {
-            b.visible = true;
-          });
-          if (sunProminencesRef.current) sunProminencesRef.current.visible = true;
-          if (sunMeshRef.current) sunMeshRef.current.scale.set(1, 1, 1);
-
-          _scratchA.set(0, 410, 1280);
-          camera.position.lerp(_scratchA, 1 - Math.exp(-2.6 * delta));
-          camera.lookAt(_scratchOrigin);
-
-          if (cs.timer > 2.8) {
-            handleRestoreSystem();
+          const pack = spacecraftPackRef.current;
+          // The objects list here is a fixed, small set; their original transforms
+          // and visibility are restored atomically on exit/replay.
+          for (const obj of [asteroidBeltRef.current, asteroidRocksRef.current, kuiperBeltRef.current,
+            pack?.jwstPivot, pack?.voyagerPivot, pack?.cassiniPivot, pack?.jupiterMoonsPivot, pack?.saturnTitanPivot]) {
+            if (obj) obj.visible = Boolean(snap.objects.get(obj)?.visible && (beforeImpact || phase === 'complete' || phase === 'rebirth' && p > 0.75));
           }
         }
 
-        // Camera Shake effect (zero GC)
-        if (cs.shake > 0.01) {
-          const s = cs.shake * 13;
-          camera.position.x += THREE.MathUtils.randFloatSpread(s);
-          camera.position.y += THREE.MathUtils.randFloatSpread(s);
-          camera.position.z += THREE.MathUtils.randFloatSpread(s);
+        if (blackHoleGroupRef.current) {
+          const hole = blackHoleGroupRef.current;
+          hole.visible = phase === 'remnant';
+          if (hole.visible) {
+            hole.scale.setScalar(0.64 + 0.60 * ease(p));
+            hole.rotation.set(0.12, frame.time * 0.23, 0.12);
+          }
         }
+        if (accretionMatRef.current) {
+          accretionMatRef.current.uniforms.uTime.value = frame.time;
+          accretionMatRef.current.uniforms.uIntensity.value = phase === 'remnant' ? ease(p*2) : 0;
+        }
+
+        const quality = isSoftwareGl ? 0.35 : { LOW:0.35, MEDIUM:0.60, HIGH:0.85, ULTRA:1 }[graphicsQualityRef.current] ?? 0.85;
+        cosmicFx.update({ phase, time:frame.time, progress:p, totalTime:frame.totalTime, blastAge:frame.blastAge,
+          reducedMotion:prefersReducedMotion, quality, pixelRatio:renderer.getPixelRatio() });
+
+        // Preserve readability: no repeated white strobes, no rapid hue flashes.
+        if (gradingPassRef.current) {
+          const gp = gradingPassRef.current.uniforms;
+          gp.uCinematicBars.value = 1;
+          gp.uFlashIntensity.value = impactFlash(frame,prefersReducedMotion);
+          gp.uFlashColor.value.set(phase === 'flash' ? 1 : 0.94, phase === 'flash' ? 0.79 : 0.89, 0.70);
+          gp.uChroma.value = prefersReducedMotion ? 0 : beforeImpact ? 0.0004 + tension * 0.001 : phase === 'flash' ? 0.003*(1-p) : 0.00065;
+          gp.uExposure.value = phase === 'flash' ? 0.78 : phase === 'shock' ? 0.85 : phase === 'nebula' ? 0.92 : exposureBaseRef.current;
+          gp.uGlowBoost.value = beforeImpact ? 0.20 + tension*0.14 : phase === 'flash' ? 0.60 : phase === 'shock' ? 0.35 : 0.16;
+        }
+        if (bloomPassRef.current) {
+          bloomPassRef.current.strength = beforeImpact ? 0.85 + 0.38*tension :
+            phase === 'flash' ? 1.55 - p*0.35 : phase === 'shock' ? 1.15 - p*0.20 :
+            phase === 'nebula' ? 0.92 : phase === 'remnant' ? 1.10 : 0.70;
+        }
+
+        cataclysmCameraPose(frame,prefersReducedMotion,cataclysmPose);
+        const camBlend = 1-Math.exp(-motionDt*(phase === 'flash' ? 4.5 : 2.6));
+        _scratchA.set(cataclysmPose.x,cataclysmPose.y,cataclysmPose.z);
+        camera.position.lerp(_scratchA,camBlend);
+        camera.fov = THREE.MathUtils.lerp(camera.fov,cataclysmPose.fov,camBlend);
+        camera.updateProjectionMatrix();
+        camera.up.set(0,1,0);
+        camera.lookAt(_scratchOrigin);
+        if (cs.elapsed >= CATACLYSM_TOTAL) handleRestoreSystem();
       } else {
         // Normal planetary orbital animation
         for (let i = 1; i < CELESTIAL_DATA.length; i++) {
@@ -4780,6 +4660,8 @@ export default function App() {
       realSurface.dispose();
       deepSpaceEnv.dispose();
       spacecraftPack.dispose();
+      cosmicFx.dispose();
+      cosmicFxRef.current = null;
       envRT.dispose();
       rockGeo.dispose();
       rockMat.dispose();
@@ -4874,7 +4756,7 @@ export default function App() {
       )}
 
       {/* Fixed Toggle UI Button */}
-      <button
+      {!cutsceneActive && <button
         onClick={toggleUi}
         id="btn-toggle-ui-mode"
         className={`fixed top-2.5 left-3 z-50 bg-[#080d18]/90 border border-white/15 text-slate-200 px-3 py-1.5 text-[10px] tracking-wide rounded-lg cursor-pointer hover:bg-white/10 hover:text-white transition-all duration-500 whitespace-nowrap ${
@@ -4883,32 +4765,12 @@ export default function App() {
         title="Atalho: [H]"
       >
         {uiVisible ? 'Ocultar UI [H]' : 'Exibir UI [H]'}
-      </button>
+      </button>}
 
-      {/* Cutscene Notification Banner */}
       {cutsceneActive && (
-        <div
-          id="cutscene-banner"
-          className="absolute top-[14%] left-1/2 -translate-x-1/2 z-50 bg-[#0a0208]/95 border border-[var(--neon-pink)] text-white px-6 py-2.5 rounded-full font-orbitron text-xs tracking-widest text-center shadow-[0_0_25px_rgba(255,42,133,0.65)] flex items-center gap-3"
-        >
-          <span>{cutsceneText}</span>
-          {!cutsceneFinished && (
-            <button
-              onClick={jumpToImpact}
-              className="bg-[rgba(255,42,133,0.25)] border border-[var(--neon-pink)] text-white px-3 py-1 rounded-full text-[9px] uppercase tracking-wider font-bold hover:bg-[var(--neon-pink)] hover:text-black transition-all cursor-pointer shadow-[0_0_8px_rgba(255,42,133,0.5)]"
-            >
-              Pular para Impacto
-            </button>
-          )}
-          {cutsceneFinished && (
-            <button
-              onClick={handleRestoreSystem}
-              className="bg-transparent border border-[var(--neon-green)] text-[var(--neon-green)] px-3 py-1 rounded text-[10px] tracking-wider uppercase hover:bg-[var(--neon-green)] hover:text-black transition-all cursor-pointer font-bold"
-            >
-              Restaurar Sistema
-            </button>
-          )}
-        </div>
+        <CosmicEventHUD phase={cutscenePhase} progress={cutsceneProgress} detail={cutsceneText}
+          finished={cutsceneFinished} onSkip={cutscenePhase < 2 ? jumpToImpact : undefined}
+          onExit={handleRestoreSystem} onReplay={cutsceneFinished ? replayCataclysm : undefined} />
       )}
 
       {/* WebGL 3D Canvas */}
@@ -5306,7 +5168,7 @@ export default function App() {
       <div
         id="hud"
         className={`absolute top-0 left-0 w-full h-full z-10 pointer-events-none flex flex-col justify-between p-2.5 transition-all duration-500 ${
-          uiVisible && !isIdleHidden && cameraMode !== 'CINEMATIC' && cameraMode !== 'SURFACE'
+          !cutsceneActive && uiVisible && !isIdleHidden && cameraMode !== 'CINEMATIC' && cameraMode !== 'SURFACE'
             ? 'opacity-100 visible'
             : 'opacity-0 invisible pointer-events-none'
         }`}
@@ -5376,9 +5238,12 @@ export default function App() {
             )}
           </div>
 
-          <ExplorationHUD target={selectedBody.name} mode={cameraMode} simulationSpeed={simulationSpeed} paused={isPaused} quality={graphicsQuality} adaptive={adaptiveResolution} />
+          <ExplorationHUD target={cameraMode === 'FREE' && selectedPhenomenon ? PHENOMENON_NAMES[selectedPhenomenon] : selectedBody.name} mode={cameraMode} simulationSpeed={simulationSpeed} paused={isPaused} quality={graphicsQuality} adaptive={adaptiveResolution} />
 
           <div className="flex items-center gap-1">
+            <button id="btn-quick-cataclysm" onClick={startSupernovaCutscene}
+              className="hidden lg:block px-2 py-1 rounded-lg text-[10px] border border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
+              title="Cataclismo cinematográfico">Supernova</button>
             <button
               onClick={() => handleChangeCameraMode('SURFACE')}
               id="btn-surface-view"
@@ -5782,10 +5647,11 @@ export default function App() {
                     </button>
                     <button
                       id="btn-trigger-cutscene"
+                      title="Iniciar cataclismo cinematográfico"
                       onClick={startSupernovaCutscene}
                       className="py-1.5 text-[9px] font-medium rounded-lg border border-rose-400/25 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 transition-colors cursor-pointer"
                     >
-                      Nova
+                      Supernova
                     </button>
                   </div>
 
@@ -6057,6 +5923,19 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+                  <PhenomenaNavigator
+                    visible={showPhenomena}
+                    starsVisible={showStars}
+                    selected={selectedPhenomenon}
+                    onToggle={() => {
+                      const next = !showPhenomena;
+                      setShowPhenomena(next);
+                      deepSpaceEnvRef.current?.setPhenomenaVisible(next);
+                      if (!next) setSelectedPhenomenon(null);
+                      audioRef.current?.playHoloClick();
+                    }}
+                    onLocate={handleLocatePhenomenon}
+                  />
                 </div>
               )}
 

@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { createSkyAtlas, galacticToWorld } from './environmentSky';
+import { createEnvironmentPhenomena, animatedNebulaVertex, animatedNebulaFragment, PHENOMENA, type CelestialPhenomenonSpec } from './environmentPhenomena';
 
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
@@ -51,6 +52,8 @@ export interface DeepSpaceEnvironmentHandle {
   setLensFlareVisible: (v: boolean) => void;
   setZodiacalVisible: (v: boolean) => void;
   setCometsVisible: (v: boolean) => void;
+  setPhenomenaVisible: (v: boolean) => void;
+  phenomenaCatalog: readonly CelestialPhenomenonSpec[];
   dispose: () => void;
 }
 
@@ -831,6 +834,51 @@ export function createDeepSpaceEnvironment(
   }
   scene.add(clustersGroup);
 
+  // Compact blue/white OB associations embedded in distant emission clouds.
+  // One draw call for all associations; no per-star animation on the CPU.
+  const nurseryGeo = new THREE.BufferGeometry();
+  const perNursery = isSoftwareGl ? 100 : 230;
+  const nurseryCenters = [
+    [-8200, 1380, 5350], [7820, 1990, -5530], [-4400, -2400, 9450], [9000, -3200, 6350]
+  ];
+  const nurseryCount = perNursery * nurseryCenters.length;
+  const nPos = new Float32Array(nurseryCount*3);
+  const nCols = new Float32Array(nurseryCount*3);
+  const nSize = new Float32Array(nurseryCount);
+  const nPhase = new Float32Array(nurseryCount);
+  const nLum = new Float32Array(nurseryCount);
+  const nurseryRng = mulberry32(0x619f83);
+  const nurseryBlue = new THREE.Color(0x83c9ff), nurseryWhite = new THREE.Color(0xfff3d2);
+  const nurseryTint = new THREE.Color();
+  let ni=0;
+  for(const center of nurseryCenters){
+    for(let j=0;j<perNursery;j++,ni++){
+      const angle=nurseryRng()*Math.PI*2;
+      const radius=Math.pow(nurseryRng(),1.9)*420;
+      const y=(nurseryRng()-.5)*radius*.92;
+      nPos[ni*3]=center[0]+Math.cos(angle)*radius;
+      nPos[ni*3+1]=center[1]+y;
+      nPos[ni*3+2]=center[2]+Math.sin(angle)*radius*.72;
+      const mass=Math.pow(nurseryRng(),3.2);
+      nurseryTint.lerpColors(nurseryWhite,nurseryBlue,nurseryRng()*.9);
+      nCols[ni*3]=nurseryTint.r;
+      nCols[ni*3+1]=nurseryTint.g;
+      nCols[ni*3+2]=nurseryTint.b;
+      nSize[ni]=.78+Math.pow(mass,1.2)*2.9;
+      nLum[ni]=.31+mass*.62;
+      nPhase[ni]=nurseryRng()*Math.PI*2;
+    }
+  }
+  nurseryGeo.setAttribute('position',new THREE.BufferAttribute(nPos,3));
+  nurseryGeo.setAttribute('color',new THREE.BufferAttribute(nCols,3));
+  nurseryGeo.setAttribute('aSize',new THREE.BufferAttribute(nSize,1));
+  nurseryGeo.setAttribute('aPhase',new THREE.BufferAttribute(nPhase,1));
+  nurseryGeo.setAttribute('aLuminosity',new THREE.BufferAttribute(nLum,1));
+  const nurseries=new THREE.Points(nurseryGeo,starMat);
+  nurseries.name='open-star-forming-associations';
+  scene.add(nurseries);
+  disposables.push(nurseryGeo);
+
   // 3. 7 Diverse Extragalactic Landmarks (barred spirals, Sombrero edge-on, deep-field) + Pulsar
   const galaxiesGroup = new THREE.Group();
   galaxiesGroup.name = 'distant-galaxies';
@@ -884,21 +932,29 @@ export function createDeepSpaceEnvironment(
     depthWrite: false,
     fog: false
   });
-  const makeVolumetricPlumeMaterial = (colorHex: number, opacity: number) =>
+  const makeVolumetricPlumeMaterial = (colorHex: number, opacity: number, bend = 0.0) =>
     new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color(colorHex) },
         uOpacity: { value: opacity },
-        uTime: { value: 0 }
+        uTime: { value: 0 },
+        uBend: { value: bend }
       },
       vertexShader: `
+        uniform float uTime;
+        uniform float uBend;
         varying vec2 vUv;
         varying vec3 vNormal;
         varying vec3 vViewPos;
         void main() {
           vUv = uv;
           vNormal = normalize(normalMatrix * normal);
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec3 displaced=position;
+          float tailFraction=vUv.y;
+          float curve=tailFraction*tailFraction*max(0.0,position.y)*uBend;
+          displaced.x+=curve*(0.86+0.14*sin(uTime*.65+tailFraction*4.));
+          displaced.z+=curve*.16*sin(tailFraction*3.8-uTime*.48);
+          vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
           vViewPos = -mv.xyz;
           gl_Position = projectionMatrix * mv;
         }
@@ -913,8 +969,9 @@ export function createDeepSpaceEnvironment(
         void main() {
           float lengthFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.85) * smoothstep(0.0, 0.08, vUv.y);
           float edge = pow(clamp(abs(dot(normalize(vNormal), normalize(vViewPos))), 0.0, 1.0), 1.65);
-          float streak = 0.84 + 0.16 * sin(vUv.y * 18.0 - uTime * 4.5 + vUv.x * 12.56);
-          float a = lengthFade * edge * streak * uOpacity;
+          float streak = 0.78 + 0.22*sin(vUv.y*18.0-uTime*4.5+vUv.x*12.56);
+          float thread = 0.74+0.26*sin(vUv.x*31.4159 + sin(vUv.y*9.0-uTime*.9)*1.4);
+          float a = lengthFade * edge * streak * thread * uOpacity;
           if (a < 0.004) discard;
           gl_FragColor = vec4(uColor * (1.0 + (1.0 - vUv.y) * 0.45), clamp(a, 0.0, 0.88));
         }
@@ -955,6 +1012,9 @@ export function createDeepSpaceEnvironment(
   galaxiesGroup.add(pulsarGroup);
   disposables.push(pulsarCoreMat, jetGeo, jetMat, pRingGeo, pRingMat);
   scene.add(galaxiesGroup);
+  const phenomena = createEnvironmentPhenomena(isSoftwareGl);
+  let phenomenaVisible = true;
+  scene.add(phenomena.group);
 
   // 3b. 7 Layered Filamentary Emission & Reflection Nebulae (true cosmic nurseries)
   const nebulaCloudsGroup = new THREE.Group();
@@ -985,23 +1045,28 @@ export function createDeepSpaceEnvironment(
     // Rosette-style coral emission nursery
     { pos: [-11200, -900, -4800], scale: 6800, sy: 0.85, rot: -0.82, p: [232, 92, 108], s: [120, 62, 180], opacity: 0.30, seed: 109, ring: true }
   ];
-  const nebulaMats: THREE.SpriteMaterial[] = [];
+  const nebulaMats: THREE.ShaderMaterial[] = [];
+  const nebulaPlane = new THREE.PlaneGeometry(1,1);
+  disposables.push(nebulaPlane);
   for (const ns of nebulaSpecs) {
     const tex = createFilamentNebulaTexture(ns.p, ns.s, ns.seed, Boolean(ns.ring), isSoftwareGl ? 192 : 320);
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      opacity: ns.opacity,
-      rotation: ns.rot,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap:{value:tex},uTime:{value:0},uOpacity:{value:ns.opacity},
+        uEnergy:{value:0},uSeed:{value:ns.seed*.075},uTilt:{value:ns.rot}
+      },
+      defines:isSoftwareGl? {LOW_DETAIL:1}: {},
+      vertexShader:animatedNebulaVertex,fragmentShader:animatedNebulaFragment,
+      transparent:true,blending:THREE.AdditiveBlending,
+      depthWrite:false,depthTest:true,fog:false,toneMapped:false,side:THREE.DoubleSide
     });
     mat.userData.baseOpacity = ns.opacity;
-    const spr = new THREE.Sprite(mat);
-    spr.position.set(ns.pos[0], ns.pos[1], ns.pos[2]);
-    spr.scale.set(ns.scale, ns.scale * ns.sy, 1);
-    nebulaCloudsGroup.add(spr);
+    const cloud = new THREE.Mesh(nebulaPlane,mat);
+    cloud.position.set(ns.pos[0], ns.pos[1], ns.pos[2]);
+    cloud.scale.set(ns.scale, ns.scale * ns.sy, 1);
+    cloud.frustumCulled=false;
+    cloud.name='layered-emission-cloud-'+ns.seed;
+    nebulaCloudsGroup.add(cloud);
     nebulaMats.push(mat);
     disposables.push(tex, mat);
   }
@@ -1148,15 +1213,15 @@ export function createDeepSpaceEnvironment(
     halo.scale.set(18, 18, 1);
     head.add(halo);
 
-    const tailGeo = new THREE.ConeGeometry(6.8, 112, 16, 1, true);
-    tailGeo.translate(0, 56, 0);
-    const tailMat = makeVolumetricPlumeMaterial(cfg.color, 0.44);
+    const tailGeo = new THREE.CylinderGeometry(10.5, 1.4, 145, 14, isSoftwareGl?5:12, true);
+    tailGeo.translate(0, 72.5, 0);
+    const tailMat = makeVolumetricPlumeMaterial(cfg.color, 0.53, 0.027);
     const tail = new THREE.Mesh(tailGeo, tailMat);
     cg.add(tail);
 
-    const dustTailGeo = new THREE.ConeGeometry(10.5, 86, 16, 1, true);
-    dustTailGeo.translate(0, 43, 0);
-    const dustTailMat = makeVolumetricPlumeMaterial(0xffdfb0, 0.25);
+    const dustTailGeo = new THREE.CylinderGeometry(17, 2.0, 112, 14, isSoftwareGl?5:12, true);
+    dustTailGeo.translate(0, 56, 0);
+    const dustTailMat = makeVolumetricPlumeMaterial(0xffdfb0, 0.34, 0.19);
     const dustTail = new THREE.Mesh(dustTailGeo, dustTailMat);
     cg.add(dustTail);
 
@@ -1331,9 +1396,15 @@ export function createDeepSpaceEnvironment(
   const meteors: MeteorUnit[] = [];
   for (let i = 0; i < 5; i++) {
     const mGeo = new THREE.BufferGeometry();
-    mGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    mGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(THREE.DynamicDrawUsage));
+    const meteorTint = new THREE.Color(i%2===1?0xffe4b8:0xa6e8ff);
+    mGeo.setAttribute('color',new THREE.BufferAttribute(new Float32Array([
+      meteorTint.r*1.5,meteorTint.g*1.5,meteorTint.b*1.5,
+      meteorTint.r*.02,meteorTint.g*.02,meteorTint.b*.02
+    ]),3));
     const mMat = new THREE.LineBasicMaterial({
-      color: i % 2 === 1 ? 0xffe4b8 : 0xa6e8ff,
+      color: 0xffffff,
+      vertexColors:true,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -1341,6 +1412,7 @@ export function createDeepSpaceEnvironment(
       fog: false
     });
     const line = new THREE.Line(mGeo, mMat);
+    line.frustumCulled=false;
     line.visible = false;
     meteorsGroup.add(line);
     meteors.push({
@@ -1386,6 +1458,8 @@ export function createDeepSpaceEnvironment(
     }
   };
 
+  let lastBeatAt = -1;
+  let cutsceneWasActive=false;
   return {
     skyDome,
     starField,
@@ -1399,6 +1473,7 @@ export function createDeepSpaceEnvironment(
     anamorphicFlareSprite,
     dustMotes,
     softCircleTexture,
+    phenomenaCatalog: PHENOMENA,
     update(time, dt, audio, syncStrength, sunTintHex, isCutsceneActive, triggerExplosion = false, cameraPos, pixelRatio) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
       const b = audio.bass * syncStrength;
@@ -1422,6 +1497,17 @@ export function createDeepSpaceEnvironment(
       skyMat.uniforms.uIntensity.value = nebulaIntensityVal;
       skyMat.uniforms.uAccentColor.value.setHex(sunTintHex);
 
+      // Quiet ambient phenomena during the authored cosmic explosion.
+      phenomena.setVisible(phenomenaVisible && starField.visible);
+      phenomena.update(time,en,isCutsceneActive);
+      nurseries.visible=starField.visible&&!isCutsceneActive;
+      meteorsGroup.visible=starField.visible&&!isCutsceneActive;
+      burstGroup.visible=!isCutsceneActive;
+      if(isCutsceneActive&&!cutsceneWasActive){
+        for(const ring of shockRings){ring.active=false;ring.mesh.visible=false;}
+        for(const cloud of bursts){cloud.active=false;cloud.points.visible=false;}
+      }
+      cutsceneWasActive=isCutsceneActive;
       // Slowly spin distant pulsar jets & animate plume shaders
       pulsarGroup.rotation.y += safeDt * 1.15;
       jetMat.uniforms.uTime.value = time;
@@ -1437,8 +1523,13 @@ export function createDeepSpaceEnvironment(
 
       // Emission nebula breathing with music
       const nebScale = nebulaIntensityVal * (1.0 + en * 0.25);
-      for (let i = 0; i < nebulaMats.length; i++) {
-        nebulaMats[i].opacity = Math.min(0.75, nebulaMats[i].userData.baseOpacity * nebScale);
+      if(nebulaCloudsGroup.visible){
+        for (let i = 0; i < nebulaMats.length; i++) {
+          const u=nebulaMats[i].uniforms;
+          u.uTime.value=time;
+          u.uEnergy.value=isCutsceneActive?0:Math.min(1.5,en);
+          u.uOpacity.value=Math.min(.85,nebulaMats[i].userData.baseOpacity*nebScale);
+        }
       }
 
       // Zodiacal band subtle pulse & wave motion
@@ -1497,7 +1588,8 @@ export function createDeepSpaceEnvironment(
       if (!isCutsceneActive) {
         if (triggerExplosion) {
           spawnBeatBurst(1.1, 0x38bdf8, true);
-        } else if (audio.isBeat && bs > 0.38) {
+        } else if (audio.isBeat && bs > 0.38 && time-lastBeatAt>0.24) {
+          lastBeatAt=time;
           const isHeavyDrop = bs > 0.68;
           const burstColor = isHeavyDrop
             ? tr > 0.42
@@ -1570,7 +1662,7 @@ export function createDeepSpaceEnvironment(
       dustMotes.rotation.y += safeDt * (0.004 + en * 0.015);
       dustMat.opacity = Math.min(0.65, 0.28 + en * 0.24);
 
-      for (let i = 0; i < meteors.length; i++) {
+      if(meteorsGroup.visible) for (let i = 0; i < meteors.length; i++) {
         const mt = meteors[i];
         if (!mt.active) {
           mt.cooldown -= safeDt;
@@ -1622,6 +1714,8 @@ export function createDeepSpaceEnvironment(
       starField.visible = v;
       skyMat.uniforms.uStarsVisible.value = v ? 1 : 0;
       clustersGroup.visible = v;
+      nurseries.visible = v;
+      phenomena.setVisible(v&&phenomenaVisible);
       galaxiesGroup.visible = v;
       meteorsGroup.visible = v;
       oortCloud.visible = v;
@@ -1646,11 +1740,17 @@ export function createDeepSpaceEnvironment(
     setCometsVisible(v) {
       cometsGroup.visible = v;
     },
+    setPhenomenaVisible(v) {
+      phenomenaVisible = v;
+      phenomena.setVisible(v && starField.visible && !cutsceneWasActive);
+    },
     dispose() {
       scene.remove(
         skyDome,
         starField,
         clustersGroup,
+        nurseries,
+        phenomena.group,
         galaxiesGroup,
         nebulaCloudsGroup,
         zodiacalBand,
@@ -1664,6 +1764,7 @@ export function createDeepSpaceEnvironment(
         dustMotes,
         meteorsGroup
       );
+      phenomena.dispose();
       for (const d of disposables) d.dispose();
     }
   };

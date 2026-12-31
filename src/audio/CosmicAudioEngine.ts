@@ -20,6 +20,7 @@ export class CosmicAudioEngine {
   private droneStarted = false;
   private noiseBuffer: AudioBuffer | null = null;
   private explosionNoiseBuffer: AudioBuffer | null = null;
+  private cataclysmVoices = new Map<AudioScheduledSourceNode, GainNode>();
 
   constructor(defaultVolume = 0.7) {
     this.volume = defaultVolume;
@@ -171,6 +172,7 @@ export class CosmicAudioEngine {
     }
 
     this.enabled = !this.enabled;
+    if (!this.enabled) this.stopCataclysmAudio();
     if (this.ctx && this.ambientGain) {
       const targetGain = this.enabled ? 0.36 : 0.0001;
       this.ambientGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.32);
@@ -438,6 +440,65 @@ export class CosmicAudioEngine {
     osc2.stop(now + 0.32);
   }
 
+  /** Cutscene-only audio is explicitly cancellable so skipping does not leave
+   * impact, rising noise or reconstruction tones running behind the game. */
+  private registerCataclysmVoice(source: AudioScheduledSourceNode, gain: GainNode): void {
+    this.cataclysmVoices.set(source, gain);
+    source.addEventListener('ended', () => {
+      this.cataclysmVoices.delete(source);
+      try { source.disconnect(); } catch { /* already disconnected */ }
+      if (![...this.cataclysmVoices.values()].includes(gain)) {
+        try { gain.disconnect(); } catch { /* already disconnected */ }
+      }
+    }, { once: true });
+  }
+
+  public stopCataclysmAudio(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const gains = new Set(this.cataclysmVoices.values());
+    for (const gain of gains) {
+      try {
+        gain.gain.cancelAndHoldAtTime(now);
+        gain.gain.setTargetAtTime(0.0001, now, 0.012);
+      } catch {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0.0001, now, 0.012);
+      }
+    }
+    for (const source of this.cataclysmVoices.keys()) {
+      try { source.stop(now + 0.08); } catch { /* source has already ended */ }
+    }
+    this.cataclysmVoices.clear();
+  }
+
+  /** Low filtered turbulence for fictional ejecta, not a reproduction of
+   * real sound in vacuum. Volume follows the existing SFX and master controls. */
+  public playExpansionRumble(duration = 5): void {
+    if (!this.enabled || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const seconds = Math.max(0.4, Math.min(12, Number.isFinite(duration) ? duration : 5));
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 0.8;
+    filter.frequency.setValueAtTime(720, now);
+    filter.frequency.exponentialRampToValueAtTime(95, now + seconds);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.23, now + Math.min(0.45, seconds / 3));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    this.registerCataclysmVoice(noise, gain);
+    noise.start(now);
+    noise.stop(now + seconds + 0.05);
+  }
+
   /**
    * Layered Supernova Tension Riser (sub swell + detuned harmonic rise + rushing stereo noise)
    */
@@ -472,6 +533,8 @@ export class CosmicAudioEngine {
     filter.connect(gain);
     gain.connect(this.sfxGain);
 
+    this.registerCataclysmVoice(osc, gain);
+    this.registerCataclysmVoice(osc2, gain);
     osc.start(now);
     osc2.start(now);
     osc.stop(now + duration + 0.25);
@@ -493,6 +556,7 @@ export class CosmicAudioEngine {
       n.connect(bp);
       bp.connect(ng);
       ng.connect(this.sfxGain);
+      this.registerCataclysmVoice(n, ng);
       n.start(now);
       n.stop(now + duration + 0.25);
     }
@@ -515,6 +579,7 @@ export class CosmicAudioEngine {
     subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.3);
     sub.connect(subGain);
     subGain.connect(this.sfxGain);
+    this.registerCataclysmVoice(sub, subGain);
     sub.start(now);
     sub.stop(now + 4.4);
 
@@ -533,6 +598,7 @@ export class CosmicAudioEngine {
       noise.connect(filter);
       filter.connect(noiseGain);
       noiseGain.connect(this.sfxGain);
+      this.registerCataclysmVoice(noise, noiseGain);
       noise.start(now);
       noise.stop(now + 4.4);
     }
@@ -556,6 +622,7 @@ export class CosmicAudioEngine {
       } else {
         cg.connect(this.sfxGain);
       }
+      this.registerCataclysmVoice(c, cg);
       c.start(now + 0.12 + idx * 0.09);
       c.stop(now + 3.3);
     });
@@ -595,6 +662,8 @@ export class CosmicAudioEngine {
     filter.connect(gain);
     gain.connect(this.sfxGain);
 
+    this.registerCataclysmVoice(osc, gain);
+    this.registerCataclysmVoice(osc2, gain);
     osc.start(now);
     osc2.start(now);
     osc.stop(now + 4.9);
@@ -634,6 +703,7 @@ export class CosmicAudioEngine {
       } else {
         g.connect(this.sfxGain);
       }
+      this.registerCataclysmVoice(osc, g);
       osc.start(now + 0.15);
       osc.stop(now + 5.6);
     });
@@ -669,6 +739,8 @@ export class CosmicAudioEngine {
     overG.connect(g);
     g.connect(this.sfxGain);
 
+    this.registerCataclysmVoice(osc, g);
+    this.registerCataclysmVoice(over, g);
     osc.start(now);
     over.start(now);
     osc.stop(now + 1.15);

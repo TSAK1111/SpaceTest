@@ -574,3 +574,224 @@ input[type=range]:focus-visible { outline-offset: 5px; }
     animation-iteration-count: 1 !important;
   }
 }
+
+/* ─── Evento cosmológico / sequence-only interface ─────────────────
+   The rendered scene stays dominant. No flashing elements or large modal
+   backgrounds; only the two narrow readout strips receive a contrast layer. */
+.cosmic-event-hud {
+  --event-accent: #bce9ff;
+  --event-muted: #b1c4d4;
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  isolation: isolate;
+  color: #f6f9ff;
+  font: 11px/1.4 'Share Tech Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  min-width: 0;
+}
+.cosmic-event-hud[data-chapter="1"] { --event-accent: #ffc58d; }
+.cosmic-event-hud[data-chapter="2"] { --event-accent: #ffe3c2; }
+.cosmic-event-hud[data-chapter="3"] { --event-accent: #ffc499; }
+.cosmic-event-hud[data-chapter="4"] { --event-accent: #c4b2ff; }
+.cosmic-event-hud[data-chapter="5"] { --event-accent: #b8accd; }
+.cosmic-event-hud[data-chapter="6"] { --event-accent: #f6de95; }
+.cosmic-event-hud[data-chapter="7"] { --event-accent: #a8efd4; }
+
+.cosmic-event-hud__top,
+.cosmic-event-hud__bottom {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 2vw, 30px);
+  justify-content: space-between;
+  padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
+  min-width: 0;
+}
+.cosmic-event-hud__top {
+  align-items: flex-start;
+  padding-top: max(14px, env(safe-area-inset-top));
+  padding-bottom: 25px;
+  background: linear-gradient(180deg, #050711e6, #05071180 62%, transparent);
+}
+.cosmic-event-hud__bottom {
+  align-items: flex-end;
+  padding-top: 46px;
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+  background: linear-gradient(0deg, #02040af7, #02040aba 60%, transparent);
+}
+.cosmic-event-hud__brand { display: flex; align-items: center; min-width: 0; gap: 9px; }
+.cosmic-event-hud__brand p { color: #edf5ff; font-size: 12px; font-weight: 600; margin: 0; letter-spacing: .08em; text-transform: uppercase; }
+.cosmic-event-hud__mark { display: inline-grid; grid-template-columns: repeat(3, 4px); gap: 3px; height: 16px; align-items: end; }
+.cosmic-event-hud__mark i { width: 4px; height: 5px; background: var(--event-accent); }
+.cosmic-event-hud__mark i:nth-child(2) { height: 10px; opacity: .8; }
+.cosmic-event-hud__mark i:nth-child(3) { height: 15px; opacity: .6; }
+.cosmic-event-hud__eyebrow,.cosmic-event-hud__chapter {
+  color: var(--event-muted);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  font-size: 9px;
+}
+.cosmic-event-hud__chapter { display: inline-flex; align-items: baseline; white-space: nowrap; gap: 4px; }
+.cosmic-event-hud__chapter strong { color: var(--event-accent); font-size: 21px; }
+.cosmic-event-hud__copy { min-width: 0; max-width: 52%; }
+.cosmic-event-hud__title-card { max-width: 100%; }
+.cosmic-event-hud__kicker { color: var(--event-accent); text-transform: uppercase; font-size: 9px; font-weight: 600; letter-spacing: .24em; }
+.cosmic-event-hud__title-card h2 {
+  font: 600 clamp(21px, 3vw, 44px)/1.07 'Orbitron', 'Share Tech Mono', sans-serif;
+  color: #fff;
+  margin: 4px 0 8px;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+  text-shadow: 0 2px 19px #000c;
+}
+.cosmic-event-hud__title-card h2:focus { outline: 0; }
+.cosmic-event-hud__title-card p {
+  font-size: clamp(11px, 1.15vw, 14px);
+  color: #e1e9f2;
+  line-height: 1.45;
+  margin: 0;
+  text-wrap: pretty;
+}
+.cosmic-event-hud__detail {
+  color: var(--event-accent);
+  font-size: 9px;
+  letter-spacing: .05em;
+  margin: 7px 0 0;
+  text-wrap: pretty;
+}
+.cosmic-event-hud__disclaimer {
+  color: var(--event-muted);
+  font-size: 9px;
+  line-height: 1.25;
+  margin: 8px 0 0;
+}
+.cosmic-event-hud__transport {
+  flex: 0 1 min(37%, 28rem);
+  min-width: min(260px, 42vw);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cosmic-event-hud__chapters {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 3px;
+  margin: 0 0 5px;
+  padding: 0;
+  color: var(--event-muted);
+}
+.cosmic-event-hud__chapters li {
+  min-width: 0;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 8px;
+  white-space: nowrap;
+}
+.cosmic-event-hud__chapter-label { text-overflow: ellipsis; overflow: hidden; max-width: 100%; }
+.cosmic-event-hud__chapter-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #b4d5eb26;
+  border: 1px solid #c1d9f245;
+}
+.cosmic-event-hud__chapters li[data-state=complete] .cosmic-event-hud__chapter-dot { background: #b4d5eb8f; border-color: transparent; }
+.cosmic-event-hud__chapters li[data-state=current] { color: var(--event-accent); font-weight: 600; }
+.cosmic-event-hud__chapters li[data-state=current] .cosmic-event-hud__chapter-dot {
+  background: var(--event-accent);
+  border-color: #fff;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--event-accent), transparent 65%);
+}
+.cosmic-event-hud__progress {
+  height: 4px;
+  border-radius: 40px;
+  background: #d3e6ff21;
+  overflow: hidden;
+}
+.cosmic-event-hud__progress > span {
+  height: 100%;
+  display: block;
+  background: var(--event-accent);
+  border-radius: inherit;
+  transition: width 180ms linear;
+}
+.cosmic-event-hud__progress-caption {
+  display: flex;
+  justify-content: space-between;
+  color: var(--event-muted);
+  font-size: 8px;
+  letter-spacing: .1em;
+  margin-top: 4px;
+}
+.cosmic-event-hud__actions { pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.cosmic-event-hud__action {
+  min-height: 35px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #080d1ae8;
+  border: 1px solid #b6c8e855;
+  color: #eff5ff;
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.15;
+  pointer-events: auto;
+  text-align: left;
+}
+.cosmic-event-hud__action:hover { background: #19283b; border-color: var(--event-accent); color: #fff; }
+.cosmic-event-hud__action--exit { color: var(--event-accent); border-color: var(--event-accent); }
+.cosmic-event-hud__action:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+@media (max-width: 800px) {
+  .cosmic-event-hud__top,
+  .cosmic-event-hud__bottom { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
+  .cosmic-event-hud__bottom { padding-top: 36px; }
+  .cosmic-event-hud__title-card h2 { margin-bottom: 5px; }
+  .cosmic-event-hud__title-card p { font-size: 10px; }
+  .cosmic-event-hud__transport { min-width: 0; flex-basis: 44%; }
+  .cosmic-event-hud__chapter-label { font-size: 7px; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .cosmic-event-hud__bottom {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 9px;
+    padding-top: 28px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .cosmic-event-hud__copy { max-width: 100%; }
+  .cosmic-event-hud__detail { font-size: 8px; margin-top: 4px; }
+  .cosmic-event-hud__disclaimer { font-size: 8px; margin-top: 5px; }
+  .cosmic-event-hud__transport { flex: none; gap: 6px; }
+  .cosmic-event-hud__actions { justify-content: stretch; }
+  .cosmic-event-hud__action { flex: 1 1 auto; justify-content: center; }
+  .cosmic-event-hud__chapter-label { font-size: 8px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .cosmic-event-hud__top { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 10px; }
+  .cosmic-event-hud__bottom { padding-top: 15px; padding-bottom: max(8px, env(safe-area-inset-bottom)); gap: 9px; }
+  .cosmic-event-hud__title-card h2 { font-size: 19px; margin-block: 2px; }
+  .cosmic-event-hud__title-card p { font-size: 9px; }
+  .cosmic-event-hud__detail { display: none; }
+  .cosmic-event-hud__disclaimer { margin-top: 4px; font-size: 8px; }
+  .cosmic-event-hud__transport { gap: 4px; }
+  .cosmic-event-hud__chapter-label { display: none; }
+  .cosmic-event-hud__chapter-dot { height: 5px; width: 5px; }
+  .cosmic-event-hud__action { min-height: 30px; padding: 4px 7px; }
+}
+@media (pointer: coarse) { .cosmic-event-hud__action { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-event-hud__progress > span { transition: none; }
+}

@@ -452,6 +452,7 @@ export const SURFACE_PROFILES: Record<string, SurfaceWorldProfile> = {
     ringColorB: '#bfa47a',
     ringOpacity: 0.88,
     hasAurora: true,
+    hasLightning: true,
     auroraColors: ['#38bdf8', '#c084fc'],
     particleColor: '#f5e6c4',
     particleOpacity: 0.32,

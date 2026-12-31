@@ -24,6 +24,7 @@
 import * as THREE from 'three';
 import { SurfaceWorldProfile } from './surfaceProfiles';
 import { getExplorationMode } from './surfaceTraversal';
+import { createSurfaceAmbience, surfaceStormPulse } from './surfaceAmbience';
 
 export interface RealSurfaceUpdateResult {
   sunElevDeg: number;
@@ -228,25 +229,6 @@ export function terrainHeightAt(
 
 const LANDER_X = 14;
 const LANDER_Z = -30;
-
-function createParticleTex(): THREE.CanvasTexture {
-  const size = 64;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    g.addColorStop(0, 'rgba(255,255,255,0.95)');
-    g.addColorStop(0.38, 'rgba(255,255,255,0.38)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 function createContactShadowTex(): THREE.CanvasTexture {
   const size = 128;
@@ -476,7 +458,6 @@ export function createRealSurfaceHorizon(
   const localHemiLight = new THREE.HemisphereLight(0x6699dd, 0x222633, 0);
   group.add(localSunLight, localHemiLight);
 
-  const particleTex = createParticleTex();
   const shadowTex = createContactShadowTex();
 
   let currentProfile = initialProfile;
@@ -493,7 +474,10 @@ export function createRealSurfaceHorizon(
   let lastGridSnapX = Number.NaN;
   let lastGridSnapZ = Number.NaN;
   let ridgeMats: THREE.ShaderMaterial[] = [];
-  let particlePoints: THREE.Points | null = null;
+  let surfaceAmbience: ReturnType<typeof createSurfaceAmbience> | null = null;
+  const reducedMotion = typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const stormState = { strength:0, bearing:0 };
+  const stormHeading = new THREE.Vector2(1,0);
   let prominenceGroup: THREE.Group | null = null;
   let propGroup: THREE.Group | null = null;
   let rockInstanced: THREE.InstancedMesh | null = null;
@@ -506,7 +490,7 @@ export function createRealSurfaceHorizon(
   let beaconTipMat: THREE.MeshBasicMaterial | null = null;
   const beaconBaseColor = new THREE.Color(0xffb347);
   let meteors: MeteorItem[] = [];
-  let meteorCooldown = 2.4;
+  let meteorCooldown = 7.5;
 
   // Terrain grid configuration: 1200×1200 m (r = 600) smoothly wrapped around walker!
   const TERRAIN_SIZE = 1200;
@@ -689,6 +673,8 @@ export function createRealSurfaceHorizon(
   };
 
   const clear = () => {
+    surfaceAmbience?.dispose();
+    surfaceAmbience=null;
     const keepLights = new Set<THREE.Object3D>([localSunLight, localHemiLight]);
     for (let i = group.children.length - 1; i >= 0; i--) {
       if (!keepLights.has(group.children[i])) {
@@ -705,7 +691,6 @@ export function createRealSurfaceHorizon(
     terrainGeo = null;
     rockColliders.length = 0;
     ridgeMats = [];
-    particlePoints = null;
     prominenceGroup = null;
     propGroup = null;
     rockInstanced = null;
@@ -713,6 +698,7 @@ export function createRealSurfaceHorizon(
     landerGroup = null;
     beaconTipMat = null;
     meteors = [];
+    meteorCooldown = 7.5;
     lastGridSnapX = Number.NaN;
     lastGridSnapZ = Number.NaN;
     lastPropSnapX = Number.NaN;
@@ -745,7 +731,8 @@ export function createRealSurfaceHorizon(
         uAtmoDensity: { value: profile.atmoDensity },
         uAtmoAlpha: { value: 0.72 },
         uDuskFactor: { value: 0.5 },
-        uLightning: { value: 0 }
+        uLightning: { value: 0 },
+        uStormHeading: { value: stormHeading }
       },
       vertexShader: `
         varying vec3 vDir;
@@ -765,9 +752,11 @@ export function createRealSurfaceHorizon(
         uniform float uAtmoAlpha;
         uniform float uDuskFactor;
         uniform float uLightning;
+        uniform vec2 uStormHeading;
         varying vec3 vDir;
 
         void main() {
+          if (uAtmoDensity < 0.06) discard;
           vec3 d = normalize(vDir);
           if (d.y < -0.18) discard;
           float elev = max(0.0, d.y);
@@ -792,8 +781,10 @@ export function createRealSurfaceHorizon(
 
           // Subtle lightning flashes inside Venus / Jupiter storm decks
           if (uLightning > 0.01) {
-            float flash = pow(max(0.0, sin(d.x * 3.8 + uTime * 2.4)), 4.0) * (1.0 - elev * 0.42);
-            col += vec3(0.86, 0.94, 1.0) * uLightning * flash * 0.52;
+            vec2 horizontal = normalize(d.xz+vec2(.00001));
+            float region=pow(max(0.0,dot(horizontal,uStormHeading)),20.0);
+            float lowCloud=exp(-pow((elev-.21)/.23,2.0));
+            col += vec3(0.75,0.87,1.0)*uLightning*region*lowCloud*.65;
           }
 
           float alpha = uAtmoAlpha * (0.28 + horizonBand * 0.72) * clamp(uAtmoDensity, 0.0, 1.25);
@@ -813,6 +804,7 @@ export function createRealSurfaceHorizon(
     });
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
     atmoMesh.renderOrder = 2;
+    atmoMesh.visible = profile.atmoDensity >= .06;
     atmoMesh.frustumCulled = false;
     group.add(atmoMesh);
     disposables.push(atmoGeo, atmoMat);
@@ -826,7 +818,10 @@ export function createRealSurfaceHorizon(
           uCoverage: { value: profile.cloudCoverage },
           uCloudColor: { value: new THREE.Color(...profile.cloudColorDay) },
           uSunDir: { value: new THREE.Vector3(0, 0.3, -1) },
-          uOpacity: { value: 0.78 }
+          uOpacity: { value: 0.78 },
+          uCloudBands: { value: profile.terrainType === 'clouds' ? 1 : 0 },
+          uLightning: { value: 0 },
+          uStormHeading: { value: stormHeading }
         },
         vertexShader: `
           varying vec3 vDir;
@@ -841,6 +836,9 @@ export function createRealSurfaceHorizon(
           uniform vec3 uCloudColor;
           uniform vec3 uSunDir;
           uniform float uOpacity;
+          uniform float uCloudBands;
+          uniform float uLightning;
+          uniform vec2 uStormHeading;
           varying vec3 vDir;
 
           float hash(vec2 p) {
@@ -872,12 +870,19 @@ export function createRealSurfaceHorizon(
             if (d.y < 0.035) discard;
             vec2 uv = d.xz / (d.y + 0.16) * 1.5;
             uv.x += uTime;
+            uv.x+=uCloudBands*.38*sin(uv.y*2.8-uTime*.65);
+            uv.y+=uCloudBands*.20*sin(uv.x*1.1+uTime*.37);
             float n = fbm(uv);
             float n2 = fbm(uv * 2.35 - vec2(uTime * 0.45, 0.22));
             float density = smoothstep(1.0 - uCoverage * 1.08, 1.0 - uCoverage * 0.22, n * 0.72 + n2 * 0.34);
             float horizonFade = smoothstep(0.035, 0.20, d.y);
             float sunRim = pow(max(0.0, dot(d, normalize(uSunDir))), 5.0) * 0.65;
             vec3 col = uCloudColor * (0.84 + sunRim + n2 * 0.24);
+            float lanes=.76+.24*sin(uv.y*3.7+n*4.9);
+            density*=mix(1.0,lanes,uCloudBands*.72);
+            float region=pow(max(0.0,dot(normalize(d.xz+vec2(.00001)),uStormHeading)),17.0);
+            float stormGlow=uLightning*region*exp(-pow((d.y-.22)/.26,2.0));
+            col+=vec3(.73,.82,1.0)*stormGlow*(.22+.58*density);
             float alpha = density * horizonFade * uOpacity;
             if (alpha < 0.008) discard;
             gl_FragColor = vec4(col, alpha);
@@ -914,12 +919,15 @@ export function createRealSurfaceHorizon(
           uOpacity: { value: 0 }
         },
         vertexShader: `
+          uniform float uTime;
           varying vec2 vUv;
           void main() {
             vUv = uv;
             vec3 p = position;
-            p.x += sin(uv.x * 16.0) * 58.0;
-            p.z += cos(uv.x * 12.0) * 44.0;
+            float ripple=sin(uv.x*16.0+uTime*.18)*58.0+sin(uv.x*38.0-uTime*.11)*18.0;
+            p.x += ripple;
+            p.z += cos(uv.x*12.0-uTime*.12)*44.0;
+            p.y += sin(uv.x*14.0+uTime*.21)*28.0*sin(uv.y*3.14159);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
           }
         `,
@@ -952,6 +960,12 @@ export function createRealSurfaceHorizon(
       aurora.rotation.y = Math.PI * 0.5;
       aurora.renderOrder = 4;
       group.add(aurora);
+      const secondCurtain = new THREE.Mesh(aGeo,auroraMat);
+      secondCurtain.rotation.y=-Math.PI*.42;
+      secondCurtain.position.y=265;
+      secondCurtain.scale.set(.83,.66,.83);
+      secondCurtain.renderOrder=4;
+      group.add(secondCurtain);
       disposables.push(aGeo, auroraMat);
     }
 
@@ -1326,32 +1340,10 @@ export function createRealSurfaceHorizon(
       disposables.push(geo, rMat);
     }
 
-    // 10. Multi-Layer Wind-Driven Foreground Atmospheric Motes (dust, diamond ice, solar sparks)
-    const pCount = profile.atmoDensity < 0.06 ? 0 : 340;
-    const pGeo = new THREE.BufferGeometry();
-    const pArr = new Float32Array(pCount * 3);
-    for (let i = 0; i < pCount; i++) {
-      const r = 4 + Math.random() * 68;
-      const th = Math.random() * Math.PI * 2;
-      pArr[i * 3] = Math.cos(th) * r;
-      pArr[i * 3 + 1] = -2 + Math.random() * 24;
-      pArr[i * 3 + 2] = Math.sin(th) * r;
-    }
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
-    const pMat = new THREE.PointsMaterial({
-      map: particleTex,
-      color: new THREE.Color(profile.particleColor),
-      size: Math.max(0.24, profile.particleSize * 0.22),
-      transparent: true,
-      opacity: Math.min(0.85, profile.particleOpacity * 1.15),
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false
-    });
-    particlePoints = new THREE.Points(pGeo, pMat);
-    particlePoints.renderOrder = 9;
-    group.add(particlePoints);
-    disposables.push(pGeo, pMat);
+    // 10. World-specific advection and science props. Fine particles and
+    // wind wisps advance on the GPU; airless worlds have no airborne particles.
+    surfaceAmbience=createSurfaceAmbience(profile,(x,z)=>terrainHeightAt(x,z,profile));
+    group.add(surfaceAmbience.group);
 
     // Build initial terrain & props around origin
     rebuildTerrainGeometry(0, 0);
@@ -1383,7 +1375,7 @@ export function createRealSurfaceHorizon(
     isBlocked(wx, wz) {
       if (getExplorationMode(currentProfile) !== 'walk') return false;
       const lx = wx - LANDER_X, lz = wz - LANDER_Z;
-      if (lx * lx + lz * lz < 2.25 * 2.25) return true;
+      if (lx * lx + lz * lz < 2.25 * 2.25 || surfaceAmbience?.isBlocked(wx,wz)) return true;
       for (let i = 0; i < rockColliders.length; i += 3) {
         const dx = wx - rockColliders[i], dz = wz - rockColliders[i + 1];
         if (dx * dx + dz * dz < rockColliders[i + 2]) return true;
@@ -1392,7 +1384,8 @@ export function createRealSurfaceHorizon(
     },
     update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
-      if (!paused) elapsed += safeDt;
+      const motionAllowed = !paused && !reducedMotion?.matches;
+      if (motionAllowed) elapsed += safeDt;
 
       // Anchor horizon rig at walker's base position along the planet's local Zenith normal
       group.position.copy(anchorPos);
@@ -1464,9 +1457,10 @@ export function createRealSurfaceHorizon(
           : Math.min(0.86, nightF * 0.08 + duskF * 0.60 + dayF * 0.74);
 
       let lightning = 0;
-      if (currentProfile.hasLightning && !paused) {
-        const p = Math.sin(elapsed * 13.3) * Math.sin(elapsed * 4.1);
-        if (p > 0.925) lightning = (p - 0.925) * 12.0;
+      if (currentProfile.hasLightning && motionAllowed) {
+        surfaceStormPulse(elapsed,currentProfile.id,stormState);
+        lightning=stormState.strength;
+        stormHeading.set(Math.cos(stormState.bearing),Math.sin(stormState.bearing));
       }
 
       if (atmoMat) {
@@ -1487,6 +1481,7 @@ export function createRealSurfaceHorizon(
           .lerp(highMix.setRGB(...currentProfile.cloudColorDusk), duskF * 0.95)
           .lerp(groundMix.setRGB(...currentProfile.cloudColorDay), dayF);
         cloudMat.uniforms.uCloudColor.value.copy(cloudMix);
+        cloudMat.uniforms.uLightning.value = lightning;
         cloudMat.uniforms.uOpacity.value = Math.min(0.86, 0.20 + dayF * 0.56 + duskF * 0.36);
       }
 
@@ -1495,13 +1490,14 @@ export function createRealSurfaceHorizon(
         auroraMat.uniforms.uOpacity.value = Math.max(0, nightF * 0.68 + duskF * 0.22);
       }
 
-      if (prominenceGroup && !paused) {
+      if (prominenceGroup && motionAllowed) {
         prominenceGroup.rotation.y += safeDt * 0.018;
       }
 
-      // Shooting-star meteors streaking across night/dusk/airless skies
-      if (!paused) {
-        const allowMeteors = currentProfile.atmoDensity > 0.10 && (nightF > 0.25 || duskF > 0.35);
+      // Sparse atmospheric meteors on terrestrial worlds only.
+      if (motionAllowed) {
+        const allowMeteors = (currentProfile.id === 'earth' || currentProfile.id === 'mars' || currentProfile.id === 'venus')
+          && (nightF > 0.25 || duskF > 0.35);
         if (allowMeteors) {
           meteorCooldown -= safeDt;
           if (meteorCooldown <= 0) {
@@ -1522,7 +1518,7 @@ export function createRealSurfaceHorizon(
               );
               slot.mesh.visible = true;
             }
-            meteorCooldown = 1.8 + Math.random() * 3.6;
+            meteorCooldown = 9.5 + Math.random() * 12.0;
           }
         }
         for (const m of meteors) {
@@ -1537,6 +1533,10 @@ export function createRealSurfaceHorizon(
             m.mesh.visible = false;
           }
         }
+      }
+
+      if (reducedMotion?.matches) {
+        for(const m of meteors){ m.active=false;m.mesh.visible=false; }
       }
 
       if (terrainMat) {
@@ -1558,11 +1558,8 @@ export function createRealSurfaceHorizon(
         rm.uniforms.uFogColor.value.copy(mixHorizon);
       }
 
-      if (particlePoints && !paused) {
-        particlePoints.rotation.y += safeDt * currentProfile.particleSpeed * 0.028;
-      }
-
       const groundY = terrainHeightAt(walkX, walkZ, currentProfile);
+      surfaceAmbience?.update(elapsed,walkX,walkZ,groundY,Math.min(1,dayF+duskF*.54+.15));
       const dxL = LANDER_X - walkX;
       const dzL = LANDER_Z - walkZ;
       const landmarkDistM = Math.hypot(dxL, dzL);
@@ -1574,7 +1571,6 @@ export function createRealSurfaceHorizon(
     },
     dispose() {
       clear();
-      particleTex.dispose();
       shadowTex.dispose();
       group.remove(localSunLight, localHemiLight);
       scene.remove(group);

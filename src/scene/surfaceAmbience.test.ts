@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { surfaceAmbientPreset, surfaceStormPulse, createSurfaceAmbience } from './surfaceAmbience';
+import { SURFACE_PROFILES } from './surfaceProfiles';
+
+test('vacuum surfaces contain research instrumentation but no airborne material',()=>{
+  for(const id of ['moon','mercury']){
+    const p=surfaceAmbientPreset(SURFACE_PROFILES[id]);
+    assert.equal(p.kind,'vacuum');
+    assert.equal(p.particles+p.wisps,0);
+    assert.equal(p.research,true);
+  }
+});
+test('Earth, Mars, and cloud decks have distinct scale and wind',()=>{
+  const earth=surfaceAmbientPreset(SURFACE_PROFILES.earth);
+  const mars=surfaceAmbientPreset(SURFACE_PROFILES.mars);
+  const jupiter=surfaceAmbientPreset(SURFACE_PROFILES.jupiter);
+  assert.equal(earth.grass,true);assert.equal(mars.grass,false);
+  assert.equal(mars.kind,'dust');assert.equal(jupiter.kind,'cloud');
+  assert.ok(jupiter.height>mars.height && mars.speed>earth.speed);
+  assert.ok(surfaceAmbientPreset(SURFACE_PROFILES.pluto).particles<mars.particles);
+});
+test('storm pulse bounded and infrequent, without fast strobing',()=>{
+  let above=0;
+  let prev=0;
+  let transitions=0;
+  for(let t=0;t<120;t+=.05){
+    const {strength,bearing}=surfaceStormPulse(t,'jupiter');
+    assert.ok(strength>=0&&strength<=.62);
+    assert.ok(bearing>=0&&bearing<Math.PI*2);
+    if(strength>.1){above++;if(prev<=.1)transitions++;}
+    prev=strength;
+  }
+  assert.ok(above>0 && above<240);
+  assert.ok(transitions>=1&&transitions<=6);
+});
+test('ambient objects are bounded and reused; disposal removes every child',()=>{
+  const earth=createSurfaceAmbience(SURFACE_PROFILES.earth,()=>0);
+  const original=earth.group.children.slice();
+  for(let i=0;i<40;i++)earth.update(i*.1,i*3,-i*3,0,.9);
+  assert.deepEqual(earth.group.children,original);
+  earth.dispose();
+  assert.equal(earth.group.children.length,0);
+  const moon=createSurfaceAmbience(SURFACE_PROFILES.moon,()=>0);
+  moon.update(2,0,0,0,.8);
+  assert.equal(moon.group.children.length,1);
+  assert.equal(moon.group.children[0].name,'surface-research-rover');
+  moon.dispose();
+});

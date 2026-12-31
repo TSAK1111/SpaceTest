@@ -192,3 +192,34 @@ npm run build
 ```
 
 O build agora gera somente `dist/`, com fallback 404 e `.nojekyll`. O workflow do GitHub Actions testa e publica esse diretório a partir da branch `main`. A configuração de renderização é armazenada localmente no navegador; nenhum cadastro é necessário.
+
+## Cataclismo cósmico e espaço profundo
+
+A edição de eventos acrescenta um atlas de fenômenos distantes com três alvos
+selecionáveis em câmera livre, quatro associações de estrelas, nebulosas com
+camadas animadas e caudas de cometas curvas. Use **Controles → Atlas do espaço
+profundo** para observar um sistema binário, uma fonte de acreção ou um
+remanescente de supernova. O atlas tem controle próprio de visibilidade.
+
+Na superfície, há correntes de poeira e nuvens específicas de cada mundo,
+vegetação instanciada na Terra, auroras, relâmpagos distantes e equipamentos de
+pesquisa animados na Lua e em outros mundos rochosos sem atmosfera. Os efeitos
+respeitam pausa e preferências de movimento reduzido.
+
+O botão **Supernova / Cataclismo** inicia uma sequência cinematográfica
+**fictícia**, não uma previsão sobre o Sol ou o universo real:
+
+1. Aproximação da anomalia e instabilidade das órbitas.
+2. Contração estelar e intensificação da coroa.
+3. Ignição e clarão único, limitado.
+4. Frentes de choque esféricas, plasma e ejeção radial.
+5. Gás, filamentos e nebulosa em expansão.
+6. Remanescente compacto e jatos polares.
+7. Reconstrução gradual dos corpos e das órbitas.
+8. Epílogo com opção de repetir ou voltar à exploração.
+
+A animação usa partículas e deformações procedurais na GPU, limites por
+qualidade gráfica, estados determinísticos e restauração dos ajustes anteriores
+ao encerrar. Também permite saltar para o impacto ou sair com Esc. Os efeitos
+sonoros são sintetizados pelo mecanismo Web Audio já existente e respeitam o
+controle de áudio; não representam propagação real de som no vácuo.
