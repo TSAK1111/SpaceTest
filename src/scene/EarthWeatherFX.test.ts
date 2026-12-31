@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {buildEarthRainGeometry,buildEarthSnowGeometry,createEarthWeatherFX,isEarthRainSheltered,EARTH_RAIN_ROOF} from './EarthWeatherFX';
+import {buildEarthRainGeometry,buildEarthSnowGeometry,createEarthWeatherFX,isEarthRainSheltered,EARTH_RAIN_ROOF,EARTH_RAIN_ROOFS} from './EarthWeatherFX';
 import {createEarthWeatherController} from './earthWeather';
 test('rain geometry is deterministic, paired and finite',()=>{
  const a=buildEarthRainGeometry(20),b=buildEarthRainGeometry(20);
@@ -36,5 +36,22 @@ test('volumetric snow uses stable mixed-depth geometry, quality and shelter',()=
  fx.update(frame);assert.ok(fx.snowflakes.visible&&!fx.rain.visible);assert.equal(fx.snowflakes.geometry.drawRange.count,2300);
  assert.equal(fx.snowflakes.material.uniforms.uSheltered.value,1);
  const fall=fx.snowflakes.material.uniforms.uFall.value;fx.update({...frame,reducedMotion:true});assert.equal(fx.snowflakes.material.uniforms.uFall.value,fall);
+ fx.dispose();
+});
+
+test('all four station roofs shelter rain and snow, with shared world-space shader masks',()=>{
+ const fx=createEarthWeatherFX(new THREE.Group(),{quality:'low'});
+ assert.equal(EARTH_RAIN_ROOFS.length,4);
+ for(const roof of EARTH_RAIN_ROOFS){
+  assert.ok(isEarthRainSheltered(roof.x,roof.z));
+  assert.ok(isEarthRainSheltered(roof.x+roof.halfX*.8,roof.z));
+  assert.ok(!isEarthRainSheltered(roof.x+roof.halfX+1.2,roof.z));
+ }
+ assert.equal(fx.rain.material.uniforms.uRoofBounds.value.length,4);
+ assert.equal(fx.rain.material.uniforms.uRoofTops.value.length,4);
+ assert.equal(fx.snowflakes.material.uniforms.uRoofBounds,fx.rain.material.uniforms.uRoofBounds);
+ const c=createEarthWeatherController('snow'),lodge=EARTH_RAIN_ROOFS[1];
+ fx.update({time:1,dt:.05,walkX:lodge.x,walkZ:lodge.z,observerHeight:145,weather:c.state,quality:'low'});
+ assert.equal(fx.snowflakes.material.uniforms.uSheltered.value,1);
  fx.dispose();
 });

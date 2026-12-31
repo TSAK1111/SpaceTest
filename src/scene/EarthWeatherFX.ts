@@ -3,7 +3,7 @@
  * One batched line draw, no per-drop meshes/CPU updates. */
 import * as THREE from 'three';
 import type {EarthWeatherState} from './earthWeather';
-import {EARTH_HABITAT_X,EARTH_HABITAT_Z,EARTH_WATER_LEVEL,earthTerrainHeight,earthWaterDepth} from './earthTerrain';
+import {EARTH_HABITAT_X,EARTH_HABITAT_Z,EARTH_LANDMARKS,EARTH_WATER_LEVEL,earthTerrainHeight,earthWaterDepth} from './earthTerrain';
 import type {EarthSkyQuality} from './EarthAtmosphereFX';
 export interface EarthWeatherFrame {
  time:number;dt:number;walkX:number;walkZ:number;observerHeight:number;
@@ -16,9 +16,18 @@ export interface EarthWeatherFXHandle {
  ripples:THREE.InstancedMesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
  update(frame:EarthWeatherFrame):void;dispose():void;
 }
-export const EARTH_RAIN_ROOF={x:EARTH_HABITAT_X,z:EARTH_HABITAT_Z,halfX:4.75,halfZ:3.3};
+export const EARTH_RAIN_ROOF={x:EARTH_HABITAT_X,z:EARTH_HABITAT_Z,halfX:4.75,halfZ:3.3,roofTop:5.2};
+// A precipitation mask is required for every real roof, not just Aurora.
+// Exact plan dimensions follow the station eaves; the conservative top height
+// suppresses flakes below the roof while keeping snowfall above it visible.
+export const EARTH_RAIN_ROOFS=Object.freeze([
+ EARTH_RAIN_ROOF,
+ {x:EARTH_LANDMARKS.ranger.x,z:EARTH_LANDMARKS.ranger.z,halfX:4.82,halfZ:3.64,roofTop:5.3},
+ {x:EARTH_LANDMARKS.station.x,z:EARTH_LANDMARKS.station.z,halfX:4.06,halfZ:3.11,roofTop:4.9},
+ {x:EARTH_LANDMARKS.observatory.x,z:EARTH_LANDMARKS.observatory.z,halfX:4.61,halfZ:3.51,roofTop:6.2}
+]);
 export function isEarthRainSheltered(x:number,z:number){
- return Math.abs(x-EARTH_RAIN_ROOF.x)<EARTH_RAIN_ROOF.halfX&&Math.abs(z-EARTH_RAIN_ROOF.z)<EARTH_RAIN_ROOF.halfZ;
+ return EARTH_RAIN_ROOFS.some(r=>Math.abs(x-r.x)<r.halfX&&Math.abs(z-r.z)<r.halfZ);
 }
 function random(seed:number){let x=seed>>>0;return()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};}
 export function buildEarthRainGeometry(count:number){
@@ -35,8 +44,8 @@ attribute vec2 aDrop;
 uniform vec2 uObserver;
 uniform vec2 uWind;
 uniform vec2 uDrift;
-uniform vec2 uRoofCenter;
-uniform float uRoofHeight;
+uniform vec4 uRoofBounds[4];
+uniform float uRoofTops[4];
 uniform float uHeight;
 uniform float uFall;
 uniform float uRain;
@@ -59,8 +68,11 @@ void main(){
  float distanceToEye=length(p-vec3(0.,uHeight,0.));
  float fade=smoothstep(.30,.85,distanceToEye)*(1.-smoothstep(10.,16.,distanceToEye));
  vec2 world=p.xz+uObserver;
- vec2 roof=abs(world-uRoofCenter);
- float cabin=step(roof.x,4.75)*step(roof.y,3.3)*step(p.y,uRoofHeight);
+ float cabin=0.;
+ for(int i=0;i<4;i++){
+  vec2 roof=abs(world-uRoofBounds[i].xy);
+  cabin=max(cabin,step(roof.x,uRoofBounds[i].z)*step(roof.y,uRoofBounds[i].w)*step(p.y,uRoofTops[i]));
+ }
  // If the viewer is inside, no drop may appear in their immediate interior.
  float inside=uSheltered*(1.-smoothstep(2.0,3.1,distanceToEye));
  vAlpha=fade*(1.-cabin)*(1.-inside)*smoothstep(1.-uRain-.20,1.-uRain+.04,aDrop.y);
@@ -87,7 +99,7 @@ export function buildEarthSnowGeometry(count:number){
 const snowVertex=`
 attribute vec3 aFlake;
 uniform vec2 uObserver;uniform vec2 uWind;uniform vec2 uDrift;uniform float uHeight;uniform float uFall;
-uniform float uSnow;uniform float uSheltered;uniform float uRoofHeight;uniform vec2 uRoofCenter;
+uniform float uSnow;uniform float uSheltered;uniform vec4 uRoofBounds[4];uniform float uRoofTops[4];
 varying float vAlpha;varying float vShape;varying float vPhase;
 void main(){
  float farLayer=aFlake.x;
@@ -102,8 +114,12 @@ void main(){
  p.xz+=tumble+uWind*sin(phase*.52)*.11;
  float dist=length(p-vec3(0.,uHeight,0.));
  float fade=smoothstep(.28,.90,dist)*(1.-smoothstep(mix(9.,26.,farLayer),mix(16.,43.,farLayer),dist));
- vec2 roof=abs(p.xz+uObserver-uRoofCenter);
- float cabin=step(roof.x,4.75)*step(roof.y,3.3)*step(p.y,uRoofHeight);
+ vec2 world=p.xz+uObserver;
+ float cabin=0.;
+ for(int i=0;i<4;i++){
+  vec2 roof=abs(world-uRoofBounds[i].xy);
+  cabin=max(cabin,step(roof.x,uRoofBounds[i].z)*step(roof.y,uRoofBounds[i].w)*step(p.y,uRoofTops[i]));
+ }
  float inside=uSheltered*(1.-smoothstep(2.,3.3,dist));
  float density=smoothstep(1.-uSnow-.13,1.-uSnow+.07,aFlake.z);
  vec4 mv=modelViewMatrix*vec4(p,1.);
@@ -135,8 +151,8 @@ export function createEarthWeatherFX(parent:THREE.Group,options:{quality?:EarthS
  const geometry=buildEarthRainGeometry(count);
  const material=new THREE.ShaderMaterial({uniforms:{
   uObserver:{value:new THREE.Vector2()},uWind:{value:new THREE.Vector2()},uDrift:{value:new THREE.Vector2()},
-  uRoofCenter:{value:new THREE.Vector2(EARTH_RAIN_ROOF.x,EARTH_RAIN_ROOF.z)},
-  uRoofHeight:{value:earthTerrainHeight(EARTH_RAIN_ROOF.x,EARTH_RAIN_ROOF.z)+5.2},
+  uRoofBounds:{value:EARTH_RAIN_ROOFS.map(r=>new THREE.Vector4(r.x,r.z,r.halfX,r.halfZ))},
+  uRoofTops:{value:EARTH_RAIN_ROOFS.map(r=>earthTerrainHeight(r.x,r.z)+r.roofTop)},
   uHeight:{value:20},uFall:{value:0},uRain:{value:0},uLightning:{value:0},uSheltered:{value:0},uReduced:{value:0}
  },vertexShader:rainVertex,fragmentShader:rainFragment,transparent:true,depthTest:true,depthWrite:false,fog:false,toneMapped:false});
  const rain=new THREE.LineSegments(geometry,material);rain.name='world-pinned-rain-streaks';rain.frustumCulled=false;rain.renderOrder=10;group.add(rain);
@@ -146,7 +162,7 @@ export function createEarthWeatherFX(parent:THREE.Group,options:{quality?:EarthS
  const snowMaterial=new THREE.ShaderMaterial({uniforms:{
   uObserver:{value:new THREE.Vector2()},uWind:{value:new THREE.Vector2()},uDrift:{value:new THREE.Vector2()},
   uHeight:{value:20},uFall:{value:0},uSnow:{value:0},uLightning:{value:0},uSheltered:{value:0},
-  uRoofCenter:{value:material.uniforms.uRoofCenter.value},uRoofHeight:{value:material.uniforms.uRoofHeight.value}
+  uRoofBounds:material.uniforms.uRoofBounds,uRoofTops:material.uniforms.uRoofTops
  },vertexShader:snowVertex,fragmentShader:snowFragment,transparent:true,depthTest:true,depthWrite:false,toneMapped:false,fog:false});
  const snowflakes=new THREE.Points(snowGeometry,snowMaterial);snowflakes.name='volumetric-snow-near-far';snowflakes.frustumCulled=false;snowflakes.renderOrder=10.1;snowflakes.visible=false;group.add(snowflakes);
  // Sparse ground-contact droplets: world anchored in 4m snapped cells.
