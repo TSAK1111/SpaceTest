@@ -11,3 +11,12 @@ test('wildlife uses finite folded wing geometry and updates without new meshes',
   assert.deepEqual(fx.group.children,original);
   fx.dispose();assert.equal(fx.group.children.length,0);
 });
+
+test('calm evening fireflies are budgeted and vanish in storms',()=>{
+  const fx=createEarthFauna(()=>184);
+  const stars=fx.group.getObjectByName('calm-evening-fireflies') as THREE.Points;
+  fx.update(1,-197,-108,.18,.1,0,'low');
+  assert.ok(stars.visible);assert.equal(stars.geometry.drawRange.count,8);
+  fx.update(2,-197,-108,.18,.8,.8,'high');assert.equal(stars.visible,false);
+  fx.dispose();
+});

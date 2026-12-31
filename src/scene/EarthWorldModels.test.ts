@@ -81,3 +81,26 @@ test('Earth vegetation and shadow settings affect real instance counts without r
   assert.equal(shadow?.visible,true);
   fx.dispose();
 });
+
+test('three new stations have real stairs, clear doorways, wall collisions and terrain anchored models',async()=>{
+  const {EARTH_STATIONS}=await import('./EarthWorldModels');
+  const {EARTH_LANDMARKS}=await import('./earthTerrain');
+  assert.deepEqual(EARTH_STATIONS.map(s=>s.id),['camp','lodge','science','ridge']);
+  const fx=createEarthWorldModels({sample:sampleEarthTerrain,softwareGl:true});
+  for(const s of EARTH_STATIONS.slice(1)){
+    fx.update(s.x,s.z+9,0,.35);
+    const group=fx.group.getObjectByName('earth-station-'+s.id);
+    assert.ok(group?.visible);
+    assert.ok(Math.abs(group!.position.x)<1e-6&&Math.abs(group!.position.z+9)<1e-6);
+    assert.ok(Math.abs(group!.position.y-sampleEarthTerrain(s.x,s.z).height)<1e-6);
+    const z=s.id==='science'?2.55:s.id==='lodge'?3.05:3.0;
+    assert.equal(fx.isBlocked(s.x,s.z+z),false,'central entrance remains open');
+    assert.equal(fx.isBlocked(s.x+2,s.z+z),true,'visible front wall collides');
+    assert.ok(fx.walkableHeight(s.x,s.z+z)!>sampleEarthTerrain(s.x,s.z+z).height);
+    assert.ok(fx.walkableHeight(s.x,s.interactZ)!==null);
+    assert.equal(fx.isBlocked(s.interactX,s.interactZ),false);
+    assert.ok(fx.walkableHeight(s.x+25,s.z)===null);
+  }
+  assert.ok(EARTH_LANDMARKS.ranger.x===EARTH_STATIONS[1].x);
+  fx.dispose();assert.equal(fx.group.children.length,0);
+});

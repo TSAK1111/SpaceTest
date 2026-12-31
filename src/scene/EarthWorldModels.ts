@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EARTH_HABITAT_X,EARTH_HABITAT_Z } from './earthTerrain';
 import type { EarthDetail } from '../utils/earthGraphics';
+import {buildEarthStationModels, EARTH_STATIONS, isStationPreserve, type EarthStation} from './EarthStationModels';
+export { EARTH_STATIONS } from './EarthStationModels';
 
 export interface EarthModelSample {
   height: number;
@@ -22,6 +24,7 @@ export interface EarthWorldModelOptions {
 }
 export interface EarthWorldModelHandle {
   group: THREE.Group;
+  readonly stations:readonly EarthStation[];
   update(walkX:number,walkZ:number,time?:number,light?:number,wind?:number,wet?:number,detail?:EarthDetail,shadows?:boolean):void;
   isBlocked(x:number,z:number):boolean;
   walkableHeight(x:number,z:number):number|null;
@@ -397,6 +400,44 @@ function buildHabitat(options:EarthWorldModelOptions,x:number,z:number,resources
     addMesh(group,'folded-paper-pendant',shade,lamp,[xx,deck+2.52,-.7],[Math.PI,0,0]);
     const bulb=use(resources,new THREE.SphereGeometry(.095,9,6));addMesh(group,'warm-pendant-light',bulb,lamp,[xx,deck+2.38,-.7]);
   }
+  // A lived-in galley and reading corner: original alpine stationery,
+  // ceramic cups, enamel kettle, tactile woven floor and warm interior lights.
+  const woven=mat('woven-sand-rug',0xc6ab85,.98),wovenDark=mat('woven-ink-stripe',0x5f6764,.98);
+  boxes.box(woven,[.52,deck+.082,.50],[2.85,.018,2.35]);
+  for(const zz of [-.58,-.39,1.38,1.57])boxes.box(wovenDark,[.52,deck+.094,zz],[2.76,.012,.052]);
+  for(const xx of [-.76,1.8])boxes.box(wovenDark,[xx,deck+.094,.50],[.055,.012,2.24]);
+  const kitchenX=2.82,kitchenZ=-2.49;
+  boxes.box(timber,[kitchenX,deck+.47,kitchenZ],[2.25,.88,.62]);
+  boxes.box(walls,[kitchenX,deck+.96,kitchenZ],[2.34,.10,.68]);
+  for(let j=0;j<3;j++){const xx=kitchenX-.73+j*.73;boxes.box(timberDark,[xx,deck+.48,kitchenZ+.325],[.69,.78,.04]);boxes.box(metal,[xx,deck+.79,kitchenZ+.356],[.24,.036,.035]);}
+  boxes.box(rubber,[kitchenX-.65,deck+1.027,kitchenZ],[.55,.032,.47]);boxes.box(metal,[kitchenX+.48,deck+1.04,kitchenZ],[.45,.044,.35]);
+  rods.rod(metal,[kitchenX+.48,deck+1.055,kitchenZ-.05],[kitchenX+.48,deck+1.24,kitchenZ-.05],.027);
+  rods.rod(metal,[kitchenX+.48,deck+1.24,kitchenZ-.05],[kitchenX+.48,deck+1.24,kitchenZ+.13],.027);
+  const kettleGeo=use(resources,new THREE.SphereGeometry(.126,12,9));
+  addMesh(group,'enamel-tea-kettle',kettleGeo,accent,[kitchenX-.66,deck+1.15,kitchenZ]);
+  const kettleHandle=use(resources,new THREE.TorusGeometry(.09,.013,6,14,Math.PI));
+  addMesh(group,'enamel-kettle-handle',kettleHandle,steel,[kitchenX-.66,deck+1.22,kitchenZ]);
+  for(const [xx,zz] of [[-.50,-1.57],[.68,-1.38],[kitchenX+.93,kitchenZ-.04]]){
+    const cupGeo=use(resources,new THREE.CylinderGeometry(.062,.050,.11,12));
+    addMesh(group,'ceramic-reading-mug',cupGeo,walls,[xx,deck+(xx>1?1.07:.895),zz]);
+    addMesh(group,'ceramic-mug-handle',use(resources,new THREE.TorusGeometry(.036,.009,6,10)),accent,[xx+.062,deck+(xx>1?1.07:.895),zz],[0,Math.PI/2,0]);
+  }
+  boxes.box(walls,[-.08,deck+.844,-1.65],[.43,.027,.30],[0,.13,0]);
+  boxes.box(accent,[-.08,deck+.861,-1.65],[.37,.014,.25],[0,.13,0]);
+  for(const xx of [-.16,.01,.12])boxes.box(timberDark,[xx,deck+.872,-1.65],[.012,.007,.17],[0,.13,0]);
+  // Framed, original stylized mountain-relief wall art and a soft reading lamp.
+  boxes.box(timberDark,[-2.50,deck+1.84,2.76],[1.4,.83,.07]);
+  boxes.box(walls,[-2.50,deck+1.84,2.71],[1.29,.72,.04]);
+  for(let i=0;i<4;i++)boxes.box(i%2===0?accent:slateLight,[-2.91+i*.27,deck+1.73+i*.05,2.68],[.42,.24+i*.04,.018],[0,0,.27*(i%2?1:-1)]);
+  const lampStemX=-4.03,lampStemZ=1.82;
+  rods.rod(steel,[lampStemX,deck+.04,lampStemZ],[lampStemX,deck+1.47,lampStemZ],.024);
+  addMesh(group,'summit-reading-lantern',use(resources,new THREE.ConeGeometry(.18,.23,10,1,true)),lamp,[lampStemX,deck+1.47,lampStemZ],[Math.PI,0,0]);
+  // Cushions and outdoor low side table enrich the terrace without crowding it.
+  boxes.box(woven,[-3.42,deck+.94,-.91],[.35,.39,.16],[0,0,.22]);
+  boxes.box(wovenDark,[-3.41,deck+.94,.28],[.37,.39,.15],[0,0,-.18]);
+  boxes.box(timber,[7.31,deck+.46,.13],[.58,.09,.62]);
+  for(const xx of [7.12,7.50])for(const zz of [-.07,.33])boxes.box(steel,[xx,deck+.22,zz],[.055,.44,.055]);
+  addMesh(group,'terrace-lantern',use(resources,new THREE.CylinderGeometry(.11,.12,.25,10)),lamp,[7.31,deck+.65,.13]);
   // External cedar screens add rhythm to the closed western side.
   for(let i=0;i<19;i++)boxes.box(i%5===0?timberDark:timber,[-4.46,deck+1.35,-2.57+i*.285],[.10,2.5,.058]);
   // Solar installation on independent stands, frame and individually batched cells.
@@ -484,13 +525,13 @@ interface Candidate {x:number;z:number;height:number;scale:number;rotation:numbe
 const TREE_CELL=5.8,ROCK_CELL=6.2,FLOWER_CELL=2.55;
 const emptyCandidate=():Candidate=>({x:0,z:0,height:0,scale:1,rotation:0,species:0,color:0,radius:0});
 function inPreserve(x:number,z:number,hx:number,hz:number){
-  return Math.hypot(x-hx,z-hz)<23;
+  return Math.hypot(x-hx,z-hz)<23||isStationPreserve(x,z,2.8);
 }
 /** Low flora may occupy the outer summit meadow, unlike tall trees, but
  * must never invade the shelter, terrace/stair or accessible approach. */
 function inHabitatFootprint(x:number,z:number,hx:number,hz:number){
   const dx=x-hx,dz=z-hz;
-  return (dx>DECK_LEFT-1.0&&dx<DECK_RIGHT+1.0&&dz>DECK_BACK-1.0&&dz<DECK_FRONT+1.0)||
+  return isStationPreserve(x,z,.8)||(dx>DECK_LEFT-1.0&&dx<DECK_RIGHT+1.0&&dz>DECK_BACK-1.0&&dz<DECK_FRONT+1.0)||
     (Math.abs(dx)<STAIRS_HALF+1.2&&dz>DECK_FRONT-.3&&dz<STAIRS_END+1.5);
 }
 function horizonTreeGeometry(pine:boolean){
@@ -589,6 +630,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   const resources:Disposable[]=[],software=options.softwareGl===true||(typeof window!=='undefined'&&window.innerWidth<900&&window.matchMedia?.('(pointer:coarse)').matches===true);
   const hx=options.habitatX??EARTH_HABITAT_X,hz=options.habitatZ??EARTH_HABITAT_Z;
   const habitat=buildHabitat(options,hx,hz,resources);group.add(habitat.group);
+  const stations=buildEarthStationModels(options,group);
   const canopyWind={value:0},canopyTime={value:0},canopyWet={value:0};
   const material=use(resources,vertexMaterial()),foliageMaterial=use(resources,vegetationMaterial(canopyWind,canopyTime,canopyWet));
   // Geometry detail only for the near field; silhouettes preserve distant forest
@@ -668,6 +710,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
       addShadow(hx,hz+5.8,1.3,1.25,.26,1);
       addShadow(hx+SOLAR_X,hz+SOLAR_Z,1.06,.89,.25);
     }
+    for(const p of stations.shadowPads){if(Math.hypot(p.x-snapX,p.z-snapZ)<farRadius+12)addShadow(p.x,p.z,p.rx,p.rz,.33,1);}
     const treeCells=Math.ceil(farRadius/TREE_CELL)+1,tx=Math.floor(centerX/TREE_CELL),tz=Math.floor(centerZ/TREE_CELL);
     // Generate near candidates first, preventing distant cells from consuming
     // a close-up instance budget. Exact cells/seed persist across LOD swaps.
@@ -735,6 +778,7 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     }
   }
   function walkableHeight(x:number,z:number):number|null{
+    const otherHeight=stations.walkableHeight(x,z);if(otherHeight!==null)return otherHeight;
     const dx=x-hx,dz=z-hz;
     if(dx>=DECK_LEFT&&dx<=DECK_RIGHT&&dz>=DECK_BACK&&dz<=DECK_FRONT)return habitat.deckY;
     if(Math.abs(dx)<=STAIRS_HALF&&dz>DECK_FRONT&&dz<=STAIRS_END){
@@ -747,13 +791,14 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
   }
   function isBlocked(x:number,z:number){
     if(disposed)return false;
+    if(stations.isBlocked(x,z))return true;
     const dx=x-hx,dz=z-hz;
     // Walk-through southern door, perimeter walls, actual furnishing footprints.
     const inRect=(cx:number,cz:number,rx:number,rz:number)=>Math.abs(dx-cx)<rx&&Math.abs(dz-cz)<rz;
     if(inRect(-HABITAT_BODY_X,0,.19,2.95)||inRect(HABITAT_BODY_X,0,.19,2.95)||inRect(0,-HABITAT_BODY_Z,4.45,.19))return true;
     if(Math.abs(dz-HABITAT_BODY_Z)<.19&&Math.abs(dx)>STAIRS_HALF-.10&&Math.abs(dx)<HABITAT_BODY_X+.1)return true;
-    if(inRect(-3.42,-.5,.79,1.72)||inRect(.05,-1.55,1.22,.64)||inRect(-2.23,-2.62,1.5,.33))return true;
-    if(inRect(SOLAR_X,SOLAR_Z,1.16,1.17)||inRect(6.1,-1.65,.46,.87)||inRect(6.1,1.38,.46,.87))return true;
+    if(inRect(-3.42,-.5,.79,1.72)||inRect(.05,-1.55,1.22,.64)||inRect(-2.23,-2.62,1.5,.33)||inRect(2.82,-2.49,1.21,.39)||inRect(-4.03,1.82,.15,.15))return true;
+    if(inRect(SOLAR_X,SOLAR_Z,1.16,1.17)||inRect(6.1,-1.65,.46,.87)||inRect(6.1,1.38,.46,.87)||inRect(7.31,.13,.35,.38))return true;
     if((Math.abs(dx-DECK_LEFT)<.14||Math.abs(dx-DECK_RIGHT)<.14)&&dz>DECK_BACK-.09&&dz<DECK_FRONT+.1)return true;
     if(Math.abs(dz-DECK_BACK)<.14&&dx>DECK_LEFT-.1&&dx<DECK_RIGHT+.1)return true;
     if(Math.abs(dz-DECK_FRONT)<.17&&Math.abs(dx)>STAIRS_HALF-.06&&dx>DECK_LEFT-.13&&dx<DECK_RIGHT+.13)return true;
@@ -779,10 +824,11 @@ export function createEarthWorldModels(options:EarthWorldModelOptions):EarthWorl
     habitat.group.position.x=hx-walkX;habitat.group.position.z=hz-walkZ;
     habitat.windows.emissiveIntensity=.035+(1-clamp(light))*.27;
     for(const pane of habitat.panes)pane.renderOrder=8.2;
+    stations.update(walkX,walkZ,clamp(light));
   }
   update(hx+10,hz+12);
-  return {group,update,isBlocked,walkableHeight,dispose(){
+  return {group,stations:EARTH_STATIONS,update,isBlocked,walkableHeight,dispose(){
     if(disposed)return;disposed=true;group.removeFromParent();
-    resources.forEach(r=>r.dispose());group.clear();
+    stations.dispose();resources.forEach(r=>r.dispose());group.clear();
   }};
 }

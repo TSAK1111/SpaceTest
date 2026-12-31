@@ -79,3 +79,12 @@ test('a blocked sprint does not consume stamina; descending a grade stays ground
  assert.ok(descender.grounded&&descender.y<-1);
  assert.ok(Math.abs(descender.cameraY-descender.y)<.3);
 });
+test('bounded catch-up keeps expedition movement responsive at software frame rates',async()=>{
+ const {stepEarthExpeditionFrame}=await import('./surfaceExpedition');
+ const fast=createSurfaceWalker(),slow=createSurfaceWalker();
+ for(let i=0;i<120;i++)stepEarthExpeditionFrame(fast,{...base},1/60,flat);
+ for(let i=0;i<10;i++)stepEarthExpeditionFrame(slow,{...base},.20,flat);
+ assert.ok(Math.abs(fast.distance-slow.distance)<.12);
+ const jump=createSurfaceWalker();stepEarthExpeditionFrame(jump,{...base,forward:0,jumpRequested:true},.20,flat);
+ assert.ok(jump.justJumped&&!jump.grounded);
+});

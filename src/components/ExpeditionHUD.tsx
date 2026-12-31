@@ -3,6 +3,8 @@ import {
   ArrowLeft, Camera, ChevronRight, Compass, Droplets, EyeOff, Footprints,
   MapPin, Mountain, Mouse, Navigation, RotateCcw, Signal, SlidersHorizontal, Sun, ChevronDown, CloudSun, Video, MonitorCog
 } from 'lucide-react';
+import { ExpeditionInventory, type ExpeditionInventoryState } from './ExpeditionInventory';
+export type { ExpeditionInventoryState } from './ExpeditionInventory';
 import type { GraphicsQuality } from '../utils/renderQuality';
 import { withEarthGraphicsPreset, type EarthDetail, type EarthGraphicsSettings } from '../utils/earthGraphics';
 
@@ -20,6 +22,7 @@ export interface ExpeditionTelemetryRefs {
   water?: ReadoutRef;
   stamina?: ReadoutRef;
   stance?: ReadoutRef;
+  wetness?: ReadoutRef;
 }
 
 export interface ExpeditionWaypoint {
@@ -72,6 +75,8 @@ export interface ExpeditionHUDProps {
   activeWeather?: string;
   viewMode?: ExpeditionViewMode;
   onViewModeChange?: (view: ExpeditionViewMode) => void;
+  inventory?: ExpeditionInventoryState;
+  riding?: boolean;
   graphics?: EarthGraphicsSettings;
   onGraphicsChange?: (settings: EarthGraphicsSettings) => void;
   onGraphicsPreset?: (quality: GraphicsQuality) => void;
@@ -133,7 +138,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
   sensitivity, onSensitivityChange, motion, onMotionChange,
   onPointerLock, pointerLocked = false,
   weatherMode, onWeatherModeChange, activeWeather, viewMode, onViewModeChange,
-  graphics, onGraphicsChange, onGraphicsPreset, children
+  graphics, onGraphicsChange, onGraphicsPreset, inventory, riding = false, children
 }: ExpeditionHUDProps) {
   const sens = clampSlider(sensitivity, .5, 2, 1);
   const motionAmount = clampSlider(motion, 0, 1, 1);
@@ -145,7 +150,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
   const weatherNow = activeWeather?.trim();
 
   return (
-    <section className="expedition-hud" aria-label="Expedição terrestre" data-touch={touch} data-view={view}>
+    <section className="expedition-hud" aria-label="Expedição terrestre" data-touch={touch} data-view={view} data-riding={riding}>
       {view === 'FIRST_PERSON' && <div className="expedition-hud__reticle" aria-hidden="true"><span/><span/><span/><span/><i/></div>}
 
       <div className="expedition-hud__top">
@@ -175,7 +180,10 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
             <Readout spanRef={telemetryRefs.stance} label="Postura e movimento" />
             <Readout spanRef={telemetryRefs.stamina} label="Fôlego" prefix="Fôlego" />
             <Readout spanRef={telemetryRefs.water} label="Estado na água" icon={<Droplets size={13} strokeWidth={1.55}/>} className="expedition-hud__readout--water" />
+            <Readout spanRef={telemetryRefs.wetness} label="Umidade da roupa" prefix="Umidade" />
           </div>
+
+          {riding && <div className="expedition-hud__driving" aria-label="Comandos da lambreta"><strong>Lambretinha</strong><span>{touch ? "Joystick: acelerar / direção · Frear" : "W/S acelerar/frear · A/D direção · Espaço frear · E desmontar"}</span></div>}
 
           {waypoint && (
             <section className="expedition-hud__waypoint" aria-label="Rota de exploração">
@@ -194,6 +202,7 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
               </div>
             </section>
           )}
+          {inventory && <ExpeditionInventory state={inventory} touch={touch}/>}
           <details className="expedition-hud__field-details">
             <summary><span>Dados de campo</span><ChevronDown size={12} aria-hidden="true"/></summary>
             <div className="expedition-hud__field-content">
@@ -327,10 +336,12 @@ export const ExpeditionHUD = memo(function ExpeditionHUD({
 
       <div className="expedition-hud__bottom">
         <div className="expedition-hud__hints" aria-label="Comandos de navegação">
-          {touch ? (
+          {riding ? (
+            touch ? <><span>Joystick <b>acelerar / direção</b></span><span><b>Frear · Desmontar</b></span></> : <><span><kbd>W/S</kbd> acelerar/frear</span><span><kbd>A/D</kbd> direção</span><span><kbd>Espaço</kbd> frear</span><span><kbd>E</kbd> desmontar</span><span><kbd>V</kbd> câmera</span><span><kbd>I</kbd> mochila</span></>
+          ) : touch ? (
             <><span>Joystick <b>mover</b></span><span>Arraste <b>olhar</b></span><span>Pinça <b>zoom</b></span><span><b>Correr · Pular · Agachar</b></span></>
           ) : (
-            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> {onViewModeChange ? 'câmera' : 'visão FPS'}</span>{onViewModeChange && <span><kbd>F</kbd> mouse</span>}<span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
+            <><span><kbd>WASD</kbd> andar</span><span><kbd>Shift</kbd> correr</span><span><kbd>Espaço</kbd> pular</span><span><kbd>C</kbd> agachar</span><span><kbd>V</kbd> {onViewModeChange ? 'câmera' : 'visão FPS'}</span>{onViewModeChange && <span><kbd>F</kbd> mouse</span>}{inventory && <><span><kbd>I</kbd> mochila</span><span><kbd>E</kbd> interagir</span></>}<span><kbd>R</kbd> base</span><span><kbd>Esc</kbd> sair</span></>
           )}
         </div>
       </div>

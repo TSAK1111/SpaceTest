@@ -102,3 +102,18 @@ test('dense fog horizon uses exactly the same tint as world terrain fog',()=>{
   assert.ok(fx.mesh.material.uniforms.uGroundFogTint.value.equals(fx.lighting.fogColor));
   fx.dispose();
 });
+
+test('artificial moon enters current vista once and stays anchored until next night',()=>{
+  const group=new THREE.Group(),fx=createEarthAtmosphereFX(group,{quality:'low'});
+  const frame={time:0,sunDir:new THREE.Vector3(0,-.8,-.6),walkX:0,walkZ:0,observerHeight:184,viewYaw:1.02};
+  fx.update(frame);
+  const moon=fx.moonDirection.clone();
+  assert.ok(moon.x>.7&&moon.z<0&&moon.y>.1);
+  assert.equal(fx.mesh.position.y,184);
+  fx.update({...frame,time:.1,viewYaw:-2});
+  assert.ok(moon.equals(fx.moonDirection));
+  fx.update({...frame,time:.2,sunDir:new THREE.Vector3(0,.8,-.6),viewYaw:-2});
+  fx.update({...frame,time:.3,viewYaw:-2});
+  assert.ok(fx.moonDirection.x<0&&!moon.equals(fx.moonDirection));
+  fx.dispose();
+});

@@ -101,3 +101,13 @@ test('smaller proportion root preserves the scanned head world scale and ground 
   assert.ok(Math.abs(box.min.y)<.04);
   a.dispose();
 });
+test('mounted rider uses seated leg and handlebar IK without an airborne ground shadow',()=>{
+  const a=createEarthAvatar({softwareGl:true});
+  for(let i=0;i<40;i++)a.update({...frame('ride',-4),yaw:0,grounded:true});
+  const spine=a.group.getObjectByName('avatar-spine')!,knee=a.group.getObjectByName('left-knee')!,shoulder=a.group.getObjectByName('left-shoulder')!;
+  assert.ok(spine.rotation.x<-.35);
+  assert.ok(knee.rotation.x<-.50);
+  assert.ok(shoulder.rotation.x>.3);
+  assert.equal(a.group.getObjectByName('avatar-soft-contact-shadow')!.visible,false);
+  a.dispose();
+});

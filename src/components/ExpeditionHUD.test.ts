@@ -130,3 +130,27 @@ test('independent Earth graphics has real preset, detail and toggle values with 
   assert.match(html, /qualidade efetiva/);
   assert.doesNotMatch(render(), /Gráficos da Terra/);
 });
+
+test('Earth field journal supports actual wetness and inventory without losing controls',()=>{
+  const html=render({telemetryRefs:{wetness:createRef<HTMLSpanElement>()},inventory:{
+    items:[{id:'water',name:'Água',description:'Garrafa',count:1,actionLabel:'Beber'}],open:false,
+    interaction:{label:'Investigar trilha'},onInteract:()=>{}
+  },weatherMode:'rain',onWeatherModeChange:()=>{},viewMode:'REAR',onViewModeChange:()=>{}});
+  assert.match(html,/Umidade da roupa/);
+  assert.match(html,/Abrir inventário/);
+  assert.match(html,/Investigar trilha/);
+  assert.match(html,/<kbd>I<\/kbd> mochila/);
+  assert.match(html,/Configuração de clima/);
+  assert.match(html,/Câmera da exploração/);
+});
+
+test('scooter driving legend names the real input and preserves contextual dismount',()=>{
+  const html=render({riding:true,inventory:{items:[],interaction:{label:'Desmontar lambretinha',enabled:false},onInteract:()=>{}}});
+  assert.match(html,/Comandos da lambreta/);
+  assert.match(html,/W\/S acelerar\/frear/);
+  assert.match(html,/A\/D direção/);
+  assert.match(html,/Desmontar lambretinha/);
+  assert.doesNotMatch(html,/<kbd>WASD<\/kbd> andar/);
+  assert.match(render({riding:true,touch:true}),/Joystick: acelerar \/ direção · Frear/);
+  assert.doesNotMatch(render(),/Comandos da lambreta/);
+});

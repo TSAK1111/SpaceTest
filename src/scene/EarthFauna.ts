@@ -11,16 +11,23 @@ export function buildWingGeometry(butterfly=false){
   for(const s of [-1,1]){
     if(butterfly){
       // Folded leaf-shaped upper and lower wings, rounded through planar facets.
-      add([0,0,0,s*.45,0,-.40,s*.86,0,-.08],[0,.45,.86],.9);
+      add([0,0,0,s*.43,0,-.42,s*.74,0,-.28],[0,.43,.74],.92);
+      add([0,0,0,s*.74,0,-.28,s*.86,0,-.08],[0,.74,.86],.82);
       add([0,0,0,s*.86,0,-.08,s*.54,0,.35],[0,.86,.54],.65);
-      add([0,0,0,s*.54,0,.35,s*.18,0,.48],[0,.54,.18],.45);
+      add([0,0,0,s*.54,0,.35,s*.32,0,.46],[0,.54,.32],.55);
+      add([0,0,0,s*.32,0,.46,s*.16,0,.38],[0,.32,.16],.43);
     }else{
-      add([0,0,-.12,s*.43,0,-.03,s*.9,0,.12],[0,.43,.9],.94);
-      add([0,0,-.12,s*.9,0,.12,s*.44,0,.29],[0,.9,.44],.63);
+      add([0,0,-.12,s*.43,0,-.08,s*.91,0,.04],[0,.43,.91],.94);
+      add([0,0,-.12,s*.91,0,.04,s*.78,0,.19],[0,.91,.78],.68);
+      add([0,0,-.12,s*.78,0,.19,s*.44,0,.29],[0,.78,.44],.63);
       add([0,0,-.12,s*.44,0,.29,0,0,.22],[0,.44,0],.78);
     }
   }
   add([-.052,0,-.25,.052,0,-.25,0,0,.31],[0,0,0],.35);
+  if(!butterfly){
+    add([-.04,0,.17,-.16,0,.42,0,0,.32],[0,0,0],.55);
+    add([.04,0,.17,.16,0,.42,0,0,.32],[0,0,0],.55);
+  }
   return {positions:new Float32Array(p),bend:new Float32Array(bend),tone:new Float32Array(tone)};
 }
 export interface EarthFaunaHandle {
@@ -45,10 +52,13 @@ export function createEarthFauna(heightAt:(x:number,z:number)=>number):EarthFaun
         uniform float uTime;uniform float uWind;uniform float uButterfly;
         varying float vTone;varying float vPhase;
         void main(){
-          vec3 p=position;float phase=uTime*mix(5.1,16.,uButterfly)+aPhase*6.283;
-          float flap=sin(phase)+.17*sin(phase*2.0);
+          vec3 p=position;float phase=uTime*mix(4.5,16.,uButterfly)+aPhase*6.283;
+          // Birds alternate two/two-and-a-half flap beats with broad glides.
+          float glide=mix(smoothstep(-.24,.45,sin(uTime*.83+aPhase*5.)),1.,uButterfly);
+          float flap=(sin(phase)+.15*sin(phase*2.0))*glide;
+          flap+=sin(uTime*1.2+aPhase*9.)*uWind*.11*(1.-uButterfly);
           p.y+=aBend*flap*mix(.60,1.2,uButterfly);
-          p.x*=1.0-abs(flap)*.20;
+          p.x*=1.0-abs(flap)*.22;
           vTone=aTone;vPhase=aPhase;
           gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);
         }`,
@@ -66,6 +76,31 @@ export function createEarthFauna(heightAt:(x:number,z:number)=>number):EarthFaun
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);group.add(mesh);return mesh;
   };
   const birds=make(false,22),butterflies=make(true,18);
+  // A restrained dusk firefly layer, visible only on calm dry evenings.
+  // Points drift around fixed meadow anchors rather than following the player.
+  const glowGeo=new THREE.BufferGeometry(),glowPositions=new Float32Array(30*3);
+  const glowSeeds=new Float32Array(30);
+  for(let i=0;i<30;i++)glowSeeds[i]=(i*.61803398875)%1;
+  glowGeo.setAttribute('position',new THREE.BufferAttribute(glowPositions,3));
+  glowGeo.setAttribute('aSeed',new THREE.BufferAttribute(glowSeeds,1));
+  const glowMat=new THREE.ShaderMaterial({uniforms:{uTime:time,uLight:light,uWind:wind},vertexShader:`
+    attribute float aSeed;uniform float uTime;uniform float uLight;uniform float uWind;
+    varying float vLight;
+    void main(){
+      vec3 p=position+vec3(sin(uTime*.58+aSeed*31.)*.45,sin(uTime*.89+aSeed*41.)*.23,cos(uTime*.47+aSeed*42.)*.43);
+      vec4 mv=modelViewMatrix*vec4(p,1.);
+      gl_Position=projectionMatrix*mv;
+      float glow=.28+.72*pow(.5+.5*sin(uTime*.75+aSeed*29.),2.);
+      vLight=glow*(1.-uLight*.85)*(1.-uWind*.45)*(1.-smoothstep(13.,30.,-mv.z));
+      gl_PointSize=clamp(6.3*10./max(8.,-mv.z),1.8,7.);
+    }`,fragmentShader:`
+    varying float vLight;
+    void main(){
+      vec2 q=gl_PointCoord-.5;float r=dot(q,q);
+      float a=(exp(-r*35.)*.7+exp(-r*10.)*.20)*vLight*(1.-smoothstep(.2,.25,r));
+      gl_FragColor=vec4(.83,.94,.55,a);
+    }`,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending,fog:false,toneMapped:false});
+  const fireflies=new THREE.Points(glowGeo,glowMat);fireflies.name='calm-evening-fireflies';fireflies.frustumCulled=false;fireflies.renderOrder=9.2;group.add(fireflies);
   const dummy=new THREE.Object3D();
   const flockX=EARTH_HABITAT_X+99,flockZ=EARTH_HABITAT_Z-60;
   const flockY=Math.max(196,heightAt(flockX,flockZ)+45);
@@ -74,24 +109,32 @@ export function createEarthFauna(heightAt:(x:number,z:number)=>number):EarthFaun
     const a=i*2.3999632297,r=2.6+(i%5)*1.4,x=meadowX+Math.cos(a)*r,z=meadowZ+Math.sin(a)*r;
     return {x,z,y:heightAt(x,z)};
   });
+  for(let i=0;i<30;i++){
+    const a=i*2.3999632297,r=2.5+(i%9)*1.45,x=meadowX+Math.cos(a)*r,z=meadowZ+Math.sin(a)*r;
+    glowPositions[i*3]=x-meadowX;glowPositions[i*3+1]=heightAt(x,z)+.6+(i%4)*.24;glowPositions[i*3+2]=z-meadowZ;
+  }
   return {group,update(t,walkX,walkZ,day,gust,wet,detail){
     time.value=t;light.value=day;wind.value=gust;
     birds.count=detail==='low'?9:detail==='medium'?15:22;
     butterflies.count=detail==='low'?5:detail==='medium'?10:18;
-    birds.visible=day>.32&&wet<.7&&Math.hypot(walkX-flockX,walkZ-flockZ)<360;
-    butterflies.visible=day>.50&&wet<.28&&Math.hypot(walkX-meadowX,walkZ-meadowZ)<32;
+    birds.visible=day>.32&&wet<.58&&gust<.73&&Math.hypot(walkX-flockX,walkZ-flockZ)<360;
+    butterflies.visible=day>.50&&wet<.25&&gust<.54&&Math.hypot(walkX-meadowX,walkZ-meadowZ)<32;
+    fireflies.visible=day<.45&&wet<.28&&gust<.40&&Math.hypot(walkX-meadowX,walkZ-meadowZ)<35;
+    if(fireflies.visible){fireflies.position.set(meadowX-walkX,0,meadowZ-walkZ);glowGeo.setDrawRange(0,detail==='low'?8:detail==='medium'?16:30);}
     if(birds.visible)for(let i=0;i<birds.count;i++){
-      const a=t*.073+i*.162,rx=30+(i%4)*3.8,rz=21+(i%5)*2.6;
-      dummy.position.set(flockX+Math.cos(a)*rx-walkX,flockY+Math.sin(a*2.1)*3.2+(i%5)*1.1,flockZ+Math.sin(a)*rz-walkZ);
-      dummy.rotation.set(.12*Math.sin(t*.81+i),Math.atan2(Math.sin(a)*rx,Math.cos(a)*rz),.08*Math.sin(t*.7+i));
+      const a=t*.065+i*.052,rx=36,rz=26;
+      const row=Math.floor((i+1)/2),side=i%2?1:-1,spacing=row*1.02*side;
+      const windDrift=Math.sin(t*.20)*gust*3;
+      dummy.position.set(flockX+Math.cos(a)*(rx+spacing)-walkX+windDrift,flockY+Math.sin(a*1.7)*3.2+(i%4)*.72,flockZ+Math.sin(a)*(rz+spacing*.65)-walkZ);
+      dummy.rotation.set(.08*Math.sin(t*.81+i),Math.atan2(Math.sin(a)*rx,Math.cos(a)*rz),.14*Math.sin(t*.52+i*.12)+gust*.08*Math.sin(t*1.4+i));
       const s=.47+(i%4)*.045;dummy.scale.set(s,s,s);dummy.updateMatrix();birds.setMatrixAt(i,dummy.matrix);
     }
     if(butterflies.visible)for(let i=0;i<butterflies.count;i++){
       const a=flowerAnchors[i],q=t*.74+i*2.39;
-      dummy.position.set(a.x+Math.sin(q)*.72-walkX,a.y+.5+Math.sin(q*1.45)*.28,a.z+Math.cos(q*.88)*.61-walkZ);
+      dummy.position.set(a.x+Math.sin(q)*.72-walkX+gust*Math.sin(q*.62)*.45,a.y+.5+Math.sin(q*1.45)*.28,a.z+Math.cos(q*.88)*.61-walkZ);
       dummy.rotation.set(.12*Math.sin(q),q*.65,.24*Math.sin(q*1.7));
       const s=.07+(i%3)*.012;dummy.scale.set(s,s,s);dummy.updateMatrix();butterflies.setMatrixAt(i,dummy.matrix);
     }
-    birds.instanceMatrix.needsUpdate=true;butterflies.instanceMatrix.needsUpdate=true;
-  },dispose(){for(const mesh of [birds,butterflies]){mesh.geometry.dispose();mesh.material.dispose();}group.removeFromParent();group.clear();}};
+    if(birds.visible)birds.instanceMatrix.needsUpdate=true;if(butterflies.visible)butterflies.instanceMatrix.needsUpdate=true;
+  },dispose(){for(const mesh of [birds,butterflies]){mesh.geometry.dispose();mesh.material.dispose();}glowGeo.dispose();glowMat.dispose();group.removeFromParent();group.clear();}};
 }

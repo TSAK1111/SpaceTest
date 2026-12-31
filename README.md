@@ -340,3 +340,36 @@ a neblina se acumula no vale e dissolve o horizonte nas condições densas.
 A noite tem um céu próprio, estrelas discretas e uma lua artificial
 procedural com crateras, halo e iluminação local, sem alterar a órbita
 da Lua do observatório solar.
+
+## Narnia — expedição, estações e estrada de serra
+
+A experiência terrestre passa de uma paisagem contemplativa para um pequeno
+mundo de exploração. O refúgio do cume mantém a vista panorâmica; o alojamento
+florestal, a estação científica à margem do lago e o observatório de crista
+têm acessos próprios, pontos de interação e geometria com colisão. Os caminhos
+a pé e a estrada de terra de serra compartilham a mesma superfície contínua
+usada pela simulação, sem degraus ou travessias de água invisíveis.
+
+* **Mochila:** água, frutos silvestres e ração recuperam fôlego; a lanterna
+  ilumina o chão e os objetos; amostras minerais podem ser analisadas na
+  estação científica para gerar relatórios. O inventário e as descobertas
+  são salvos no navegador. Os itens coletados não reaparecem ao recarregar.
+* **Interação:** aproxime-se dos suprimentos, das estações ou da lambreta
+  e pressione **E** (ou toque no botão contextual). **I** abre e fecha a
+  mochila. Os atalhos e as opções da Terra aparecem no HUD.
+* **Lambreta:** modelo 3D procedural original estacionado próximo ao
+  refúgio. **W/S** aceleram e recuam, **A/D** esterçam e **Espaço** freia.
+  Desça do veículo quando estiver parado. No celular, use o controle
+  analógico e os botões contextuais. A inclinação, a aderência, a chuva
+  e os obstáculos influenciam o deslocamento.
+* **Ambiente:** nuvens e neblina artísticas, lua local no céu noturno,
+  chuva com impactos no chão, detalhes de pigmento e relevo no terreno,
+  reflexos úmidos, pássaros e vaga-lumes. A qualidade configurável limita
+  a geometria e os detalhes que poderiam causar cintilação em telas menores.
+* **Áudio:** paisagem sonora procedural original em Web Audio, iniciada
+  após interação do jogador: floresta, vento, água, insetos, chuva,
+  trovões, abafamento em abrigos e motor da lambreta. As camadas param
+  ao sair do modo terrestre e respeitam o controle de som.
+
+O planeta e sua escala orbital continuam disponíveis separadamente; os
+sistemas de exploração, inventário, clima e veículo são exclusivos da Terra.

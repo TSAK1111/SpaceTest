@@ -36,3 +36,9 @@ test('expedition goal copy stays tied to landmark IDs rather than array order',(
  const camp=EXPEDITION_GOALS.find(g=>g.id==='camp');
  assert.ok(camp?.description.includes('refúgio'));
 });
+test('expedition progress is persisted by stable landmark ID',async()=>{
+ const {parseExpeditionState}=await import('./surfaceExpedition');
+ const loaded=parseExpeditionState(JSON.stringify({active:'vista',visited:['camp','not-a-real-place']}));
+ assert.equal(expeditionVisitedCount(loaded.visited),1);
+ assert.equal(EXPEDITION_GOALS[loaded.active].id,'vista');
+});

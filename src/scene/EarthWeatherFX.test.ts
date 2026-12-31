@@ -17,3 +17,14 @@ test('rain respects cabin, quality, motion, and disposes',()=>{
  const clear=createEarthWeatherController('clear');fx.update({...frame,weather:clear.state});assert.ok(!fx.rain.visible);
  fx.dispose();fx.dispose();assert.equal(group.children.length,0);
 });
+
+test('ground impact particles use budgeted stable positions and hide with reduced motion',()=>{
+  const group=new THREE.Group(),fx=createEarthWeatherFX(group,{quality:'low'}),controller=createEarthWeatherController('rain');
+  const frame={time:1,dt:.05,walkX:EARTH_RAIN_ROOF.x+10,walkZ:EARTH_RAIN_ROOF.z,observerHeight:185,weather:controller.state,quality:'low' as const};
+  fx.update(frame);assert.ok(fx.splashes.visible);assert.equal(fx.splashes.geometry.drawRange.count,36);
+  const arr=fx.splashes.geometry.attributes.position.array.slice();
+  fx.update({...frame,time:2,walkX:frame.walkX+.1});
+  assert.deepEqual(fx.splashes.geometry.attributes.position.array,arr);
+  fx.update({...frame,reducedMotion:true});assert.ok(!fx.splashes.visible);
+  fx.dispose();
+});

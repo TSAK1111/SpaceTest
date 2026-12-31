@@ -8,9 +8,14 @@
  *   and crystalline reconstruction bells swimming in deep-space reverb.
  */
 
-export type SurfaceFootstepKind = 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' | 'grass' | 'water' | 'gravel';
+import { EarthAmbientAudio, type EarthAmbientState } from './earthAmbientAudio';
+import { EarthScooterAudio, type EarthScooterSoundState } from './earthScooterAudio';
+
+export type SurfaceFootstepKind = 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' | 'grass' | 'water' | 'gravel' | 'wood' | 'mud';
 export function footstepTimbre(kind: SurfaceFootstepKind) {
   switch (kind) {
+    case 'wood': return { heel:104, frequency:560, variation:270, q:2.3, noiseGain:0.42, decay:0.10, type:'bandpass' as BiquadFilterType };
+    case 'mud': return { heel:66, frequency:510, variation:380, q:.55, noiseGain:0.80, decay:0.20, type:'bandpass' as BiquadFilterType };
     case 'grass': return { heel:76, frequency:1800, variation:850, q:0.8, noiseGain:0.65, decay:0.145, type:'bandpass' as BiquadFilterType };
     case 'water': return { heel:105, frequency:900, variation:750, q:0.55, noiseGain:0.92, decay:0.24, type:'bandpass' as BiquadFilterType };
     case 'gravel': return { heel:94, frequency:1450, variation:850, q:1.05, noiseGain:0.85, decay:0.115, type:'bandpass' as BiquadFilterType };
@@ -35,13 +40,10 @@ export class CosmicAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private explosionNoiseBuffer: AudioBuffer | null = null;
   private cataclysmVoices = new Map<AudioScheduledSourceNode, GainNode>();
-  private earthRainGain:GainNode|null=null;
-  private earthWindGain:GainNode|null=null;
-  private earthRainFilter:BiquadFilterNode|null=null;
-  private earthWeatherActive=false;
-  private earthWeatherLightning=false;
-  private lastThunderAt=-100;
-  private earthWeatherLastUpdate=-100;
+  private earthAmbient:EarthAmbientAudio|null=null;
+  private earthAmbientActive=false;
+  private earthAmbientVolume=1;
+  private earthScooter:EarthScooterAudio|null=null;
 
   constructor(defaultVolume = 0.7) {
     this.volume = defaultVolume;
@@ -193,9 +195,9 @@ export class CosmicAudioEngine {
     }
 
     this.enabled = !this.enabled;
-    if (!this.enabled) {this.stopCataclysmAudio();this.updateEarthWeatherAudio(null);}
+    if (!this.enabled) {this.stopCataclysmAudio();this.updateEarthWeatherAudio(null);this.updateEarthScooterAudio(null);}
     if (this.ctx && this.ambientGain) {
-      const targetGain = this.enabled ? 0.36 : 0.0001;
+      const targetGain = this.enabled && !this.earthAmbientActive ? 0.36 : 0.0001;
       this.ambientGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.32);
     }
     return this.enabled;
@@ -806,7 +808,7 @@ export class CosmicAudioEngine {
       bp.type = timbre.type;
       bp.frequency.setValueAtTime(timbre.frequency + Math.random() * timbre.variation, now);
       bp.Q.setValueAtTime(timbre.q, now);
-      if (kind === 'grass' || kind === 'water') {
+      if (kind === 'grass' || kind === 'water' || kind === 'mud') {
         bp.frequency.exponentialRampToValueAtTime(timbre.frequency * 0.65, now + timbre.decay);
       }
       const ng = this.ctx.createGain();
@@ -821,56 +823,89 @@ export class CosmicAudioEngine {
     }
   }
 
-  /** Ambient weather SFX, synthesized from the engine's original noise buffer.
-   * One persistent stereo loop per layer; volume automation rather than
-   * allocating sources every simulation frame. Silences on mode exit/mute. */
-  public updateEarthWeatherAudio(weather:{rain:number;wind:number;lightning:number;sheltered?:boolean}|null):void{
-    if(!this.ctx||!this.sfxGain||!this.noiseBuffer)return;
-    const ctx=this.ctx,now=ctx.currentTime,active=Boolean(weather&&this.enabled);
-    if(!active){
-      if(this.earthWeatherActive){
-        this.earthRainGain?.gain.setTargetAtTime(0,now,.16);
-        this.earthWindGain?.gain.setTargetAtTime(0,now,.20);
+  /** Small tactile interactions: no space hall reverb in the terrestrial world. */
+  private earthInteractionNoise(kind:'food'|'water'|'tool'|'sample'|'rest'|'denied', use=false):void {
+    if(!this.enabled||!this.ctx||!this.masterGain||!this.noiseBuffer)return;
+    const ctx=this.ctx, now=ctx.currentTime;
+    const settings={
+      food:{hz:1850,q:.7,decay:.20,volume:.13,heel:0},
+      water:{hz:850,q:.8,decay:.30,volume:.18,heel:100},
+      tool:{hz:2400,q:2.1,decay:.10,volume:.11,heel:280},
+      sample:{hz:1200,q:.9,decay:.15,volume:.13,heel:130},
+      rest:{hz:430,q:.5,decay:.45,volume:.10,heel:0},
+      denied:{hz:145,q:1.2,decay:.12,volume:.045,heel:95},
+    }[kind];
+    const pulseCount=use&&(kind==='food'||kind==='water')?3:1;
+    for(let i=0;i<pulseCount;i++){
+      const time=now+i*(kind==='water'?.16:.12),duration=settings.decay;
+      const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+      src.buffer=this.noiseBuffer;filter.type='bandpass';filter.Q.value=settings.q;
+      filter.frequency.setValueAtTime(settings.hz*(.9+Math.random()*.24),time);
+      filter.frequency.exponentialRampToValueAtTime(settings.hz*.52,time+duration);
+      gain.gain.setValueAtTime(.0001,time);gain.gain.linearRampToValueAtTime(settings.volume,time+.012);
+      gain.gain.exponentialRampToValueAtTime(.0001,time+duration);
+      src.connect(filter).connect(gain).connect(this.masterGain);
+      src.start(time,Math.random()*2,duration+.01);
+      src.addEventListener('ended',()=>{src.disconnect();filter.disconnect();gain.disconnect();},{once:true});
+      if(settings.heel){
+        const bump=ctx.createOscillator(),bg=ctx.createGain();
+        bump.type='sine';bump.frequency.setValueAtTime(settings.heel,time);
+        bump.frequency.exponentialRampToValueAtTime(settings.heel*.6,time+.09);
+        bg.gain.setValueAtTime(.0001,time);bg.gain.linearRampToValueAtTime(.035,time+.005);
+        bg.gain.exponentialRampToValueAtTime(.0001,time+.11);
+        bump.connect(bg).connect(this.masterGain);bump.start(time);bump.stop(time+.12);
+        bump.addEventListener('ended',()=>{bump.disconnect();bg.disconnect();},{once:true});
+      }
+    }
+  }
+
+  public playEarthPickup(kind:'food'|'water'|'tool'|'sample'):void {this.earthInteractionNoise(kind);}
+  public playEarthUse(kind:'food'|'water'|'tool'|'rest'):void {this.earthInteractionNoise(kind,true);}
+  public playEarthDenied():void {this.earthInteractionNoise('denied');}
+
+  /** Ambient controls are independent of the music player and retain user gesture gating. */
+  public setEarthAmbientVolume(value:number):void {
+    this.earthAmbientVolume=Number.isFinite(value)?Math.max(0,Math.min(1,value)):1;
+    this.earthAmbient?.setVolume(this.earthAmbientVolume);
+  }
+
+  public updateEarthWeatherAudio(weather:EarthAmbientState|null):void {
+    if(!this.ctx||!this.masterGain)return;
+    const now=this.ctx.currentTime;
+    if(!weather||!this.enabled){
+      if(this.earthAmbientActive){
+        this.earthAmbient?.stop();
         this.ambientGain?.gain.setTargetAtTime(this.enabled?.36:.0001,now,.25);
       }
-      this.earthWeatherActive=false;this.earthWeatherLightning=false;return;
+      this.earthAmbientActive=false;
+      return;
     }
-    if(!weather)return;
-    if(!this.earthWeatherActive)this.ambientGain?.gain.setTargetAtTime(.055,now,.32);
-    this.earthWeatherActive=true;
-    if(!this.earthRainGain||!this.earthWindGain){
-      const rain=ctx.createBufferSource(),wind=ctx.createBufferSource();
-      rain.buffer=wind.buffer=this.noiseBuffer;rain.loop=wind.loop=true;
-      const rf=ctx.createBiquadFilter(),wf=ctx.createBiquadFilter();
-      rf.type='bandpass';rf.frequency.value=1950;rf.Q.value=.45;
-      wf.type='lowpass';wf.frequency.value=410;wf.Q.value=.3;
-      this.earthRainGain=ctx.createGain();this.earthRainGain.gain.value=0;
-      this.earthWindGain=ctx.createGain();this.earthWindGain.gain.value=0;this.earthRainFilter=rf;
-      rain.connect(rf).connect(this.earthRainGain).connect(this.sfxGain);
-      wind.connect(wf).connect(this.earthWindGain).connect(this.sfxGain);
-      wind.playbackRate.value=.79;rain.start(now,.18);wind.start(now,1.15);
+    if(!this.earthAmbient){
+      this.earthAmbient=new EarthAmbientAudio(this.ctx,this.masterGain);
+      this.earthAmbient.setVolume(this.earthAmbientVolume);
     }
-    if(now-this.earthWeatherLastUpdate>.075){
-      this.earthWeatherLastUpdate=now;
-      const rain=Math.max(0,Math.min(1,weather.rain)),wind=Math.max(0,Math.min(1,weather.wind));
-      const inside=weather.sheltered?.34:1;
-      this.earthRainGain.gain.setTargetAtTime(.39*rain*inside,now,.18);
-      this.earthWindGain.gain.setTargetAtTime((.028+wind*.28)*inside,now,.24);
-      this.earthRainFilter?.frequency.setTargetAtTime(weather.sheltered?760:2200,now,.24);
-    }
-    const lightning=weather.lightning>.25;
-    if(lightning&&!this.earthWeatherLightning&&now-this.lastThunderAt>6){
-      this.lastThunderAt=now;
-      const noise=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
-      noise.buffer=this.explosionNoiseBuffer??this.noiseBuffer;
-      filter.type='lowpass';filter.frequency.value=weather.sheltered?130:245;
-      const start=now+.35;gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(weather.sheltered?.15:.35,start+.12);
-      gain.gain.exponentialRampToValueAtTime(.001,start+2.8);
-      noise.connect(filter).connect(gain).connect(this.sfxGain);
-      noise.addEventListener('ended',()=>{noise.disconnect();filter.disconnect();gain.disconnect();},{once:true});
-      noise.start(start);noise.stop(start+2.85);
-    }
-    this.earthWeatherLightning=lightning;
+    if(!this.earthAmbientActive)this.ambientGain?.gain.setTargetAtTime(0,now,.32);
+    this.earthAmbientActive=true;
+    this.earthAmbient.update(weather);
+  }
+
+  public updateEarthScooterAudio(state:EarthScooterSoundState|null):void {
+    if(!state?.occupied||!this.enabled){this.earthScooter?.stop();return;}
+    if(!this.ctx||!this.masterGain||!this.noiseBuffer)return;
+    this.earthScooter??=new EarthScooterAudio(this.ctx,this.masterGain,this.noiseBuffer);
+    this.earthScooter.update(state);
+  }
+
+  public dispose():void {
+    this.stopCataclysmAudio();
+    this.earthAmbient?.dispose();
+    this.earthScooter?.stop();this.earthScooter=null;
+    this.earthAmbient=null;this.earthAmbientActive=false;
+    this.enabled=false;this.droneStarted=false;
+    const ctx=this.ctx;
+    this.ctx=null;this.masterGain=null;this.ambientGain=null;this.sfxGain=null;
+    this.reverbNode=null;this.reverbSend=null;this.noiseBuffer=null;this.explosionNoiseBuffer=null;
+    if(ctx&&ctx.state!=='closed')void ctx.close().catch(()=>{});
   }
 
   /**

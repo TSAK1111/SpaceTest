@@ -10,6 +10,8 @@ interface SurfaceTouchControlsProps {
   crouchActive?: boolean;
   onToggleCrouch?: () => void;
   hover?: boolean;
+  riding?: boolean;
+  onBrakeChange?: (pressed: boolean) => void;
 }
 
 const STICK_RADIUS = 44;
@@ -29,7 +31,9 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
   onZoomStep,
   crouchActive = false,
   onToggleCrouch,
-  hover = false
+  hover = false,
+  riding = false,
+  onBrakeChange
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +112,24 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
     };
   }, [visible, resetStick, onMoveChange]);
 
+  const brakeChangeRef = useRef(onBrakeChange);
+  brakeChangeRef.current = onBrakeChange;
+  useEffect(() => {
+    if (!riding || !visible) {
+      brakeChangeRef.current?.(false);
+      return;
+    }
+    const release = () => brakeChangeRef.current?.(false);
+    const onVisibility = () => { if (document.hidden) release(); };
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      release();
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [riding, visible]);
+
   if (!visible) return null;
 
   return (
@@ -134,7 +156,7 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
             ? 'bg-[#080d18]/78 border-sky-200/45 shadow-[0_0_24px_rgba(125,211,252,0.18)]'
             : 'bg-[#080d18]/58 border-white/18'
         }`}
-        aria-label="Controle direcional para andar"
+        aria-label={riding ? "Acelerador e direção da lambreta" : "Controle direcional para andar"}
       >
         {/* Subtle cardinal direction ticks */}
         <span className="absolute top-1.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-white/35" />
@@ -187,14 +209,14 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {onToggleCrouch && (
+          {!riding && onToggleCrouch && (
             <button type="button" onPointerDown={e => { e.stopPropagation(); onToggleCrouch(); }}
               aria-pressed={crouchActive} aria-label={hover ? 'Descer sonda' : 'Agachar'}
               className={`h-11 px-3 rounded-full border text-[10px] font-medium ${crouchActive ? 'bg-sky-200 text-slate-950 border-sky-100' : 'bg-[#080d18]/72 text-slate-100 border-white/18'}`}>
               {hover ? '↓ Descer' : 'Agachar'}
             </button>
           )}
-          <button
+          {!riding && <button
             type="button"
             id="touch-sprint"
             onPointerDown={e => {
@@ -208,18 +230,38 @@ export const SurfaceTouchControls: React.FC<SurfaceTouchControlsProps> = ({
             }`}
           >
             {sprintActive ? (hover ? 'Turbo' : 'Correndo') : (hover ? 'Turbo' : 'Correr')}
-          </button>
+          </button>}
           <button
             type="button"
             id="touch-jump"
             onPointerDown={e => {
               e.stopPropagation();
-              onJump();
+              if (riding && onBrakeChange) {
+                try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+                onBrakeChange(true);
+              } else onJump();
             }}
+            onPointerUp={() => { if (riding) onBrakeChange?.(false); }}
+            onPointerCancel={() => { if (riding) onBrakeChange?.(false); }}
+            onLostPointerCapture={() => { if (riding) onBrakeChange?.(false); }}
+            onBlur={() => { if (riding) onBrakeChange?.(false); }}
+            onKeyDown={e => {
+              if (e.key !== ' ' && e.key !== 'Enter') return;
+              e.preventDefault(); e.stopPropagation();
+              if (e.repeat) return;
+              if (riding && onBrakeChange) onBrakeChange(true);
+              else onJump();
+            }}
+            onKeyUp={e => {
+              if (e.key !== ' ' && e.key !== 'Enter') return;
+              e.preventDefault(); e.stopPropagation();
+              if (riding) onBrakeChange?.(false);
+            }}
+            aria-label={riding ? 'Frear lambreta' : hover ? 'Subir' : 'Pular'}
             className="w-16 h-16 rounded-full bg-[#080d18]/78 border border-sky-200/38 text-sky-100 text-[11px] font-semibold tracking-wide active:bg-sky-200 active:text-[#090e18] active:scale-95 transition-transform flex flex-col items-center justify-center shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer"
           >
-            <span className="text-sm leading-none">↑</span>
-            <span className="mt-0.5 text-[9.5px]">{hover ? 'Subir' : 'Pular'}</span>
+            <span className="text-sm leading-none">{riding ? "■" : "↑"}</span>
+            <span className="mt-0.5 text-[9.5px]">{riding ? 'Frear' : hover ? 'Subir' : 'Pular'}</span>
           </button>
         </div>
       </div>

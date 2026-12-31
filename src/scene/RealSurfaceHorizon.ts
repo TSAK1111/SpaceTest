@@ -27,6 +27,7 @@ import { getExplorationMode } from './surfaceTraversal';
 import { createSurfaceAmbience, surfaceStormPulse } from './surfaceAmbience';
 import { EARTH_HABITAT_X, EARTH_HABITAT_Z, EARTH_WATER_LEVEL, earthTerrainHeight, earthWaterDepth, earthGrassDensity, sampleEarthTerrain, earthTerrainPigment, type EarthTerrainSample } from './earthTerrain';
 import { createEarthWorldModels } from './EarthWorldModels';
+import { EARTH_TERRAIN_DETAIL_GLSL } from '../shaders/earthTerrainMaterial';
 import { createEarthAtmosphereFX } from './EarthAtmosphereFX';
 import { createEarthWeatherFX, isEarthRainSheltered } from './EarthWeatherFX';
 import { createEarthWeatherController, earthWeatherVisibility, type EarthWeatherState } from './earthWeather';
@@ -60,7 +61,8 @@ export interface RealSurfaceHorizonHandle {
     observerHeight?:number,
     quality?:'low'|'medium'|'high',
     weather?:EarthWeatherState,
-    graphics?:EarthGraphicsSettings
+    graphics?:EarthGraphicsSettings,
+    lantern?:boolean,viewYaw?:number
   ) => RealSurfaceUpdateResult;
   dispose: () => void;
 }
@@ -471,7 +473,8 @@ export function createRealSurfaceHorizon(
   // Scoped local scene lighting for 3D rocks & landing beacon (zeroed when hidden!)
   const localSunLight = new THREE.DirectionalLight(0xfff4e0, 0);
   const localHemiLight = new THREE.HemisphereLight(0x6699dd, 0x222633, 0);
-  group.add(localSunLight, localHemiLight);
+  const localLanternLight=new THREE.PointLight(0xffbe73,0,9.5,2);
+  localLanternLight.visible=false;group.add(localSunLight, localHemiLight,localLanternLight);
 
   const shadowTex = createContactShadowTex();
 
@@ -752,7 +755,7 @@ export function createRealSurfaceHorizon(
     earthWaterMesh=null; earthWaterIndex=null;
     surfaceAmbience?.dispose();
     surfaceAmbience=null;
-    const keepLights = new Set<THREE.Object3D>([localSunLight, localHemiLight]);
+    const keepLights = new Set<THREE.Object3D>([localSunLight, localHemiLight,localLanternLight]);
     for (let i = group.children.length - 1; i >= 0; i--) {
       if (!keepLights.has(group.children[i])) {
         group.remove(group.children[i]);
@@ -1137,6 +1140,7 @@ export function createRealSurfaceHorizon(
         uEarth: { value: isEarth ? 1.0 : 0.0 },
         uEarthSunColor: { value: new THREE.Color(1,.96,.87) },
         uEarthNight: { value: 0.0 },
+        uEarthLantern:{value:0},uLanternHeight:{value:0},uEarthMoonDir:{value:new THREE.Vector3(-.48,.36,-.80)},
         uEarthWet:{value:0},uEarthVisibility:{value:1400},uEarthWeatherFog:{value:0},uEarthDetail:{value:1},
         uObserverHeight:{value:1.75},uWalkDelta:{value:new THREE.Vector2()},
         uCloudShadow: { value: 1.0 }
@@ -1172,6 +1176,7 @@ export function createRealSurfaceHorizon(
         uniform float uEarth;
         uniform vec3 uEarthSunColor;
         uniform float uEarthNight;
+        uniform float uEarthLantern;uniform float uLanternHeight;uniform vec3 uEarthMoonDir;
         uniform float uEarthWet;
         uniform float uEarthVisibility;
         uniform float uEarthWeatherFog;
@@ -1197,6 +1202,8 @@ export function createRealSurfaceHorizon(
             f.y
           );
         }
+
+        ${EARTH_TERRAIN_DETAIL_GLSL}
 
         void main() {
           vec2 wuv = vLocalPos.xz + uWalkOffset;
@@ -1250,7 +1257,14 @@ export function createRealSurfaceHorizon(
             terrainAlbedo+=vec3(.015,.027,.012)*max(0.0,grain*10.0)*turf;
             // A very fine, filtered warm mineral fleck on compacted dirt.
             terrainAlbedo+=vec3(.035,.029,.024)*max(0.0,grain*12.0)*vBiome.w;
-            // Rain-darkened soil and neutral soft wet reflection, restrained.
+            // Layered earth pigment and material relief. All detail is derived
+            // from continuous world coordinates and filtered against pixel footprint.
+            EarthGroundDetail groundDetail=earthGroundDetail(wuv,terrainAlbedo,artN,vBiome,footprint,uEarthDetail,uEarthWet);
+            terrainAlbedo=groundDetail.albedo;
+            artN=groundDetail.normal;
+            sunFacing=max(0.0,dot(artN,sDir));
+            formLight=.77+.23*sunFacing;
+            // Rain-darkened soil and local water film on level compacted surfaces.
             float wet=uEarthWet*(.30+.70*(1.0-vBiome.x));
             terrainAlbedo*=mix(1.0,.70,wet);
             vec3 pigment=terrainAlbedo*formLight*shade;
@@ -1259,15 +1273,25 @@ export function createRealSurfaceHorizon(
             vec2 localXZ=vLocalPos.xz+uWalkDelta;
             if(wet>.005){
               vec3 eyeDir=normalize(vec3(-localXZ.x,uObserverHeight-vLocalPos.y,-localXZ.y));
-              float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),28.0)*smoothstep(.76,1.0,artN.y);
+              float exponent=mix(66.,10.,groundDetail.roughness);
+              float wetSpec=pow(max(0.0,dot(reflect(-sDir,artN),eyeDir)),exponent)*smoothstep(.76,1.0,artN.y);
+              float fresnel=pow(1.-max(0.,dot(eyeDir,artN)),4.);
               col+=vec3(.15,.17,.17)*wetSpec*wet*(.20+.80*vBiome.w);
+              col+=mix(vec3(.025,.033,.035),uFogColor*.085,fresnel)*groundDetail.wetFilm;
             }
             // Moonlit ink-and-lavender, retaining enough contrast to navigate.
-            vec3 moonDir=normalize(vec3(-.48,.36,-.80));
+            vec3 moonDir=normalize(uEarthMoonDir);
             float moonFacing=max(0.0,dot(artN,moonDir));
             vec3 nightCol=pigment*vec3(.21,.27,.42)*(.64+.36*moonFacing);
             nightCol+=vec3(.016,.023,.048)*(.70+.30*coarse);
             col=mix(col,nightCol,uEarthNight);
+            // The collected handheld lantern illuminates real local terrain,
+            // falling off with distance and surface angle, not a screen tint.
+            vec3 lampVector=vec3(-localXZ.x,uLanternHeight-vLocalPos.y,-localXZ.y);
+            float lampDist=length(lampVector);
+            float lampFall=(1.0-smoothstep(1.0,8.5,lampDist))/(1.0+lampDist*.23);
+            float lampFacing=.25+.75*max(0.0,dot(artN,normalize(lampVector)));
+            col+=terrainAlbedo*vec3(1.0,.64,.30)*lampFall*lampFacing*uEarthLantern*mix(.21,1.48,uEarthNight);
           }
           if (uIsIce > 0.5) {
             float spark = pow(grit * micro, 3.0) * (0.4 + ndl * 0.9);
@@ -1649,7 +1673,7 @@ export function createRealSurfaceHorizon(
       group.visible = visible;
       if (!visible) {
         localSunLight.intensity = 0;
-        localHemiLight.intensity = 0;
+        localHemiLight.intensity = 0;localLanternLight.intensity=0;localLanternLight.visible=false;
       }
     },
     getGroundHeight(wx, wz) {
@@ -1678,7 +1702,7 @@ export function createRealSurfaceHorizon(
       }
       return false;
     },
-    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality, weather, graphics) {
+    update(dt, anchorPos, localUp, sunDirWorld, walkX, walkZ, paused, observerHeight, quality, weather, graphics, lantern, viewYaw) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
       const motionAllowed = !paused && !reducedMotion?.matches;
       if (motionAllowed) elapsed += safeDt;
@@ -1717,6 +1741,11 @@ export function createRealSurfaceHorizon(
       localHemiLight.intensity = 0.25 + dayF * 0.65 + duskF * 0.32;
 
       const groundY = currentProfile.id==='earth' ? (earthModels?.walkableHeight(walkX,walkZ) ?? earthTerrainHeight(walkX,walkZ)) : terrainHeightAt(walkX,walkZ,currentProfile);
+      const lanternActive=currentProfile.id==='earth'&&!!lantern;
+      const lampHeight=Math.max(groundY+.95,(observerHeight??groundY+1.75)-.35);
+      localLanternLight.position.set(0,lampHeight,0);
+      localLanternLight.visible=lanternActive;
+      localLanternLight.intensity=lanternActive?5.8*(.36+.64*nightF):0;
       const liveWeather=weather??clearWeather;
       const visibility=earthWeatherVisibility(liveWeather);
       const weatherFog=Math.min(1,liveWeather.fog*1.16+liveWeather.rain*.67);
@@ -1724,7 +1753,7 @@ export function createRealSurfaceHorizon(
         const budget=capBudget(graphics?.weather??quality??'high');
         const eyeY=observerHeight??groundY+1.75;
         earthAtmosphere.update({time:elapsed,sunDir:_localSunDir,walkX,walkZ,observerHeight:eyeY,
-          quality:budget,reducedMotion:!!reducedMotion?.matches,weather:liveWeather});
+          quality:budget,reducedMotion:!!reducedMotion?.matches,weather:liveWeather,viewYaw});
         earthWeatherFX?.update({time:elapsed,dt:motionAllowed?safeDt:0,walkX,walkZ,observerHeight:eyeY,
           weather:liveWeather,reducedMotion:!motionAllowed,sheltered:isEarthRainSheltered(walkX,walkZ),quality:budget});
         const lighting=earthAtmosphere.lighting;
@@ -1891,6 +1920,8 @@ export function createRealSurfaceHorizon(
           const light=earthAtmosphere.lighting;
           terrainMat.uniforms.uEarthSunColor.value.copy(light.sunColor);
           terrainMat.uniforms.uEarthNight.value=1-THREE.MathUtils.smoothstep(sunElevDeg,-17,-5);
+          terrainMat.uniforms.uEarthLantern.value=lanternActive?1:0;terrainMat.uniforms.uLanternHeight.value=lampHeight;
+          terrainMat.uniforms.uEarthMoonDir.value.copy(earthAtmosphere.moonDirection);
           terrainMat.uniforms.uCloudShadow.value=light.cloudShadow;
           terrainMat.uniforms.uEarthWet.value=liveWeather.wet;terrainMat.uniforms.uEarthVisibility.value=visibility;
           terrainMat.uniforms.uEarthDetail.value=quality==='low'||options.softwareGl ? .3:quality==='medium'?.65:1;
@@ -1925,7 +1956,7 @@ export function createRealSurfaceHorizon(
     dispose() {
       clear();
       shadowTex.dispose();
-      group.remove(localSunLight, localHemiLight);
+      group.remove(localSunLight, localHemiLight,localLanternLight);
       scene.remove(group);
     }
   };

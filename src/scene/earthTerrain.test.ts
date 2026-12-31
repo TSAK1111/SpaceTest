@@ -70,7 +70,7 @@ test('cabin approach is cream trail mask and meadow never grows through deck or 
   for(let x=-220;x<=-207;x++)for(let z=-123;z<=-116;z++){
     assert.equal(sampleEarthTerrain(x,z).grassDensity,0);
   }
-  for(const [x,z] of [[-201,-103],[-218,-109],[-224,-124]]){
+  for(const [x,z] of [[-202,-110],[-218,-109],[-224,-124]]){
     assert.ok(sampleEarthTerrain(x,z).grassDensity>.4);
   }
 });
@@ -81,7 +81,7 @@ test('lush green material palette and forest masks preserve the summit vista',as
  assert.ok(forest.forest>.6&&forest.grassDensity>.55);
  assert.ok(forest.moisture>=0&&forest.moisture<=1);
  assert.ok(forest.moss>=0&&forest.moss<=1&&forest.bareSoil>=0&&forest.bareSoil<=1);
- const vista=sampleEarthTerrain(-150,-130);
+ const vista=sampleEarthTerrain(-160,-131);
  assert.ok(vista.forest<.12&&vista.grassDensity>.55);
  const green=earthTerrainPigment(vista,.65);
  assert.ok(green.g>green.r+.1&&green.g>green.b+.1);
@@ -107,4 +107,96 @@ test('panoramic skyline keeps near ground low and places major mountains at a be
    }
  }
  assert.ok(tallestAngle>7&&tallestAngle<23,`skyline angle ${tallestAngle}`);
+});
+
+test('new buildings have dry level pads, tree-free footprints, safe front waypoints and distinct biomes',async()=>{
+ const {EARTH_LANDMARKS}=await import('./earthTerrain');
+ for(const site of Object.values(EARTH_LANDMARKS)){
+   assert.ok(Math.hypot(site.x-EARTH_SPAWN_X,site.z-EARTH_SPAWN_Z)<250);
+   for(let dx=-site.padRadius;dx<=site.padRadius;dx+=.5)for(let dz=-site.padRadius;dz<=site.padRadius;dz+=.5){
+     if(Math.hypot(dx,dz)>site.padRadius-.4)continue;
+     const field=sampleEarthTerrain(site.x+dx,site.z+dz);
+     assert.ok(Math.abs(field.height-site.height)<.04,site.id);
+     assert.equal(field.waterDepth,0,site.id);assert.equal(field.forest,0,site.id);
+     assert.ok(field.grassDensity<.035,site.id);
+   }
+   const wp=sampleEarthTerrain(site.waypointX,site.waypointZ);
+   assert.equal(wp.waterDepth,0,site.id);assert.ok(wp.trailWeight>.80,site.id);
+   assert.ok(Math.abs(wp.height-site.height)<.10,site.id);
+   assert.ok(EARTH_WAYPOINTS.some(p=>p.id===site.id&&p.x===site.waypointX&&p.z===site.waypointZ));
+ }
+ assert.equal(sampleEarthTerrain(-153,-47).biome,'forest');
+ assert.equal(sampleEarthTerrain(-235,-142).biome,'ridge');
+ assert.equal(sampleEarthTerrain(-17,-215.5).biome,'wet-meadow');
+});
+test('each branch has a continuous walkable grade and joins the path network',async()=>{
+ const {EARTH_BRANCH_TRAILS,EARTH_LANDMARKS}=await import('./earthTerrain');
+ for(const route of EARTH_BRANCH_TRAILS){
+   const site=EARTH_LANDMARKS[route.id];
+   assert.deepEqual(route.points.at(-1),{x:site.waypointX,z:site.waypointZ,height:site.height});
+   let maxGrade=0;
+   for(let i=1;i<route.points.length;i++){
+     const a=route.points[i-1],b=route.points[i],d=Math.hypot(b.x-a.x,b.z-a.z),n=Math.ceil(d/.5);
+     let prev=earthTerrainHeight(a.x,a.z);
+     for(let j=1;j<=n;j++){
+       const t=j/n,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
+       const field=sampleEarthTerrain(x,z);
+       assert.equal(field.waterDepth,0,route.id);
+       assert.ok(field.trailWeight>.90,route.id);
+       maxGrade=Math.max(maxGrade,Math.abs(field.height-prev)/(d/n));prev=field.height;
+     }
+   }
+   assert.ok(maxGrade<.85,`${route.id} slope ${maxGrade}`);
+ }
+ let prev={x:earthTrailCenter(-270),z:-270,h:earthTerrainHeight(earthTrailCenter(-270),-270)};
+ for(let z=-269;z<=-200;z++){
+   const x=earthTrailCenter(z),h=earthTerrainHeight(x,z);
+   assert.ok(Math.abs(h-prev.h)/Math.hypot(x-prev.x,z-prev.z)<.9,'station bypass slope');
+   assert.ok(sampleEarthTerrain(x,z).trailWeight>.9);prev={x,z,h};
+ }
+});
+test('the real surface movement solver can walk each new branch to its outdoor waypoint',async()=>{
+ const {EARTH_BRANCH_TRAILS}=await import('./earthTerrain');
+ const {createSurfaceWalker,stepSurfaceWalker}=await import('./surfaceTraversal');
+ for(const route of EARTH_BRANCH_TRAILS){
+   const first=route.points[0],walker=createSurfaceWalker(first.x,first.z);
+   const input={forward:1,strafe:0,yaw:0,sprinting:false,crouching:false,vertical:0,gravityG:1,mode:'walk' as const,realistic:true};
+   for(const target of route.points.slice(1)){
+     let frame=0;
+     while(Math.hypot(target.x-walker.x,target.z-walker.z)>.55&&frame++<1800){
+       input.yaw=Math.atan2(target.x-walker.x,walker.z-target.z);
+       stepSurfaceWalker(walker,input,1/30,earthTerrainHeight,undefined,earthWaterDepth);
+     }
+     assert.ok(Math.hypot(target.x-walker.x,target.z-walker.z)<.56,`${route.id} path is unreachable`);
+   }
+   assert.ok(walker.grounded);assert.equal(walker.waterDepth,0);
+ }
+});
+
+test('gravel road network is dry, wide, graded, and visually distinct from foot trails',async()=>{
+ const {EARTH_ROAD_ROUTES,EARTH_ROAD_MAX_GRADE,EARTH_ROAD_HALF_WIDTH,earthRoadSample,earthTerrainPigment}=await import('./earthTerrain');
+ assert.ok(EARTH_ROAD_ROUTES.length>=5);
+ assert.ok(EARTH_ROAD_HALF_WIDTH*2>=5);
+ for(const route of EARTH_ROAD_ROUTES){
+   let maxActual=0;
+   for(let i=1;i<route.points.length;i++){
+     const a=route.points[i-1],b=route.points[i],d=Math.hypot(b.x-a.x,b.z-a.z);
+     if(d<.001)continue;
+     assert.ok(Math.abs(b.height-a.height)/d<=EARTH_ROAD_MAX_GRADE+.015,route.id);
+     const n=Math.ceil(d/.5);let prev=earthTerrainHeight(a.x,a.z);
+     for(let j=1;j<=n;j++){
+       const t=j/n,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
+       const q=sampleEarthTerrain(x,z);
+       assert.equal(q.waterDepth,0,route.id);
+       assert.ok(q.roadWeight>.89,route.id);
+       assert.ok(q.grassDensity<.01&&q.forest<.01,route.id);
+       maxActual=Math.max(maxActual,Math.abs(q.height-prev)/(d/n));prev=q.height;
+     }
+   }
+   assert.ok(maxActual<.75,`${route.id} actual local grade ${maxActual}`);
+ }
+ const road=sampleEarthTerrain(-195,-145);
+ assert.ok(road.roadWeight>.5);
+ const pigment=earthTerrainPigment(road,.5);assert.ok(pigment.r>pigment.g&&pigment.g>pigment.b);
+ assert.ok(earthRoadSample(-206,-103).distance<5);
 });

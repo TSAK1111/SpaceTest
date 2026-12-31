@@ -17,6 +17,7 @@ export interface EarthAtmosphereFrame {
   quality?: EarthSkyQuality;
   reducedMotion?: boolean;
   weather?:EarthWeatherState;
+  viewYaw?:number; // local optical heading, clockwise from -Z
 }
 export interface EarthAtmosphereLighting {
   fogColor: THREE.Color;
@@ -30,6 +31,7 @@ export interface EarthAtmosphereLighting {
 export interface EarthAtmosphereHandle {
   mesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   lighting: EarthAtmosphereLighting;
+  moonDirection:THREE.Vector3; // stable local direction for current night
   update(frame: EarthAtmosphereFrame): void;
   dispose(): void;
 }
@@ -170,6 +172,7 @@ void main(){
 
 const skyFragment=`
 uniform vec3 uSunDir;
+uniform vec3 uMoonDir;
 uniform vec2 uObserver;
 uniform float uObserverHeight;
 uniform float uTime;
@@ -204,7 +207,7 @@ vec3 solarRadiance(float sy) {
 
 // A separate local night-sky moon, unrelated to the orbital Moon entity.
 // Fixed direction preserves recognizability across terrain travel.
-const vec3 LOCAL_MOON=vec3(-.489,.367,-.815);
+// The direction is selected once on entry into night, then remains fixed.
 float nightHash(vec3 p){
   p=fract(p*.1031);
   p+=dot(p,p.yzx+33.33);
@@ -230,12 +233,12 @@ float moonCrater(vec2 p,vec2 c,float radius){
   return -.17*bowl+.08*rim;
 }
 vec3 localNightCelestial(vec3 d,float night){
-  vec3 moon=normalize(LOCAL_MOON);
+  vec3 moon=normalize(uMoonDir);
   float mu=clamp(dot(d,moon),-1.,1.);
   float theta=sqrt(max(0.,2.*(1.-mu)));
   // Moderately enlarged, elegant research-world moon. A fixed crater
   // pattern/near-full gibbous face is anchored in celestial directions.
-  const float radius=.019;
+  const float radius=.0215;
   float aa=max(.00045,fwidth(theta)*.72);
   float disc=1.-smoothstep(radius-aa,radius+aa,theta);
   float hideWeather=1.-smoothstep(.22,.87,uWeatherFactors.x);
@@ -307,8 +310,12 @@ vec3 atmosphere(vec3 d,vec3 sun,float day,float dusk,float night){
   float anti=pow(max(0.,-mu),2.);
   twi=mix(twi,vec3(.56,.36,.60),exp(-sq((y-.22)/.15))*anti*.40);
 
-  vec3 darkSky=mix(vec3(.015,.024,.070),vec3(.075,.105,.195),nearHorizon);
-  float moonGlow=pow(max(0.,dot(d,normalize(LOCAL_MOON))),16.);
+  vec3 darkSky=mix(vec3(.014,.026,.079),vec3(.074,.109,.201),nearHorizon);
+  // Faint broad navy-lavender upper-air veil for depth without imported
+  // stars/nebulae or uniform screen-space noise.
+  float blueVeil=texture(uWeather,fract(d.xz*.39+vec2(.35,d.y*.45))).r;
+  darkSky+=vec3(.004,.008,.022)*smoothstep(.40,.7,blueVeil);
+  float moonGlow=pow(max(0.,dot(d,normalize(uMoonDir))),16.);
   darkSky+=vec3(.017,.024,.064)*moonGlow;
   darkSky=mix(darkSky,vec3(.087,.077,.156),exp(-sq((y-.11)/.073))*.18);
   vec3 sky=mix(darkSky,twi,clamp(dusk*(1.-night*.27),0.,1.));
@@ -394,7 +401,7 @@ vec4 marchClouds(vec3 d,vec3 sun,float day,float dusk,float night,vec3 sky) {
     lighting+=vec3(.94,.36,.32)*sunsetLight*(.43+.29*(1.-day));
     // Very dark cloud silhouette at night with faint blue airglow, not flat
     // gray clouds lit by a hidden Sun.
-    float lunarFacing=pow(max(0.,dot(d,normalize(LOCAL_MOON))),8.);
+    float lunarFacing=pow(max(0.,dot(d,normalize(uMoonDir))),8.);
     vec3 moonCloud=mix(vec3(.020,.028,.070),vec3(.16,.20,.32),lunarFacing*visibility*.72);
     lighting=mix(lighting,moonCloud,night*.93);
     float fade=exp(-t*.000075);
@@ -418,33 +425,71 @@ float cirrus(vec3 d,float day,float dusk){
 // high altitude, with softened edge pooling and offset illuminated washes.
 // They bridge the sky into the illustrated terrain without ray-march bands.
 vec4 paintedCloudLayer(vec3 d,vec3 sun,float day,float dusk,float night,float altitude,float upper){
-  float horizFade=smoothstep(.065,.28+upper*.10,d.y);
+  float horizFade=smoothstep(.055,.26+upper*.10,d.y);
   vec2 p=(uObserver+d.xz/max(.13,d.y)*altitude+uCloudDrift*(.72+upper*.55))/4200.;
-  vec3 q=vec3(p.x*(.79-upper*.18)+upper*.37,.32+upper*.31,p.y*(1.15+upper*.80));
+  vec3 projected=vec3(p.x*(.68-upper*.14)+upper*.37,.32+upper*.31,p.y*(.86+upper*.60));
+  // High cloud sheet has a shallow angular projection: fewer stretched
+  // stripes near the horizon and more coherent broad paint strokes.
+  vec3 angular=d*vec3(1.32,2.7,1.32)+vec3((uObserver.x+uCloudDrift.x)/6500.,.44,(uObserver.y+uCloudDrift.y)/6500.);
+  vec3 q=mix(projected,angular,.48+upper*.40);
   vec3 n=texture(uCloudVolume,fract(q)).rgb;
   vec3 m=texture(uCloudVolume,fract(q*1.62+vec3(.15,.4,.3))).rgb;
   // Two correlated billow scales produce scalloped edges and internal
   // velvety cavities rather than repeated circles or a single gray layer.
-  float field=n.r*.76+m.r*.24+(m.b-.48)*.045;
-  float threshold=.545+upper*.035-(clamp(uCoverage,.2,.85)-.46)*.31;
+  float field=n.r*.82+m.r*.18+(m.b-.48)*.028;
+  float threshold=.532+upper*.047-(clamp(uCoverage,.2,.85)-.46)*.31;
   float silhouette=smoothstep(threshold-.060,threshold+.060,field);
   // Broad regional openings between cloud families. This prevents a
   // repeating carpet of little silhouettes all the way to the horizon.
-  float regional=texture(uWeather,fract(p*.32+vec2(.08+upper*.3,.24))).r;
-  silhouette*=mix(.24,1.,smoothstep(.40,.62,regional));
+  float regional=texture(uWeather,fract(p*.28+vec2(.08+upper*.3,.24))).r;
+  silhouette*=mix(.12,1.,smoothstep(.40,.63,regional));
   float edge=smoothstep(threshold-.04,threshold+.015,field)*(1.-smoothstep(threshold+.03,threshold+.10,field));
   float crest=texture(uCloudVolume,fract(q+vec3(sun.x*.050,.035,sun.z*.075))).r;
   float illumination=smoothstep(-.045,.047,field-crest);
   float body=smoothstep(threshold-.01,threshold+.14,field);
-  vec3 shadow=mix(vec3(.61,.35,.53),vec3(.68,.73,.84),day);
+  vec3 shadow=mix(vec3(.57,.32,.48),vec3(.64,.70,.82),day);
   vec3 highlight=mix(vec3(.99,.60,.54),vec3(1.00,.96,.88),day);
   vec3 cloud=mix(shadow,highlight,illumination*.59+.24+body*.13);
   cloud=mix(cloud,shadow,edge*.16);
-  float lunarFacing=pow(max(0.,dot(d,normalize(LOCAL_MOON))),5.);
+  float lunarFacing=pow(max(0.,dot(d,normalize(uMoonDir))),5.);
   vec3 moonShade=mix(vec3(.024,.039,.092),vec3(.14,.19,.30),lunarFacing*illumination*.68);
   cloud=mix(cloud,moonShade,night*.97);
   float alpha=silhouette*horizFade*(.78-upper*.32)*(.55+.45*day+.10*dusk)*(1.-night*.20);
   return vec4(cloud,alpha);
+}
+
+// Two broad cloud bank families provide stronger silhouette and a sense of
+// stacked depth. They are direction-anchored and lightly advected with wind;
+// smooth lobe union avoids a noisy "wallpaper" of repeated little blobs.
+float cloudLobe(vec3 d,vec3 center,vec2 radius){
+  center=normalize(center);
+  if(dot(d,center)<.70)return 0.;
+  vec3 right=normalize(cross(vec3(0.,1.,0.),center));
+  vec3 up=cross(center,right);
+  vec2 p=vec2(dot(d,right),dot(d,up))/radius;
+  float ellipse=dot(p,p);
+  return 1.-smoothstep(.69,1.15,ellipse);
+}
+vec4 sculptedBanks(vec3 d,vec3 sun,float day,float dusk,float night){
+  float shift=sin(uCloudDrift.x*.00042)*.025;
+  vec3 textureField=texture(uCloudVolume,fract(d*vec3(3.7,6.2,3.7)+vec3(.17,.28,.39))).rgb;
+  vec3 warped=normalize(d+(textureField-.5)*vec3(.075,.052,.075));
+  vec3 a=vec3(.79+shift,.29,-.56),b=vec3(-.61,.33,.72+shift);
+  float bankA=max(cloudLobe(warped,a,vec2(.24,.072)),cloudLobe(warped,a+vec3(.035,.054,.07),vec2(.18,.075)));
+  bankA=max(bankA,cloudLobe(warped,a+vec3(-.08,.033,-.10),vec2(.10,.075)));
+  float bankB=max(cloudLobe(warped,b,vec2(.29,.09)),cloudLobe(warped,b+vec3(.10,.07,.09),vec2(.19,.12)));
+  float body=max(bankA,bankB);
+  float pigment=textureField.r;
+  float contour=smoothstep(.05,.72,body+(pigment-.5)*.23);
+  float edge=smoothstep(.10,.42,body)*(1.-smoothstep(.48,.85,body));
+  float sunSide=.5+.5*dot(d,sun);
+  vec3 shadow=mix(vec3(.64,.32,.48),vec3(.68,.73,.84),day);
+  vec3 light=mix(vec3(.98,.51,.45),vec3(.99,.95,.87),day);
+  vec3 color=mix(shadow,light,clamp(.22+.49*sunSide+pigment*.26-edge*.16,0.,1.));
+  float moonSide=pow(max(0.,dot(d,normalize(uMoonDir))),8.);
+  color=mix(color,mix(vec3(.022,.035,.080),vec3(.12,.17,.29),moonSide),night);
+  float opacity=contour*body*(.20+.24*day+.12*dusk)*(1.-night*.32)*(.65+.55*pigment);
+  return vec4(color,opacity);
 }
 
 vec4 paintedClouds(vec3 d,vec3 sun,float day,float dusk,float night){
@@ -470,7 +515,7 @@ void main(){
   float horizon=exp(-max(0.,d.y)*6.);
   // The local night veil suppresses oversized orbital planets and creates
   // a dedicated terrestrial celestial view rather than showing raw space.
-  float airAlpha=mix(.66+.27*horizon,.993,clamp(day+dusk*.80+night*.96,0.,1.));
+  float airAlpha=mix(.90+.10*horizon,1.,clamp(day+dusk*.80+night*1.05,0.,1.));
   float thinCloud=cirrus(d,day,dusk)*(1.-night*.88);
   vec3 cirrusColor=mix(vec3(.60,.37,.52),vec3(.97,.94,.89),day);
   sky=mix(sky,cirrusColor,thinCloud);
@@ -515,8 +560,12 @@ void main(){
   airAlpha=mix(airAlpha,.995,max(overcast*.94,fog*.89));
   vec4 washCloud=paintedClouds(d,sun,day,dusk,night);
   sky=mix(sky,washCloud.rgb,washCloud.a*(1.-overcast*.76)*(1.-fog*.8));
+  if(overcast<.90&&fog<.82&&d.y>.06){
+    vec4 bank=sculptedBanks(d,sun,day,dusk,night);
+    sky=mix(sky,bank.rgb,bank.a*(1.-overcast*.88)*(1.-fog*.95));
+  }
   vec4 cloud=marchClouds(d,sun,day,dusk,night,sky);
-  cloud*=.23*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
+  cloud*=.16*(1.-overcast*.72)*(1.-fog*.70); // soft translucent volume backs the matte painted silhouettes
   // Front-to-back premultiplied cloud radiance over the atmosphere. Convert
   // back to straight-alpha for Three's NormalBlending exactly once.
   // Wet-edge pigment deposit: subtle violet rim where the body of a
@@ -570,6 +619,7 @@ export function createEarthAtmosphereFX(
   const material=new THREE.ShaderMaterial({
     uniforms:{
       uSunDir:{value:new THREE.Vector3(.0,.55,-.84).normalize()},
+      uMoonDir:{value:new THREE.Vector3(-.489,.367,-.815).normalize()},
       uObserver:{value:new THREE.Vector2()},
       uObserverHeight:{value:12},
       uTime:{value:0},
@@ -595,13 +645,14 @@ export function createEarthAtmosphereFX(
     skyColor:new THREE.Color(.48,.72,.68),groundColor:new THREE.Color(.28,.26,.24),
     sunIntensity:2.1,ambientIntensity:.86,cloudShadow:1
   };
-  let time=0, lastInputTime=0, disposed=false,cloudX=0,cloudZ=0;
+  let time=0, lastInputTime=0, disposed=false,cloudX=0,cloudZ=0,moonLocked=false;
+  const moonDirection=material.uniforms.uMoonDir.value as THREE.Vector3;
   const dayFog=new THREE.Color(.54,.72,.78), duskFog=new THREE.Color(.56,.39,.48), nightFog=new THREE.Color(.052,.064,.12);
   const daySky=new THREE.Color(.43,.69,.80), duskSky=new THREE.Color(.51,.33,.51), nightSky=new THREE.Color(.046,.065,.135);
   const dayGround=new THREE.Color(.29,.33,.28), duskGround=new THREE.Color(.25,.17,.23), nightGround=new THREE.Color(.038,.047,.070);
   const stormFog=new THREE.Color(),stormSky=new THREE.Color(),lightningTint=new THREE.Color(.17,.20,.28);
   return {
-    mesh,lighting,
+    mesh,lighting,moonDirection,
     update(frame){
       if(disposed)return;
       const input=Number.isFinite(frame.time)?frame.time:lastInputTime;
@@ -615,6 +666,18 @@ export function createEarthAtmosphereFX(
       u.uSunDir.value.copy(frame.sunDir).normalize();
       u.uObserver.value.set(Number.isFinite(frame.walkX)?frame.walkX:0,Number.isFinite(frame.walkZ)?frame.walkZ:0);
       u.uObserverHeight.value=clamp(frame.observerHeight??12,-100,2500);
+      // Eye-centred dome: no displacement of the moon due to the walker's
+      // altitude above the planet rig. Direction is locked for a whole night.
+      mesh.position.y=u.uObserverHeight.value;
+      if(u.uSunDir.value.y>0.12)moonLocked=false;
+      if(!moonLocked&&u.uSunDir.value.y<-.10){
+        const yaw=frame.viewYaw;
+        if(typeof yaw==='number'&&Number.isFinite(yaw)){
+          const elevation=.205, heading=yaw+.105, horizontal=Math.cos(elevation);
+          moonDirection.set(Math.sin(heading)*horizontal,Math.sin(elevation),-Math.cos(heading)*horizontal);
+        }
+        moonLocked=true;
+      }
       u.uTime.value=time;
       u.uCloudDrift.value.set(cloudX,cloudZ);
       u.uWeatherFactors.value.set(w?.cloud??0,w?.rain??0,w?.fog??0,frame.reducedMotion?0:w?.lightning??0);

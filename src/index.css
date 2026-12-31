@@ -1707,3 +1707,123 @@ body:has(#surface-hud > .expedition-hud) #btn-toggle-ui-mode {
 }
 @media(pointer:coarse) { .cinema-studio__button, .cinema-studio__icon-button, .cinema-studio__restore, .cinema-studio__choices button { min-height: 44px; min-width: 44px; } }
 @media(prefers-reduced-motion:reduce) { .cinema-studio__progress > div, .cinema-studio__title-card { transition: none; } }
+
+/* Earth equipment is a narrow strip in the field notebook; only the opened
+   inventory covers the scene. Context actions do not compete with thumbsticks. */
+.expedition-inventory__belt {
+  display:flex; align-items:center; gap:5px; padding-top:5px;
+  border-top:1px solid var(--exp-line); min-width:0;
+}
+.expedition-inventory__belt button,.expedition-inventory__interact {
+  pointer-events:auto; color:var(--exp-ink); background:#e5ecdf; border:1px solid var(--exp-line);
+  border-radius:5px; cursor:pointer; min-height:35px; font:inherit;
+}
+.expedition-inventory__toggle { display:flex; align-items:center; gap:5px; padding:4px 6px; flex:none; }
+.expedition-inventory__toggle kbd,.expedition-inventory__interact kbd {
+  font:11px/1.2 ui-monospace,monospace; color:var(--exp-accent); border:1px solid var(--exp-line); padding:2px 4px; border-radius:3px;
+}
+.expedition-inventory__slots { display:flex; align-items:center; gap:3px; min-width:0; }
+.expedition-inventory__slot { position:relative; width:32px; padding:4px 5px 11px; display:grid; place-items:center; flex:none; }
+.expedition-inventory__slot[aria-pressed=true] { border-color:var(--exp-accent); background:#d1dfce; }
+.expedition-inventory__slot-count { position:absolute; right:3px; bottom:1px; font:bold 9px/1.1 ui-monospace,monospace; }
+.expedition-inventory__slot i { position:absolute; top:3px; right:3px; width:5px; height:5px; background:var(--exp-accent); border-radius:50%; }
+.expedition-inventory__capacity { margin-left:auto; font:9px/1.2 ui-monospace,monospace; color:var(--exp-muted); text-align:right; }
+.expedition-inventory__objective { display:flex; align-items:center; gap:4px; color:var(--exp-muted); font-size:10px; margin:0; }
+.expedition-inventory__objective strong { font-weight:600; margin-left:auto; }
+.expedition-inventory__context {
+  position:fixed; top:calc(50% + 32px); left:50%; transform:translateX(-50%);
+  display:flex; flex-direction:column; align-items:center; gap:5px; width:max-content; max-width:min(340px,86vw); z-index:35;
+}
+.expedition-inventory__notice,.expedition-inventory__interact { background:var(--exp-paper); box-shadow:0 3px 16px #162a2536; }
+.expedition-inventory__notice { margin:0; padding:5px 9px; border:1px solid var(--exp-line); border-radius:4px; font-size:11px; text-align:center; }
+.expedition-inventory__interact { display:flex; align-items:center; min-height:44px; gap:6px; padding:6px 10px; text-align:left; }
+.expedition-inventory__interact span { display:flex; flex-direction:column; }
+.expedition-inventory__interact strong { font-size:13px; font-weight:500; }
+.expedition-inventory__interact small { color:var(--exp-muted); font-size:11px; }
+.expedition-inventory__interact:disabled { cursor:default; opacity:.8; }
+.expedition-inventory__backdrop {
+  position:fixed; inset:0; z-index:100; pointer-events:auto; background:#1f302ba3;
+  display:grid; place-items:center; padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+}
+.expedition-inventory__dialog {
+  width:min(620px,100%); max-height:calc(100dvh - 36px); overflow:auto; overscroll-behavior:contain;
+  background:#f2f3e9; border:1px solid #82968a; border-radius:5px 5px 20px 5px; box-shadow:0 18px 65px #12291d66;
+  padding:16px; color:var(--exp-ink); font-size:13px;
+}
+.expedition-inventory__header { display:flex; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid var(--exp-line); }
+.expedition-inventory__header>svg { color:var(--exp-accent); flex:none; }
+.expedition-inventory__header div { flex:1; min-width:0; }
+.expedition-inventory__header span { font:10px/1.2 ui-monospace,monospace; color:var(--exp-muted); letter-spacing:.06em; }
+.expedition-inventory__header h2 { font:400 23px/1.1 Georgia,serif; margin:4px 0 0; }
+.expedition-inventory__header button { min-width:44px; min-height:44px; display:grid; place-items:center; background:#e2eadf; border:1px solid var(--exp-line); border-radius:50%; color:var(--exp-ink); cursor:pointer; }
+.expedition-inventory__summary { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--exp-muted); font:11px/1.3 ui-monospace,monospace; padding:8px 0; }
+.expedition-inventory__body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:12px; }
+.expedition-inventory__items { display:grid; gap:4px; }
+.expedition-inventory__items button {
+  min-width:0; min-height:44px; display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--exp-line);
+  background:#e8ecdf; border-radius:4px; color:var(--exp-ink); text-align:left; font:inherit; cursor:pointer;
+}
+.expedition-inventory__items button span { flex:1; overflow-wrap:anywhere; }
+.expedition-inventory__items button small { display:block; font:10px/1.2 ui-monospace,monospace; color:var(--exp-accent); }
+.expedition-inventory__items button[aria-pressed=true] { border-color:var(--exp-accent); background:#cfdccb; }
+.expedition-inventory__items button svg { flex:none; color:var(--exp-accent); }
+.expedition-inventory__items button b { font:11px/1.2 ui-monospace,monospace; }
+.expedition-inventory__detail { background:#e7ebdf; border:1px solid var(--exp-line); border-radius:5px; padding:12px; }
+.expedition-inventory__detail-icon { color:var(--exp-accent); margin-bottom:8px; }
+.expedition-inventory__detail h3 { margin:0 0 3px; font:400 20px/1.15 Georgia,serif; }
+.expedition-inventory__detail small { font:11px/1.2 ui-monospace,monospace; color:var(--exp-muted); }
+.expedition-inventory__detail p,.expedition-inventory__empty { color:var(--exp-muted); line-height:1.5; margin:9px 0; }
+.expedition-inventory__use { width:100%; min-height:44px; color:#fff; background:var(--exp-accent); border:1px solid var(--exp-accent); border-radius:4px; font:inherit; cursor:pointer; }
+.expedition-inventory__archive { color:var(--exp-muted); font-size:11px; }
+.expedition-inventory__dialog footer { border-top:1px solid var(--exp-line); margin-top:12px; padding-top:9px; color:var(--exp-muted); font-size:11px; }
+.expedition-inventory__dialog-notice { margin:8px 0 0; padding:7px; background:#dce8d9; border:1px solid var(--exp-line); border-radius:4px; }
+.expedition-hud :is(.expedition-inventory__belt,.expedition-inventory__dialog) button:focus-visible,.expedition-inventory__interact:focus-visible { outline:2px solid var(--exp-accent); outline-offset:2px; }
+@media(max-width:600px),(pointer:coarse) {
+  .expedition-inventory__belt button { min-width:38px; min-height:44px; }
+  .expedition-inventory__slot { width:38px; }
+  .expedition-inventory__capacity { font-size:8px; }
+  .expedition-inventory__context[data-touch=true] { top:auto; bottom:calc(204px + env(safe-area-inset-bottom)); }
+  .expedition-inventory__dialog { padding:12px; }
+}
+@media(max-width:420px) {
+  .expedition-inventory__belt { gap:3px; }
+  .expedition-inventory__toggle { gap:3px; padding-inline:4px; }
+  .expedition-inventory__slots { gap:2px; }
+  .expedition-inventory__slot { width:36px; min-width:36px !important; }
+  .expedition-inventory__body { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .expedition-inventory__detail { padding:10px; }
+  .expedition-inventory__header h2 { font-size:20px; }
+}
+@media(max-height:540px) and (orientation:landscape) {
+  .expedition-inventory__context[data-touch=true] { bottom:70px; max-width:35vw; }
+  .expedition-inventory__dialog { max-height:calc(100dvh - 24px); }
+}
+
+@media(max-width:420px) {
+  .expedition-inventory__items { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .expedition-inventory__items button { gap:5px; padding:5px; font-size:12px; }
+  .expedition-inventory__items button svg { width:15px; }
+}
+@media(max-width:420px) and (max-height:720px) {
+  /* Keep the whole action deck on one row when the inventory belt is present. */
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__action--exit { width:44px; padding:0; }
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__action--exit > span { display:none; }
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__actions { gap:3px; }
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__graphics-action { width:62px; }
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__mission { gap:3px; padding-block:5px; }
+  .expedition-hud:has(.expedition-inventory__belt) .expedition-hud__field-details summary { min-height:26px; }
+}
+@media(max-width:420px) and (max-height:720px) {
+  .expedition-inventory__context[data-touch=true] .expedition-inventory__notice:not(:last-child) {
+    position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+}
+
+/* Mounted controls use the existing real speed readout and a lightweight
+   driving legend. The analog input stays unchanged. */
+.expedition-hud__driving { display:flex; flex-direction:column; gap:2px; border-left:2px solid var(--exp-accent); background:#dfe8d8; padding:4px 6px; color:var(--exp-ink); font-size:11px; }
+.expedition-hud__driving strong { color:var(--exp-accent); font-weight:600; }
+.expedition-hud__driving span { font-size:10px; color:var(--exp-muted); }
+@media(max-width:420px) and (max-height:720px) {
+  .expedition-hud__driving { flex-direction:row; align-items:center; padding:3px 5px; font-size:10px; }
+}

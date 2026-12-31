@@ -1,3 +1,8 @@
+import { createEarthScooter } from './scene/EarthScooter';
+import { createEarthScooterState,stepEarthScooter,canMountEarthScooter,findScooterDismount,type ScooterTerrain } from './scene/earthScooterPhysics';
+import { EARTH_ITEMS, EARTH_INVENTORY_CAPACITY, readEarthInventory, saveEarthInventory, earthInventoryUsed, isEarthItemId, pickupEarthItem, useEarthItem, interactEarthStation, findEarthInteraction, type EarthActionResult, type EarthInteraction } from './scene/earthInventory';
+import { createEarthCollectables } from './scene/EarthCollectables';
+import { EARTH_STATIONS } from './scene/EarthStationModels';
 import { readEarthGraphics, saveEarthGraphics, withEarthGraphicsPreset, type EarthGraphicsSettings } from './utils/earthGraphics';
 import { createEarthAvatar, type EarthAvatarState } from './scene/EarthAvatar';
 import { createEarthWeatherController, type EarthWeatherMode, type EarthWeatherPreset } from './scene/earthWeather';
@@ -80,8 +85,8 @@ import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
 import { SurfaceTouchControls } from './components/SurfaceTouchControls';
 import { createSurfaceWalker, getExplorationMode, stepSurfaceWalker, updateSurfaceLook, type SurfaceMovementInput, type SurfaceTraversalSample } from './scene/surfaceTraversal';
-import { sampleEarthTerrain, EARTH_SPAWN_X, EARTH_SPAWN_Z } from './scene/earthTerrain';
-import { EARTH_PANORAMA_VIEW, createEarthExpeditionWalker, EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome } from './scene/surfaceExpedition';
+import { sampleEarthTerrain, EARTH_SPAWN_X, EARTH_SPAWN_Z, earthRiverCenter, earthRoadSample } from './scene/earthTerrain';
+import { EARTH_PANORAMA_VIEW, createEarthExpeditionWalker, EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome, readExpeditionState, saveExpeditionState, stepEarthExpeditionFrame } from './scene/surfaceExpedition';
 import { ExpeditionHUD, type ExpeditionWeatherMode } from './components/ExpeditionHUD';
 import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
 import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
@@ -277,8 +282,24 @@ export default function App() {
   const nonEarthSurfaceTimeRef=useRef<'day'|'dusk'|'night'|'auto'>('dusk');
   const [earthOrbitOverlay,setEarthOrbitOverlay]=useState(false);
   const earthOrbitOverlayRef=useRef(false);
-  const [expedition,setExpedition]=useState(createExpeditionState);
+  const [expedition,setExpedition]=useState(readExpeditionState);
   const expeditionRef=useRef(expedition);
+  const [earthInventory,setEarthInventory]=useState(readEarthInventory);
+  const earthInventoryRef=useRef(earthInventory);
+  const [earthInventoryOpen,setEarthInventoryOpen]=useState(false);
+  const earthInventoryOpenRef=useRef(false);
+  const [earthInventorySelected,setEarthInventorySelected]=useState<string>('water');
+  type EarthGameInteraction=EarthInteraction|{kind:'scooter';id:'scooter';label:string;detail:string;enabled:boolean;distance:number};
+  const [earthInteraction,setEarthInteraction]=useState<EarthGameInteraction|null>(null);
+  const earthInteractionRef=useRef<EarthGameInteraction|null>(null);
+  const scooterRef=useRef(createEarthScooterState());
+  const scooterBrakeRef=useRef(false);
+  const [earthRiding,setEarthRiding]=useState(false);
+  useEffect(()=>{if(!earthRiding)scooterBrakeRef.current=false;},[earthRiding]);
+  const [earthNotice,setEarthNotice]=useState('');
+  const earthNoticeTimer=useRef<number|null>(null);
+  const surfaceWetnessTextRef=useRef<HTMLSpanElement|null>(null);
+
   const [surfaceBiome,setSurfaceBiome]=useState('Pradaria alpina');
   const surfaceBiomeRef=useRef('Pradaria alpina');
   const surfaceSampleRef=useRef(sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z));
@@ -719,7 +740,7 @@ export default function App() {
   },[]);
   const advanceExpedition=useCallback(()=>{
     const next=nextExpeditionGoal(expeditionRef.current);
-    expeditionRef.current=next;setExpedition(next);
+    expeditionRef.current=next;setExpedition(next);saveExpeditionState(next);
   },[]);
   const recenterEarthPanorama=useCallback(()=>{
     surfaceAzimuthRef.current=0;
@@ -758,6 +779,80 @@ export default function App() {
     setEarthWeatherMode(mode);
     audioRef.current?.playHoloClick();
   },[]);
+  const changeInventoryOpen=useCallback((open:boolean)=>{
+    if(open&&(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE'))return;
+    earthInventoryOpenRef.current=open;setEarthInventoryOpen(open);
+    if(open){
+      if(document.pointerLockElement===canvasRef.current)document.exitPointerLock?.();
+      freeFlyRef.current.keys={};touchMoveRef.current.x=touchMoveRef.current.y=0;
+      surfaceJumpQueuedRef.current=false;touchSprintRef.current=false;setTouchSprintActive(false);
+      surfacePointersRef.current.clear();surfaceDragRef.current.active=false;surfacePinchDistRef.current=null;
+    }
+  },[]);
+  const showEarthNotice=useCallback((text:string)=>{
+    setEarthNotice(text);
+    if(earthNoticeTimer.current!==null)window.clearTimeout(earthNoticeTimer.current);
+    earthNoticeTimer.current=window.setTimeout(()=>{setEarthNotice('');earthNoticeTimer.current=null;},4400);
+  },[]);
+  useEffect(()=>()=>{if(earthNoticeTimer.current!==null)window.clearTimeout(earthNoticeTimer.current);},[]);
+  const applyEarthAction=useCallback((result:EarthActionResult,source:'pickup'|'use'|'station')=>{
+    if(result.state!==earthInventoryRef.current){
+      earthInventoryRef.current=result.state;setEarthInventory(result.state);saveEarthInventory(result.state);
+    }
+    if(result.stamina!==undefined){
+      surfaceWalkRef.current.stamina=result.stamina;
+      if(result.stamina>.26)surfaceWalkRef.current.exhausted=false;
+    }
+    showEarthNotice(result.notice);
+    if(!result.ok)audioRef.current?.playEarthDenied();
+    else if(result.kind==='sample')audioRef.current?.playEarthPickup('sample');
+    else if(source==='pickup'&&result.kind&&result.kind!=='rest')audioRef.current?.playEarthPickup(result.kind);
+    else if(result.kind)audioRef.current?.playEarthUse(result.kind);
+  },[showEarthNotice]);
+  const useInventoryItem=useCallback((id:string)=>{
+    if(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE'||!isEarthItemId(id))return;
+    applyEarthAction(useEarthItem(earthInventoryRef.current,id,surfaceWalkRef.current.stamina),'use');
+  },[applyEarthAction]);
+  const scooterTerrain=useCallback(():ScooterTerrain=>({heightAt:surfaceGroundAtRef.current,blockedAt:surfaceCollisionRef.current,waterAt:surfaceWaterAtRef.current,roadAt:(x,z)=>earthRoadSample(x,z).weight}),[]);
+  const findGameInteraction=useCallback(():EarthGameInteraction|null=>{
+    const w=surfaceWalkRef.current,scooter=scooterRef.current;
+    if(scooter.occupied)return {kind:'scooter',id:'scooter',label:'Desmontar lambretinha',detail:Math.abs(scooter.speed)>.8?'Freie antes de desmontar':'Parada segura · E',enabled:Math.abs(scooter.speed)<=.8,distance:0};
+    const near=findEarthInteraction(earthInventoryRef.current,w.x,w.z,EARTH_STATIONS,w.initialized?w.y:undefined,surfaceGroundAtRef.current);
+    const distance=Math.hypot(w.x-scooter.x,w.z-scooter.z);
+    if(distance<=2.7&&(!near||distance<near.distance)){
+      const enabled=canMountEarthScooter(scooter,w.x,w.z,w.initialized?w.y:surfaceGroundAtRef.current(w.x,w.z),scooterTerrain());
+      return {kind:'scooter',id:'scooter',label:'Montar lambretinha',detail:enabled?'W/S acelerar/frear · A/D direção':'Aproxime-se pelo lado livre',enabled,distance};
+    }
+    return near;
+  },[scooterTerrain]);
+  const interactEarth=useCallback(()=>{
+    if(selectedBodyIdRef.current!=='earth'||cameraModeRef.current!=='SURFACE'||earthInventoryOpenRef.current)return;
+    const w=surfaceWalkRef.current,near=findGameInteraction();
+    if(!near){showEarthNotice('Aproxime-se de um suprimento ou ponto de apoio.');audioRef.current?.playEarthDenied();return;}
+    if(near.kind==='scooter'){
+      const scooter=scooterRef.current,t=scooterTerrain();
+      if(scooter.occupied){
+        const spot=findScooterDismount(scooter,t);
+        if(!spot){showEarthNotice('Freie e pare em uma área livre antes de desmontar.');audioRef.current?.playEarthDenied();return;}
+        scooter.occupied=false;scooter.speed=0;setEarthRiding(false);
+        w.x=spot.x;w.z=spot.z;w.y=spot.y;w.cameraY=spot.y;w.vx=w.vz=w.vy=0;w.grounded=true;w.initialized=true;
+        showEarthNotice('Lambretinha estacionada.');audioRef.current?.playEarthUse('tool');
+      }else{
+        if(!near.enabled){showEarthNotice('Não há espaço seguro para montar aqui.');audioRef.current?.playEarthDenied();return;}
+        scooter.occupied=true;scooter.speed=0;scooter.y=t.heightAt(scooter.x,scooter.z);setEarthRiding(true);
+        w.x=scooter.x;w.z=scooter.z;w.y=scooter.y;w.cameraY=scooter.y;w.eyeHeight=1.43;w.vx=w.vz=w.vy=0;w.grounded=true;w.initialized=true;
+        changeEarthView('REAR');surfaceAzimuthRef.current=0;surfaceYawRef.current=scooter.yaw;characterHeadingRef.current=scooter.yaw;
+        characterCameraRigRef.current=createCharacterCameraRig();
+        showEarthNotice('Na lambretinha: W/S acelera/freia · A/D dirige.');audioRef.current?.playEarthUse('tool');
+      }
+      earthInteractionRef.current=null;setEarthInteraction(null);
+      return;
+    }
+    const result=near.kind==='pickup'?pickupEarthItem(earthInventoryRef.current,near.id)
+      :interactEarthStation(earthInventoryRef.current,EARTH_STATIONS.find(s=>s.id===near.id)!,w.stamina);
+    applyEarthAction(result,near.kind==='pickup'?'pickup':'station');
+    if(result.ok&&near.kind==='pickup'){earthInteractionRef.current=null;setEarthInteraction(null);}
+  },[applyEarthAction,showEarthNotice,findGameInteraction,scooterTerrain,changeEarthView]);
   const resetSurfaceWalker=useCallback(()=>{
     surfaceWalkRef.current=selectedBodyIdRef.current==='earth'?createEarthExpeditionWalker():createSurfaceWalker();
     surfaceJumpQueuedRef.current=false;
@@ -765,6 +860,7 @@ export default function App() {
     touchSprintRef.current=false;setTouchSprintActive(false);
     touchMoveRef.current.x=touchMoveRef.current.y=0;
     if(selectedBodyIdRef.current==='earth'){
+      scooterRef.current=createEarthScooterState();setEarthRiding(false);
       recenterEarthPanorama();
       lastSurfaceSampleRef.current.x=lastSurfaceSampleRef.current.z=Infinity;
     }
@@ -777,7 +873,8 @@ export default function App() {
       surfaceWalkRef.current=createEarthExpeditionWalker();
       recenterEarthPanorama();
       lastSurfaceSampleRef.current.x=lastSurfaceSampleRef.current.z=Infinity;
-      const next=createExpeditionState();expeditionRef.current=next;setExpedition(next);
+      const next=readExpeditionState();expeditionRef.current=next;setExpedition(next);
+      earthInteractionRef.current=null;setEarthInteraction(null);
       const biome=expeditionBiome(surfaceSampleRef.current=sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z,surfaceSampleRef.current));surfaceBiomeRef.current=biome;setSurfaceBiome(biome);
       earthOrbitOverlayRef.current=false;setEarthOrbitOverlay(false);
     }else{
@@ -953,6 +1050,7 @@ export default function App() {
     setSelectedPhenomenon(null);
     setSelectedBody(data);
     const previousBodyId=selectedBodyIdRef.current;
+    if(id!=='earth'){changeInventoryOpen(false);scooterRef.current.occupied=false;scooterRef.current.speed=0;setEarthRiding(false);}
     selectedBodyIdRef.current = id;
     setPlanetPOV('DEFAULT');
     planetPOVRef.current = 'DEFAULT';
@@ -1161,6 +1259,7 @@ export default function App() {
       cinemaPendingRef.current=null;setCinemaCutFlash(false);setCinemaTitleVisible(false);setCinemaClean(false);
     }
     if(prevMode==='SURFACE' && mode!=='SURFACE' && selectedBodyIdRef.current==='earth'){
+      changeInventoryOpen(false);scooterRef.current.occupied=false;scooterRef.current.speed=0;setEarthRiding(false);
       surfaceTimeModeRef.current=nonEarthSurfaceTimeRef.current;setSurfaceTimeMode(nonEarthSurfaceTimeRef.current);
     }
     setCameraMode(mode);
@@ -1856,6 +1955,11 @@ export default function App() {
       if(cameraModeRef.current==='CINEMATIC'&&['Space','ArrowRight','BracketRight','ArrowLeft','BracketLeft','Escape'].includes(e.code)){
         e.preventDefault();if(e.code==='Space')setCinemaPaused(!cinemaAutoPausedRef.current);else if(e.code==='Escape')exitCinema();else nextCinemaShot(e.code==='ArrowRight'||e.code==='BracketRight'?1:-1);return;
       }
+      if(cameraModeRef.current==='SURFACE'&&selectedBodyIdRef.current==='earth'){
+        if(e.code==='KeyI'){e.preventDefault();if(!e.repeat)changeInventoryOpen(!earthInventoryOpenRef.current);return;}
+        if(earthInventoryOpenRef.current){if(e.code==='Escape'){e.preventDefault();changeInventoryOpen(false);}return;}
+        if(e.code==='KeyE'){e.preventDefault();if(!e.repeat)interactEarth();return;}
+      }
       if (e.code === 'KeyH') {
         toggleUi();
       } else if (e.code === 'KeyP') {
@@ -2031,6 +2135,8 @@ export default function App() {
     const realSurface = createRealSurfaceHorizon(scene, SURFACE_PROFILES.earth,{softwareGl:isSoftwareGl});
     realSurfaceRef.current = realSurface;
     let earthAvatar:ReturnType<typeof createEarthAvatar>|null=null;
+    let earthCollectables:ReturnType<typeof createEarthCollectables>|null=null;
+    let earthScooter:ReturnType<typeof createEarthScooter>|null=null;
 
     // Belts (Asteroid & Kuiper) with soft circular sprites & natural rock/ice color variation
     const makeBelt = (
@@ -3187,7 +3293,7 @@ export default function App() {
     // Real-scene 1st-person surface multi-touch free-look, pinch-to-zoom & scroll optical FOV zoom
     const handleSurfacePointerDown = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
-      if (document.pointerLockElement === canvas || isMusicModalOpenRef.current) return;
+      if (document.pointerLockElement === canvas || isMusicModalOpenRef.current||earthInventoryOpenRef.current) return;
       canvas.focus({preventScroll:true});
       if(e.pointerType==='mouse'&&e.button!==0)return;
       const ptrs = surfacePointersRef.current;
@@ -3202,7 +3308,7 @@ export default function App() {
     };
     const handleSurfacePointerMove = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
-      if(isMusicModalOpenRef.current)return;
+      if(isMusicModalOpenRef.current||earthInventoryOpenRef.current)return;
       if (document.pointerLockElement === canvas && e.pointerType === 'mouse') {
         const next=updateSurfaceLook(surfaceYawRef.current,surfacePitchRef.current,e.movementX,e.movementY,surfaceSensitivityRef.current,'mouse');
         surfaceYawRef.current=next.yaw;surfacePitchRef.current=next.pitch;
@@ -3923,7 +4029,7 @@ export default function App() {
       // Camera Mode Handlers (zero-GC scratch vectors + frame-rate-independent exponential damping)
       const cMode = cameraModeRef.current;
       const isEarthSurface=cMode==='SURFACE'&&selectedBodyIdRef.current==='earth';
-      if(!isEarthSurface||document.hidden||cutsceneRef.current.active)audioRef.current?.updateEarthWeatherAudio(null);
+      if(!isEarthSurface||document.hidden||cutsceneRef.current.active){audioRef.current?.updateEarthWeatherAudio(null);audioRef.current?.updateEarthScooterAudio(null);}
       const inCinema=cMode==='CINEMATIC';
       const suppressOverlays=isEarthSurface||inCinema;
       if(!cutsceneRef.current.active&&(suppressOverlays || earthOverlayWasActiveRef.current)){
@@ -3982,6 +4088,8 @@ export default function App() {
       // Restore opaque planet sphere & near plane whenever leaving real-scene 1st-person mode
       if (cMode !== 'SURFACE') {
         if(earthAvatar)earthAvatar.group.visible=false;
+        if(earthCollectables)earthCollectables.group.visible=false;
+        if(earthScooter)earthScooter.group.visible=false;
         if (realSurfaceRef.current?.group.visible) {
           realSurfaceRef.current.setVisible(false);
         }
@@ -4126,21 +4234,21 @@ export default function App() {
         // Stable player input and short physics substeps, independent of orbit playback speed.
         const ks=freeFlyRef.current.keys,wk=surfaceWalkRef.current,tm=touchMoveRef.current;
         const isEarth=activeId==='earth';
-        const inputSuspended=isMusicModalOpenRef.current || isPhotoModeRef.current;
-        const stepDelta=Math.min(Math.max(0,rawDelta),.10);
+        const riding=isEarth&&scooterRef.current.occupied;
+        const inputSuspended=isMusicModalOpenRef.current || isPhotoModeRef.current || (isEarth&&earthInventoryOpenRef.current);
+        const stepDelta=document.hidden?0:Math.min(Math.max(0,rawDelta),isEarth?.22:.10);
         const gravG=getWorldGravityG(activeId);
         const explorationMode=getExplorationMode(surfProfile);
         const isWalk=explorationMode==='walk';
         if(!inputSuspended){
           if(ks['KeyQ'])surfaceYawRef.current-=stepDelta*1.55*surfaceSensitivityRef.current;
-          if(ks['KeyE'])surfaceYawRef.current+=stepDelta*1.55*surfaceSensitivityRef.current;
+          if(!isEarth&&ks['KeyE'])surfaceYawRef.current+=stepDelta*1.55*surfaceSensitivityRef.current;
         }
-        const yaw=surfaceYawRef.current+surfaceAzimuthRef.current;
+        let yaw=surfaceYawRef.current+surfaceAzimuthRef.current;
         const viewMode=isEarth?earthViewModeRef.current:'FIRST_PERSON';
         const external=isEarth&&viewMode!=='FIRST_PERSON';
         const weather=isEarth?earthWeatherControllerRef.current?.update(document.hidden?0:Math.min(.25,Math.max(0,rawDelta)),elapsedReal,prefersReducedMotion):undefined;
-        if(weather&&!document.hidden)audioRef.current?.updateEarthWeatherAudio({rain:weather.rain,wind:Math.min(1,Math.hypot(weather.windX,weather.windZ)/11),lightning:weather.lightning,sheltered:isEarthRainSheltered(wk.x,wk.z)});
-        const movementYaw=external
+        let movementYaw=external
           ? (characterCameraRigRef.current.initialized?characterCameraRigRef.current.heading:earthViewHeading(viewMode,yaw))
           : yaw;
         const kbFwd=(ks['KeyW']||ks['ArrowUp']?1:0)-(ks['KeyS']||ks['ArrowDown']?1:0);
@@ -4155,25 +4263,45 @@ export default function App() {
         surfaceJumpQueuedRef.current=false;
         realSurfaceRef.current?.setWorld(surfProfile);
         const previousDistance=wk.distance;
-        const impact=stepSurfaceWalker(wk,input,stepDelta,surfaceGroundAtRef.current,surfaceCollisionRef.current,
-          isEarth?surfaceWaterAtRef.current:undefined,isEarth?surfaceTraversalSampleRef.current:undefined);
+        const bagStaminaBefore=wk.stamina;
+        let impact=0;
+        if(riding){
+          const scooter=scooterRef.current,oldYaw=scooter.yaw;
+          const throttle=inputSuspended?0:input.forward;
+          const steering=inputSuspended?0:input.strafe;
+          const moved=stepEarthScooter(scooter,{throttle,steering,brake:inputSuspended||input.jumpRequested||Boolean(ks['Space'])||scooterBrakeRef.current,wetness:weather?.wet},stepDelta,scooterTerrain());
+          wk.x=scooter.x;wk.z=scooter.z;wk.y=scooter.y;
+          wk.cameraY=THREE.MathUtils.damp(wk.cameraY,wk.y,10,stepDelta);wk.eyeHeight=THREE.MathUtils.damp(wk.eyeHeight,1.43,10,stepDelta);
+          wk.vx=Math.sin(scooter.yaw)*scooter.speed;wk.vz=-Math.cos(scooter.yaw)*scooter.speed;wk.vy=0;
+          wk.grounded=true;wk.swimming=false;wk.sprinting=false;wk.crouching=false;wk.waterDepth=0;wk.justJumped=false;wk.distance+=moved;wk.stamina=Math.min(1,wk.stamina+stepDelta*.08);
+          const turn=Math.atan2(Math.sin(scooter.yaw-oldYaw),Math.cos(scooter.yaw-oldYaw));surfaceYawRef.current+=turn;yaw+=turn;movementYaw+=turn;
+          characterHeadingRef.current=scooter.yaw;
+          if(!document.hidden&&!inputSuspended)audioRef.current?.updateEarthScooterAudio({speed:scooter.speed,throttle,occupied:true,sheltered:isEarthRainSheltered(wk.x,wk.z)});
+          else audioRef.current?.updateEarthScooterAudio(null);
+        }else{
+          if(isEarth)audioRef.current?.updateEarthScooterAudio(null);
+          impact=isEarth?stepEarthExpeditionFrame(wk,input,stepDelta,surfaceGroundAtRef.current,surfaceCollisionRef.current,surfaceWaterAtRef.current,surfaceTraversalSampleRef.current)
+            :stepSurfaceWalker(wk,input,stepDelta,surfaceGroundAtRef.current,surfaceCollisionRef.current);
+        }
+        if(isEarth&&earthInventoryOpenRef.current)wk.stamina=bagStaminaBefore;
         let footKind:Parameters<CosmicAudioEngine['playFootstep']>[0]=getFootstepSurfaceKind(surfProfile);
         if(isEarth){
           const last=lastSurfaceSampleRef.current;
           if(Math.hypot(wk.x-last.x,wk.z-last.z)>.45){sampleEarthTerrain(wk.x,wk.z,surfaceSampleRef.current);last.x=wk.x;last.z=wk.z;}
           const sample=surfaceSampleRef.current;
-          footKind=wk.waterDepth>.075?'water':sample.snow>.55?'ice':sample.trailWeight>.40?'gravel':sample.rockiness>.5?'rock':'grass';
+          const deckHeight=surfaceGroundAtRef.current(wk.x,wk.z)-sample.height;
+          footKind=wk.waterDepth>.075?'water':deckHeight>.12||isEarthRainSheltered(wk.x,wk.z)?'wood':sample.snow>.55?'ice':(weather?.wet??0)>.52&&sample.bareSoil>.27?'mud':sample.trailWeight>.40?'gravel':sample.rockiness>.5?'rock':'grass';
         }
         if(wk.justJumped)audioRef.current?.playFootstep(footKind,false);
         if(impact>2.0)audioRef.current?.playJumpLand(Math.min(1,impact/10),footKind);
 
         // Foot contact, roll and bob are tied to actual traversed distance, not key presses.
         const horizSpeed=Math.hypot(wk.vx,wk.vz),isSprint=wk.sprinting,crouching=wk.crouching;
-        if(isEarth)characterHeadingRef.current=updateCharacterHeading(characterHeadingRef.current,wk.vx,wk.vz,yaw,!external,stepDelta);
+        if(isEarth&&!riding)characterHeadingRef.current=updateCharacterHeading(characterHeadingRef.current,wk.vx,wk.vz,yaw,!external,stepDelta);
         const travelled=Math.max(0,wk.distance-previousDistance);
         const motionAmount=prefersReducedMotion?0:isEarth?surfaceMotionRef.current:1;
         let lateralSway=0,viewRoll=0;
-        if(isWalk&&wk.grounded&&travelled>.0001&&horizSpeed>.24){
+        if(!riding&&isWalk&&wk.grounded&&travelled>.0001&&horizSpeed>.24){
           const strideLength=isEarth?(wk.waterDepth>.075?.84:crouching?.44:isSprint?1.08:.72):(crouching?.64:isSprint?1.8:1.25);
           const prevCycle=Math.floor(wk.stridePhase/(Math.PI*2));
           wk.stridePhase+=travelled/strideLength*Math.PI*2;
@@ -4231,6 +4359,14 @@ export default function App() {
           elevRad = Math.sin(surfaceLonOffsetRef.current) * 0.72 + hikeTiltLon * 0.5;
         }
 
+        if(isEarth&&weather&&!document.hidden){
+          const sample=surfaceSampleRef.current;
+          const riverSide=Math.sign(earthRiverCenter(wk.z)-wk.x);
+          audioRef.current?.updateEarthWeatherAudio({rain:weather.rain,wind:Math.min(1,Math.hypot(weather.windX,weather.windZ)/11),lightning:weather.lightning,
+            sheltered:isEarthRainSheltered(wk.x,wk.z),daylight:THREE.MathUtils.smoothstep(THREE.MathUtils.radToDeg(elevRad),-7,16),
+            forest:sample.forest,riverDistance:sample.riverDistance,riverPan:riverSide*Math.cos(movementYaw),waterDepth:wk.waterDepth});
+        }
+
         // Stand at elevated latitude on ringed giants so their real 3D rings arch overhead across the sky
         const latAng = (activeId === 'saturn' || activeId === 'uranus' ? 0.52 : 0.22) + hikeTiltLat;
         const localUp = _surfLocalUp
@@ -4256,7 +4392,7 @@ export default function App() {
             surfacePanPausedRef.current,
             eyeOffset,
             isSoftwareGl || (isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='LOW'?'low':(isEarth?effectiveEarthQuality():graphicsQualityRef.current)==='MEDIUM'?'medium':'high',
-            weather,isEarth?earthGraphicsRef.current:undefined
+            weather,isEarth?earthGraphicsRef.current:undefined,isEarth&&earthInventoryRef.current.lanternOn,isEarth?movementYaw:undefined
           );
           if (elapsedReal - surfaceLastUiUpdateRef.current > 0.22) {
             surfaceLastUiUpdateRef.current = elapsedReal;
@@ -4286,7 +4422,7 @@ export default function App() {
               const biome=expeditionBiome(surfaceSampleRef.current);
               if(biome!==surfaceBiomeRef.current){surfaceBiomeRef.current=biome;setSurfaceBiome(biome);}
               const updated=visitExpeditionGoal(expeditionRef.current,wk.x,wk.z);
-              if(updated!==expeditionRef.current){expeditionRef.current=updated;setExpedition(updated);audioRef.current?.playHoloClick();}
+              if(updated!==expeditionRef.current){expeditionRef.current=updated;setExpedition(updated);saveExpeditionState(updated);audioRef.current?.playHoloClick();}
               const complete=updated.visited===expeditionCompleteMask;
               const target=EXPEDITION_GOALS[updated.active];
               if(!complete&&target){
@@ -4300,9 +4436,15 @@ export default function App() {
                 if(surfaceWaypointBearingRef.current)surfaceWaypointBearingRef.current.textContent='Explore livremente';
               }
               if(surfaceWaypointProgressRef.current)surfaceWaypointProgressRef.current.textContent=`${expeditionVisitedCount(updated.visited)}/${EXPEDITION_GOALS.length} locais`;
+              const near=findGameInteraction();
+              const previous=earthInteractionRef.current;
+              if(previous?.id!==near?.id||previous?.enabled!==near?.enabled||previous?.detail!==near?.detail){
+                earthInteractionRef.current=near;setEarthInteraction(near);
+              }
+              if(surfaceWetnessTextRef.current)surfaceWetnessTextRef.current.textContent=`${Math.round((weather?.wet??0)*100)}%`;
               if(surfaceWaterTextRef.current)surfaceWaterTextRef.current.textContent=wk.swimming?'A nado':wk.waterDepth>.075?`Vau ${wk.waterDepth.toFixed(1)} m`:'Solo seco';
               if(surfaceStaminaTextRef.current)surfaceStaminaTextRef.current.textContent=`${Math.round(wk.stamina*100)}%`;
-              if(surfaceStanceTextRef.current)surfaceStanceTextRef.current.textContent=wk.swimming?'Nadando':!wk.grounded?'No ar':crouching?'Agachado':isSprint?'Correndo':horizSpeed>.18?'Caminhando':'Parado';
+              if(surfaceStanceTextRef.current)surfaceStanceTextRef.current.textContent=riding?`Lambretinha · ${Math.round(horizSpeed*3.6)} km/h`:wk.swimming?'Nadando':!wk.grounded?'No ar':crouching?'Agachado':isSprint?'Correndo':horizSpeed>.18?'Caminhando':'Parado';
             }
             if (surfaceBaseDistRef.current) {
               surfaceBaseDistRef.current.innerText = `Base ${Math.round(telem.landmarkDistM)}m`;
@@ -4327,6 +4469,18 @@ export default function App() {
           }
         }
 
+        if(isEarth&&realSurfaceRef.current){
+          earthCollectables??=createEarthCollectables();
+          const surface=realSurfaceRef.current;
+          if(earthCollectables.group.parent!==surface.group)surface.group.add(earthCollectables.group);
+          earthCollectables.group.visible=true;
+          earthCollectables.update(earthInventoryRef.current,wk.x,wk.z,elapsedReal,surfaceGroundAtRef.current,prefersReducedMotion);
+          earthScooter??=createEarthScooter();
+          if(earthScooter.group.parent!==surface.group)surface.group.add(earthScooter.group);
+          const scooter=scooterRef.current;if(!scooter.occupied)scooter.y=surfaceGroundAtRef.current(scooter.x,scooter.z);
+          earthScooter.update({dt:stepDelta,x:scooter.x-wk.x,y:scooter.y,z:scooter.z-wk.z,yaw:-scooter.yaw,speed:scooter.speed,steer:scooter.steer,occupied:scooter.occupied,visible:Math.hypot(scooter.x-wk.x,scooter.z-wk.z)<110});
+        }else{if(earthCollectables)earthCollectables.group.visible=false;if(earthScooter)earthScooter.group.visible=false;}
+
         // The local terrain rig is anchored at the walker coordinates. The
         // avatar and camera live in that same meter-space; neither can drift
         // as the large planetary scene rotates under the walker.
@@ -4334,10 +4488,10 @@ export default function App() {
           earthAvatar??=createEarthAvatar({softwareGl:isSoftwareGl});
           const surface=realSurfaceRef.current,rig=characterCameraRigRef.current;
           if(earthAvatar.group.parent!==surface.group)surface.group.add(earthAvatar.group);
-          earthAvatar.group.position.set(0,wk.y,0);
-          const state:EarthAvatarState=wk.swimming?'swim':!wk.grounded?(wk.vy>0?'jump':'fall'):crouching?'crouch':isSprint?'sprint':horizSpeed>.15?'walk':'idle';
+          earthAvatar.group.position.set(riding?-Math.sin(scooterRef.current.yaw)*.045:0,wk.y+(riding?.12:0),riding?Math.cos(scooterRef.current.yaw)*.045:0);
+          const state:EarthAvatarState=riding?'ride':wk.swimming?'swim':!wk.grounded?(wk.vy>0?'jump':'fall'):crouching?'crouch':isSprint?'sprint':horizSpeed>.15?'walk':'idle';
           earthAvatar.update({dt:stepDelta,velocityX:wk.vx,velocityZ:wk.vz,verticalVelocity:wk.vy,yaw:-characterHeadingRef.current,state,grounded:wk.grounded,time:elapsedReal});
-          if(!earthGraphicsRef.current.shadows){const contact=earthAvatar.group.getObjectByName('avatar-soft-contact-shadow');if(contact)contact.visible=false;}
+          if(riding||!earthGraphicsRef.current.shadows){const contact=earthAvatar.group.getObjectByName('avatar-soft-contact-shadow');if(contact)contact.visible=false;}
           earthAvatar.group.visible=false;
           if(external){
             const pose=sampleEarthCharacterCamera(rig,{mode:viewMode as 'REAR'|'FRONT',yaw,pitch:surfacePitchRef.current,dt:stepDelta,
@@ -4541,7 +4695,7 @@ export default function App() {
       window.removeEventListener('pointercancel', handleSurfacePointerUp);
       canvas.removeEventListener('wheel', handleSurfaceWheel);
       cinemaHero.dispose();
-      earthAvatar?.dispose();
+      earthAvatar?.dispose();earthCollectables?.dispose();earthScooter?.dispose();
       realSurface.dispose();
       deepSpaceEnv.dispose();
       spacecraftPack.dispose();
@@ -7015,16 +7169,31 @@ export default function App() {
           >
             {/* Earth has a dedicated expedition visor; other worlds retain EVA/sonde HUD. */}
             {activeSurf.id==='earth'?(
-              <ExpeditionHUD location="Refúgio das montanhas" biome={surfaceBiome} touch={showTouchControls} quality={earthGraphics.quality} adaptive={earthGraphics.adaptive}
+              <ExpeditionHUD riding={earthRiding} location="Refúgio das montanhas" biome={surfaceBiome} touch={showTouchControls} quality={earthGraphics.quality} adaptive={earthGraphics.adaptive}
                 graphics={earthGraphics} onGraphicsChange={changeEarthGraphics} onGraphicsPreset={changeEarthGraphicsPreset}
                 sensitivity={surfaceSensitivity} onSensitivityChange={changeSurfaceSensitivity}
                 motion={surfaceMotion} onMotionChange={changeSurfaceMotion}
                 telemetryRefs={{compass:surfaceCompassRef,stats:surfaceWalkerStatsRef,base:surfaceBaseDistRef,phase:surfacePhaseTextRef,elevation:surfaceElevTextRef,
-                  waypointDistance:surfaceWaypointDistanceRef,waypointBearing:surfaceWaypointBearingRef,waypointProgress:surfaceWaypointProgressRef,water:surfaceWaterTextRef,stamina:surfaceStaminaTextRef,stance:surfaceStanceTextRef}}
+                  waypointDistance:surfaceWaypointDistanceRef,waypointBearing:surfaceWaypointBearingRef,waypointProgress:surfaceWaypointProgressRef,water:surfaceWaterTextRef,stamina:surfaceStaminaTextRef,stance:surfaceStanceTextRef,wetness:surfaceWetnessTextRef}}
                 waypoint={{name:expedition.visited===expeditionCompleteMask?'Rota concluída':EXPEDITION_GOALS[expedition.active].label,
                   description:expedition.visited===expeditionCompleteMask?'Todos os locais foram visitados. Explore o vale livremente.':EXPEDITION_GOALS[expedition.active].description,
                   count:expeditionVisitedCount(expedition.visited),total:EXPEDITION_GOALS.length}}
                 onNextWaypoint={advanceExpedition} onReset={resetSurfaceWalker}
+                inventory={{
+                  items:Object.entries(earthInventory.items).filter(([id,count])=>isEarthItemId(id)&&!!count).map(([id,count])=>{
+                    const key=id as keyof typeof EARTH_ITEMS,def=EARTH_ITEMS[key];
+                    return {id,name:def.name,description:def.description,count:count??0,
+                      icon:def.kind==='sample'?'material':def.kind,
+                      actionLabel:key==='lantern'?(earthInventory.lanternOn?'Desligar':'Ligar'):def.actionLabel,
+                      active:key==='lantern'&&earthInventory.lanternOn};
+                  }),
+                  quickbar:['water','ration','berries','lantern'],selectedId:earthInventorySelected,onSelect:setEarthInventorySelected,onUse:useInventoryItem,
+                  open:earthInventoryOpen,onOpenChange:changeInventoryOpen,
+                  interaction:earthInteraction?{label:earthInteraction.label,detail:earthInteraction.detail,enabled:earthInteraction.enabled}:undefined,
+                  onInteract:interactEarth,notice:earthNotice,capacity:EARTH_INVENTORY_CAPACITY,used:earthInventoryUsed(earthInventory),
+                  discovered:earthInventory.discovered.length,totalDiscoveries:EARTH_STATIONS.length,
+                  objective:earthRiding?'W/S acelerar/frear · A/D direção · E desmontar':earthInventory.items.mineral?'Leve a amostra à estação científica.':earthInventory.discovered.length<EARTH_STATIONS.length?'Descubra os pontos de apoio da serra.':'Expedição registrada · explore livremente.'
+                }}
                 viewMode={earthViewMode} onViewModeChange={changeEarthView}
                 weatherMode={earthWeatherMode} onWeatherModeChange={changeEarthWeather} activeWeather={earthActiveWeather}
                 onPointerLock={toggleSurfacePointerLock} pointerLocked={surfacePointerLocked}
@@ -7083,6 +7252,8 @@ export default function App() {
 
             {/* Tactile Multi-Touch Analog Joystick & Action Buttons */}
             <SurfaceTouchControls
+              riding={activeSurf.id==='earth'&&earthRiding}
+              onBrakeChange={pressed=>{scooterBrakeRef.current=pressed;}}
               visible={showTouchControls}
               onMoveChange={handleTouchMoveChange}
               onJump={triggerSurfaceJump}

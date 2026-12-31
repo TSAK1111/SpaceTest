@@ -9,7 +9,7 @@ import {CC0_HEAD_VERTICES,CC0_HEAD_TRIANGLES} from './AvatarHeadCC0';
 import {fitAvatarFace,scanMouthGeometry} from './AvatarFaceFit';
 import {FACE_ATLAS_PNG} from './AvatarFaceScanTexture';
 
-export type EarthAvatarState='idle'|'walk'|'sprint'|'crouch'|'jump'|'fall'|'swim';
+export type EarthAvatarState='idle'|'walk'|'sprint'|'crouch'|'jump'|'fall'|'swim'|'ride';
 export interface EarthAvatarFrame {
   dt:number;velocityX:number;velocityZ:number;verticalVelocity?:number;
   yaw:number;state:EarthAvatarState;grounded?:boolean;time?:number;
@@ -431,6 +431,7 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
   let phase=0,elapsed=0,disposed=false,blendSpeed=0;
   let previousX=0,previousZ=0,previousYaw=0,previousVertical=0,wasGrounded=true,initialized=false;
   let turnRate=0,landing=0,landingStrength=0,stumble=0,stumbleSide=1,cooldown=0;
+  const rideGrip=new THREE.Vector3();
   const lerpAngle=(a:number,b:number,t:number)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t;
   function solveLeg(leg:LegRig,y:number,z:number,x:number,blend:number){
     // 3D two-bone leg IK: solve roll from lateral target and sagittal flexion
@@ -458,8 +459,8 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
     const vx=Number.isFinite(frame.velocityX)?frame.velocityX:0,vz=Number.isFinite(frame.velocityZ)?frame.velocityZ:0,
       vertical=Number.isFinite(frame.verticalVelocity)?frame.verticalVelocity!:0;
     const speed=Math.hypot(vx,vz),previousSpeed=Math.hypot(previousX,previousZ);
-    const run=frame.state==='sprint',crouch=frame.state==='crouch',swim=frame.state==='swim',air=frame.state==='jump'||frame.state==='fall';
-    const grounded=frame.grounded!==false&&!air&&!swim,moving=frame.state==='walk'||run||crouch;
+    const run=frame.state==='sprint',crouch=frame.state==='crouch',swim=frame.state==='swim',ride=frame.state==='ride',air=frame.state==='jump'||frame.state==='fall';
+    const grounded=frame.grounded!==false&&!air&&!swim&&!ride,moving=frame.state==='walk'||run||crouch;
     const turning=grounded&&Math.abs(turnRate)>.28&&speed<.32;
     const acceleration=dt>0?clamp((speed-previousSpeed)/dt,-9,9):0;
     cooldown=Math.max(0,cooldown-dt);
@@ -490,16 +491,16 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
     const walkSway=Math.sin(phase),idleShift=.009*Math.sin(time*.68)+.006*Math.sin(time*.31+.4);
     const correction=stumbleSide*stumble;
     const sway=blendSpeed*.019*walkSway+idleShift*(1-blendSpeed)+correction*.023+clamp(turnRate*.004,-.019,.019);
-    torso.position.x=mix(torso.position.x,swim?0:sway,blend);
+    torso.position.x=mix(torso.position.x,ride?clamp(turnRate*.003,-.022,.022):swim?0:sway,blend);
     const bob=moving?Math.cos(phase*2)*blendSpeed*(run?.023:.012):turning?Math.sin(phase*2)*.009:Math.sin(time*2.1)*.0025;
-    const hipY=swim?HIP_BASE-.24:crouch?HIP_BASE-.17:HIP_BASE+bob-(run?.014:0)-landPulse-stumble*.023;
+    const hipY=ride?HIP_BASE+.008:swim?HIP_BASE-.24:crouch?HIP_BASE-.17:HIP_BASE+bob-(run?.014:0)-landPulse-stumble*.023;
     torso.position.y=mix(torso.position.y,hipY,blend);
     torso.position.z=mix(torso.position.z,grounded?clamp(-acceleration*.0028,-.022,.022)+stumble*.018:0,blend);
-    const lean=swim?-.98:crouch?.34:run?.145:air?.065:.025;
+    const lean=ride?-.47:swim?-.98:crouch?.34:run?.145:air?.065:.025;
     chest.rotation.x=mix(chest.rotation.x,lean+(!swim?clamp(acceleration*.006,-.045,.048)+landPulse*.82+stumble*.08:0),blend);
-    chest.rotation.z=mix(chest.rotation.z,swim?Math.sin(phase)*.12:walkSway*.026*blendSpeed+idleShift*.85+dirX*.035+correction*.11-clamp(turnRate*.018,-.07,.07),blend);
-    chest.rotation.y=mix(chest.rotation.y,swim?Math.cos(phase)*.16:Math.sin(phase+.22)*.057*blendSpeed-clamp(turnRate*.06,-.19,.19)+correction*.06,blend);
-    head.rotation.x=mix(head.rotation.x,swim?.52:crouch?-.23:run?-.09:Math.sin(time*.75)*.018-landPulse*.30,blend);
+    chest.rotation.z=mix(chest.rotation.z,ride?clamp(-turnRate*.04,-.11,.11):swim?Math.sin(phase)*.12:walkSway*.026*blendSpeed+idleShift*.85+dirX*.035+correction*.11-clamp(turnRate*.018,-.07,.07),blend);
+    chest.rotation.y=mix(chest.rotation.y,ride?clamp(turnRate*.025,-.08,.08):swim?Math.cos(phase)*.16:Math.sin(phase+.22)*.057*blendSpeed-clamp(turnRate*.06,-.19,.19)+correction*.06,blend);
+    head.rotation.x=mix(head.rotation.x,ride?.25:swim?.52:crouch?-.23:run?-.09:Math.sin(time*.75)*.018-landPulse*.30,blend);
     head.rotation.y=mix(head.rotation.y,Math.sin(time*.53)*.031-clamp(turnRate*.034,-.14,.14)-correction*.045,blend);
     head.rotation.z=mix(head.rotation.z,-chest.rotation.z*.35+Math.sin(time*.9)*.012,blend);
     chest.scale.y=1+Math.sin(time*2.4)*.0025;
@@ -510,6 +511,29 @@ export function createEarthAvatar(options:{softwareGl?:boolean}={}):EarthAvatarH
       // One arm swings a little later with a natural, slightly awkward gait;
       // elbows and wrists never mirror each other perfectly.
       const delayed=p+(i===0?.14:.30),armSwing=Math.sin(delayed);
+      if(ride){
+        // Seat root is placed by the scooter controller. Feet rest on the
+        // real step-through floorboard and arms solve toward the handle grips.
+        const tX=side*.142/EARTH_AVATAR_BODY_SCALE-torso.position.x-leg.hip.position.x;
+        const tY=(.354+.065-.12)/EARTH_AVATAR_BODY_SCALE-torso.position.y-leg.hip.position.y;
+        const tZ=(-.165-.045)/EARTH_AVATAR_BODY_SCALE-torso.position.z;
+        solveLeg(leg,tY,tZ,tX,blend);
+        group.updateWorldMatrix(true,true);
+        const grip=rideGrip.set(side*.286,.940-.12,-.435-.045);
+        group.localToWorld(grip);chest.worldToLocal(grip);grip.sub(arm.shoulder.position);
+        const l1=.253,l2=.243,roll=clamp(Math.atan2(grip.x,Math.hypot(grip.y,grip.z)),-.60,.60);
+        const d=clamp(grip.length(),.04,l1+l2-.004),aim=Math.atan2(-grip.z,-grip.y);
+        const upper=aim-Math.acos(clamp((l1*l1+d*d-l2*l2)/(2*l1*d),-1,1));
+        const elbow=Math.PI-Math.acos(clamp((l1*l1+l2*l2-d*d)/(2*l1*l2),-1,1));
+        arm.shoulder.rotation.x=lerpAngle(arm.shoulder.rotation.x,upper,blend);
+        arm.shoulder.rotation.z=mix(arm.shoulder.rotation.z,roll,blend);
+        arm.elbow.rotation.x=lerpAngle(arm.elbow.rotation.x,elbow,blend);
+        arm.shoulder.rotation.y=mix(arm.shoulder.rotation.y,side*.03,blend);
+        arm.wrist.rotation.x=mix(arm.wrist.rotation.x,-.24,blend);
+        arm.wrist.rotation.y=mix(arm.wrist.rotation.y,-side*.66,blend);
+        arm.wrist.rotation.z=mix(arm.wrist.rotation.z,-side*.10,blend);
+        continue;
+      }
       if(swim){
         leg.hip.rotation.x=lerpAngle(leg.hip.rotation.x,-1.10+Math.sin(p)*.28,blend);
         leg.hip.rotation.z=mix(leg.hip.rotation.z,side*.065,blend);

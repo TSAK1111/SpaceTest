@@ -11,6 +11,7 @@ export interface EarthWeatherFrame {
 }
 export interface EarthWeatherFXHandle {
  group:THREE.Group;rain:THREE.LineSegments<THREE.BufferGeometry,THREE.ShaderMaterial>;
+ splashes:THREE.Points<THREE.BufferGeometry,THREE.ShaderMaterial>;
  update(frame:EarthWeatherFrame):void;dispose():void;
 }
 export const EARTH_RAIN_ROOF={x:EARTH_HABITAT_X,z:EARTH_HABITAT_Z,halfX:4.75,halfZ:3.3};
@@ -49,7 +50,9 @@ void main(){
  float speed=mix(7.,12.,aDrop.y);
  float y=mod(position.y*23.-uFall*speed-uHeight+10.,23.)+uHeight-10.;
  vec3 p=vec3(worldOffset.x,y,worldOffset.y);
- float streakLength=mix(.34,.84,aDrop.y)*(1.-uReduced*.40);
+ float eddy=sin(position.x*19.+position.z*13.+uFall*.73)*.13*uRain;
+ p.xz+=uWind*eddy;
+ float streakLength=mix(.25,.76,aDrop.y)*(1.-uReduced*.40);
  p+=vec3(uWind.x/speed,-1.,uWind.y/speed)*streakLength*aDrop.x;
  float distanceToEye=length(p-vec3(0.,uHeight,0.));
  float fade=smoothstep(.30,.85,distanceToEye)*(1.-smoothstep(10.,16.,distanceToEye));
@@ -80,6 +83,55 @@ export function createEarthWeatherFX(parent:THREE.Group,options:{quality?:EarthS
   uHeight:{value:20},uFall:{value:0},uRain:{value:0},uLightning:{value:0},uSheltered:{value:0},uReduced:{value:0}
  },vertexShader:rainVertex,fragmentShader:rainFragment,transparent:true,depthTest:true,depthWrite:false,fog:false,toneMapped:false});
  const rain=new THREE.LineSegments(geometry,material);rain.name='world-pinned-rain-streaks';rain.frustumCulled=false;rain.renderOrder=10;group.add(rain);
+ // Sparse ground-contact droplets: world anchored in 4m snapped cells.
+ // The terrain is sampled only on a cell crossing, never per drop/frame;
+ // one small point draw adds rain impact detail without new meshes.
+ const splashCount=quality==='low'?36:96, splashGeometry=new THREE.BufferGeometry();
+ const splashPositions=new Float32Array(splashCount*3),splashPhase=new Float32Array(splashCount);
+ const splashRng=random(0x28b3e91);
+ for(let i=0;i<splashCount;i++)splashPhase[i]=splashRng();
+ splashGeometry.setAttribute('position',new THREE.BufferAttribute(splashPositions,3).setUsage(THREE.DynamicDrawUsage));
+ splashGeometry.setAttribute('aPhase',new THREE.BufferAttribute(splashPhase,1));
+ const splashMaterial=new THREE.ShaderMaterial({
+   uniforms:{uTime:{value:0},uRain:{value:0},uEye:{value:new THREE.Vector3()},uLightning:{value:0}},
+   vertexShader:`
+    attribute float aPhase;uniform float uTime;uniform float uRain;uniform vec3 uEye;
+    varying float vLife;varying float vOpacity;
+    void main(){
+      float cycle=fract(uTime*(1.1+aPhase*.8)+aPhase*11.);
+      vLife=cycle/.36;
+      vec3 p=position; p.y+=.023+sin(min(1.,vLife)*3.14159)*.075;
+      float dist=length(p-uEye);
+      vOpacity=(1.-smoothstep(12.,22.,dist))*smoothstep(.7,2.,dist)*uRain;
+      vec4 mv=modelViewMatrix*vec4(p,1.);
+      gl_Position=projectionMatrix*mv;
+      gl_PointSize=clamp((2.2+5.5*vLife)*9./max(4.,-mv.z),1.,10.);
+    }`,
+   fragmentShader:`
+    uniform float uLightning;varying float vLife;varying float vOpacity;
+    void main(){
+      if(vLife>1.)discard;
+      vec2 q=gl_PointCoord-.5;
+      float r=length(q);
+      float ring=exp(-pow((r-.35)/.09,2.));
+      float crown=exp(-pow(q.x/.15,2.)-pow((q.y+.12)/.23,2.))*.45;
+      float alpha=(ring+crown)*vOpacity*(1.-vLife)*.64;
+      gl_FragColor=vec4(mix(vec3(.70,.84,.88),vec3(.97),uLightning),alpha);
+    }`,
+   transparent:true,depthWrite:false,depthTest:true,toneMapped:false,fog:false
+ });
+ const splashes=new THREE.Points(splashGeometry,splashMaterial);splashes.name='rain-impact-microdroplets';splashes.renderOrder=9.8;splashes.frustumCulled=false;splashes.visible=false;group.add(splashes);
+ let splashCellX=Infinity,splashCellZ=Infinity;
+ const rebuildSplashes=(x:number,z:number)=>{
+   const seed=(Math.imul(x,73856093)^Math.imul(z,19349663)^0x385d2)>>>0;
+   const rng=random(seed||1);
+   for(let i=0;i<splashCount;i++){
+     const wx=x+(rng()-.5)*36,wz=z+(rng()-.5)*36,j=i*3;
+     splashPositions[j]=wx-x;splashPositions[j+1]=isEarthRainSheltered(wx,wz)?-900:earthTerrainHeight(wx,wz)+.045;splashPositions[j+2]=wz-z;
+   }
+   splashGeometry.attributes.position.needsUpdate=true;
+ };
+
  // A distant single branch visible only at the crest of the soft thunder
  // illumination. No global screen flashes or repeated flickering.
  const boltGeometry=new THREE.BufferGeometry();
@@ -95,7 +147,7 @@ export function createEarthWeatherFX(parent:THREE.Group,options:{quality?:EarthS
  const boltMat=new THREE.LineBasicMaterial({color:0xd7e8ff,transparent:true,opacity:0,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending,toneMapped:false});
  const bolt=new THREE.LineSegments(boltGeometry,boltMat);bolt.name='distant-thunder-channel';bolt.renderOrder=3;group.add(bolt);bolt.visible=false;
  let driftX=0,driftZ=0,fall=0,disposed=false;
- return {group,rain,update(frame){
+ return {group,rain,splashes,update(frame){
   if(disposed)return;
   const w=frame.weather,u=material.uniforms;
   const dt=frame.reducedMotion?0:Math.max(0,Math.min(.1,frame.dt));
@@ -107,10 +159,19 @@ export function createEarthWeatherFX(parent:THREE.Group,options:{quality?:EarthS
   const budget=frame.quality==='low'?2800:frame.quality==='medium'?4200:count;
   geometry.setDrawRange(0,Math.min(count,budget)*2);
   rain.visible=w.rain>.015;
+  splashes.visible=w.rain>.15&&!frame.reducedMotion;
+  if(splashes.visible){
+    const cx=Math.round(frame.walkX/4)*4,cz=Math.round(frame.walkZ/4)*4;
+    if(cx!==splashCellX||cz!==splashCellZ){splashCellX=cx;splashCellZ=cz;rebuildSplashes(cx,cz);}
+    splashes.position.set(cx-frame.walkX,0,cz-frame.walkZ);
+    const su=splashMaterial.uniforms;su.uTime.value=fall;su.uRain.value=w.rain;su.uLightning.value=u.uLightning.value;
+    su.uEye.value.set(frame.walkX-cx,frame.observerHeight,frame.walkZ-cz);
+    splashGeometry.setDrawRange(0,Math.min(splashCount,frame.quality==='low'?36:frame.quality==='medium'?64:splashCount));
+  }
   bolt.visible=!frame.reducedMotion&&w.lightning>.16;
   boltMat.opacity=Math.max(0,(w.lightning-.16)*.70);
   bolt.position.set(180-frame.walkX,35,-410-frame.walkZ);
  },dispose(){
-  if(disposed)return;disposed=true;group.removeFromParent();geometry.dispose();material.dispose();boltGeometry.dispose();boltMat.dispose();group.clear();
+  if(disposed)return;disposed=true;group.removeFromParent();geometry.dispose();material.dispose();splashGeometry.dispose();splashMaterial.dispose();boltGeometry.dispose();boltMat.dispose();group.clear();
  }};
 }
