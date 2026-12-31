@@ -20,6 +20,7 @@ fi
 npm ci --ignore-scripts --no-audit --no-fund
 node --import tsx scripts/bake-unreal.mjs
 python3 scripts/fetch-unreal-earth.py
+python3 scripts/prepare-unreal-audio.py
 node scripts/verify-unreal.mjs
 mkdir -p "$PWD/unreal/Build"
 rm -f unreal/Content/SpaceTestData/import_complete.json

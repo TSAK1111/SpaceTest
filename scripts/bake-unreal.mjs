@@ -12,6 +12,7 @@ import {createEarthCollectables} from '../src/scene/EarthCollectables.ts';
 import {createEarthInventory,EARTH_PICKUPS,EARTH_ITEMS} from '../src/scene/earthInventory.ts';
 import {sampleEarthTerrain,earthTerrainPigment,EARTH_WAYPOINTS,EARTH_SPAWN_X,EARTH_SPAWN_Z,EARTH_WATER_LEVEL} from '../src/scene/earthTerrain.ts';
 import {generateEarthTerrainTextureData} from '../src/textures/EarthTerrainTextures.ts';
+import {geologicalRelief,buildRoadMeshes,buildWildlife} from './unreal-environment.mjs';
 import {upgradeArchitecture} from './unreal-architecture.mjs';
 import {unrealClouds} from './unreal-clouds.mjs';
 import {CELESTIAL_DATA,MOON_DATA,SIDEREAL_HOURS} from '../src/utils/astronomy.ts';
@@ -74,17 +75,20 @@ for(const [px,pz] of viewpoints){const cell=.65,r=31;for(let dz=-r;dz<=r;dz++)fo
 for(const name of ['paving','meadow','forest','granite','earth']){const t=generateEarthTerrainTextureData(name,512);const id=name==='earth'?'ground_earth':name;png(id,t.size,t.size,t.color);png(id+'_normal__linear',t.size,t.size,t.normalRoughness);}
 const bodies=[...CELESTIAL_DATA,MOON_DATA].map(b=>({...b,siderealHours:SIDEREAL_HOURS[b.id]}));
 for(const b of bodies)if(b.id!=='sun'){const wide=['earth','jupiter','saturn'].includes(b.id)?4096:2048;const t=synthesizePlanetSurface(b.id,wide,wide/2);png(b.id,t.width,t.rows,t.color);if(b.id==='earth'){png('clouds',t.width,t.rows,unrealClouds(t.width,t.rows));png('lights',t.width,t.rows,synthesizeNightLights(t));}}
-function relief(x,z,f){const distance=Math.hypot(x+205,z+108),remote=Math.max(0,Math.min(1,(distance-160)/190));const mask=remote*Math.pow(f.rockiness,1.25)*(1-f.roadWeight)*(1-f.trailWeight);return mask*(2.8*Math.sin(x*.073+Math.sin(z*.037)*2.4)*Math.cos(z*.069)+1.2*Math.sin(x*.22+z*.17)*Math.cos(z*.19-x*.14)+.38*Math.sin(x*.61)*Math.cos(z*.47));}
+const relief=geologicalRelief;
 function fieldHeight(x,z){let f=sampleEarthTerrain(x,z);return f.height+relief(x,z,f);}
 function terrainTile(x,z,size,step){let n=size/step+1;const p=[],norm=[],uv=[],colors=[],biome=[],surf=[],indices=[];for(let j=0;j<n;j++)for(let i=0;i<n;i++){const X=x+i*step,Z=z+j*step,f=sampleEarthTerrain(X,Z),pig=earthTerrainPigment(f,.5+.35*Math.sin(X*.023)*Math.cos(Z*.032));p.push(X,f.height+relief(X,Z,f),Z);const nx=fieldHeight(X-.5,Z)-fieldHeight(X+.5,Z),nz=fieldHeight(X,Z-.5)-fieldHeight(X,Z+.5),d=Math.hypot(nx,1,nz);norm.push(nx/d,1/d,nz/d);uv.push(X,Z);colors.push(pig.r,pig.g,pig.b);biome.push(f.grassDensity,f.rockiness,f.snow,f.trailWeight);surf.push(f.roadWeight,f.roadShoulder,f.forestFloor,f.roadMoss);}
  for(let j=0;j<n-1;j++)for(let i=0;i<n-1;i++){const a=j*n+i,b=a+1,c=a+n,d=c+1;indices.push(a,c,b,b,c,d);}
  const g=new T.BufferGeometry();for(const [name,data,width] of [['position',p,3],['normal',norm,3],['uv',uv,2],['color',colors,3],['biome',biome,4],['earthSurface',surf,4]])g.setAttribute(name,new T.Float32BufferAttribute(data,width));g.setIndex(indices);terrain.push({mesh:mesh(g),near:step<=1});
 }
-for(let z=-1152;z<1152;z+=128)for(let x=-1152;x<1152;x+=128){const close=x>=-384&&x<256&&z>=-384&&z<128;terrainTile(x,z,128,close?(x===-256&&z===-128?0.5:1):4);}
+for(let z=-1152;z<1152;z+=128)for(let x=-1152;x<1152;x+=128){const close=x>=-384&&x<256&&z>=-384&&z<128;terrainTile(x,z,128,close?(x===-256&&z===-128?0.5:1):2);}
 const sphereMesh=mesh(new T.SphereGeometry(1,160,112));
 const ringGeometry=new T.RingGeometry(1.24,2.34,384,96);ringGeometry.rotateX(-Math.PI/2);const rp=ringGeometry.getAttribute('position'),ru=ringGeometry.getAttribute('uv');for(let i=0;i<rp.count;i++)ru.setXY(i,(Math.hypot(rp.getX(i),rp.getZ(i))-1.24)/1.1,.5);
 const ringMesh=mesh(ringGeometry);const waterGeometry=new T.PlaneGeometry(1,1,64,64);waterGeometry.rotateX(-Math.PI/2);const waterMesh=mesh(waterGeometry);
-const catalog={version:2,architecturalLights,sphereMesh,ringMesh,waterMesh,pickups:EARTH_PICKUPS.map(p=>({...p,height:sampleEarthTerrain(p.x,p.z).height,label:EARTH_ITEMS[p.item].name})),source:'SpaceTest original Three.js',spawn:[EARTH_SPAWN_X,sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z).height,-EARTH_SPAWN_Z],water:EARTH_WATER_LEVEL,meshes,materials,batches:batches.filter(b=>b.transforms.length),terrain,bodies,waypoints:EARTH_WAYPOINTS};
+const wildlife=buildWildlife(mesh,mat);
+const weather={rain:{mesh:mesh(new T.CylinderGeometry(.0009,.0009,.26,5,1)),material:mat(new T.MeshBasicMaterial({name:'weather-rain',color:0xd1e7f3,transparent:true,opacity:.32}))},snow:{mesh:mesh(new T.IcosahedronGeometry(.009,1)),material:mat(new T.MeshBasicMaterial({name:'weather-snow',color:0xe5f4ff}))}};
+for(const r of buildRoadMeshes())batches.push({name:r.name,kind:'road',mesh:mesh(r.geometry),material:mat(r.material),plant:false,architecture:false,transforms:[0,0,0,0,0,0,1,1,1,1],colors:[1,1,1],lodMesh:-1});
+const catalog={version:2,architecturalLights,wildlife,weather,sphereMesh,ringMesh,waterMesh,pickups:EARTH_PICKUPS.map(p=>({...p,height:sampleEarthTerrain(p.x,p.z).height,label:EARTH_ITEMS[p.item].name})),source:'SpaceTest original Three.js',spawn:[EARTH_SPAWN_X,sampleEarthTerrain(EARTH_SPAWN_X,EARTH_SPAWN_Z).height,-EARTH_SPAWN_Z],water:EARTH_WATER_LEVEL,meshes,materials,batches:batches.filter(b=>b.transforms.length),terrain,bodies,waypoints:EARTH_WAYPOINTS};
 writeFileSync(root+'/catalog.json',JSON.stringify(catalog));
 console.log('Export validated:',meshes.length,'meshes;',materials.length,'materials;',catalog.batches.reduce((s,b)=>s+b.transforms.length/10,0),'instances;',terrain.length,'terrain tiles');
 // Native asset exchange: standard GLB buffers, original right-handed metres.

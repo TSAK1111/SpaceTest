@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 const root='unreal/Generated';
 const cat=JSON.parse(fs.readFileSync(root+'/catalog.json','utf8'));
 assert.equal(cat.version,2);
+assert.equal(cat.wildlife.length,5);
+assert.equal(cat.wildlife.reduce((n,a)=>n+a.count,0),87);
+for(const k of ['rain','snow']){assert(cat.weather[k].mesh>=0&&cat.weather[k].mesh<cat.meshes.length);assert(cat.weather[k].material>=0&&cat.weather[k].material<cat.materials.length);}
+assert(cat.batches.some(b=>b.name.startsWith('native-road-')||b.name.includes('road-asphalt')));
+
 assert.equal(cat.bodies.length,11);
 assert(cat.terrain.length===324&&cat.pickups.length>=13);
 assert(cat.batches.some(b=>b.architecture&&b.name.includes('panel')));
@@ -24,7 +29,7 @@ for(let i=0;i<cat.meshes.length;i++){
 let instances=0;
 for(const b of cat.batches){assert(b.mesh>=0&&b.mesh<cat.meshes.length);assert(b.material>=0&&b.material<cat.materials.length);assert(b.transforms.length%10===0);assert(b.colors.length===b.transforms.length/10*3);assert(b.transforms.every(Number.isFinite));instances+=b.transforms.length/10;}
 for(const m of cat.materials)for(const key of ['map','relief'])if(m[key])assert(fs.existsSync(root+'/textures/'+m[key]+'.png'));
-for(const planet of ['earth','jupiter','saturn']){const png=fs.readFileSync(root+'/textures/'+planet+'.png');assert.equal(png.readUInt32BE(16),4096);assert.equal(png.readUInt32BE(20),2048);}
+for(const planet of ['earth','jupiter','saturn','moon']){const png=fs.readFileSync(root+'/textures/'+planet+'.png');assert.equal(png.readUInt32BE(16),4096);assert.equal(png.readUInt32BE(20),2048);}
 for(const name of ['stars__linear','sun','rings','clouds','lights'])assert(fs.statSync(root+'/textures/'+name+'.png').size>100);
 assert(cat.architecturalLights.length===23,'Expected the four upgraded buildings and 23 fixtures');
 for(const l of cat.architecturalLights)assert([l.x,l.y,l.z,l.intensity,l.radius].every(Number.isFinite)&&l.intensity>0&&l.radius>0);

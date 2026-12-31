@@ -27,13 +27,15 @@ No WebView or placeholder replacement for original buildings.
   material projection and height-derived detail normals.
 - Original ground pigment and five original packed terrain material layers.
   Tile resolution has been increased to 0.5 m around the spawn, 1 m in the
-  exploration area and 4 m outside, with new subtle relief on remote rocky
-  surfaces only. Detailed original tree families replace the low-poly horizon
+  exploration area and 2 m outside, with layered ridges, erosion strata and
+  slope-sensitive rock relief that preserves original road and building pads. Detailed original tree families replace the low-poly horizon
   cones. The original meadow blade/flower generator is densely distributed
-  using the original ground density field.
+  using the original ground density field. Crowned asphalt ribbon geometry,
+  gravel shoulders, dashed lane paint and weather-sensitive road roughness.
 - NASA Blue Marble photographic Earth atlas at 4096 × 2048 (source 5400 × 2700,
   NASA Earth Observatory/MODIS); Jupiter and Saturn original procedural textures
-  regenerated at 4096 × 2048. Continuous cyclone warping, solar orbital parameters,
+  regenerated at 4096 × 2048; checksum-pinned NASA Black Marble nighttime
+  lights, GEOS-5 cloud opacity and LROC lunar color. Continuous cyclone warping, solar orbital parameters,
   visual body radii, native high-resolution spheres, ring bands and original
   galactic sky atlas; emissive solar surface and atmosphere rim.
 - Lumen GI/reflections, Virtual Shadow Maps, Nanite with full-detail fallback,
@@ -50,16 +52,19 @@ Three separate cooked map assets: hub, solar observatory, alpine expedition.
 Native C++ first-person movement, jump, sprint, touch movement/look, local
 waypoint discovery, original pickups, lantern, scooter, and day/night control.
 Orbit mode includes body focus, axial/orbital motion, zoom, rate and pause.
-The source world is retained; additional original features (animated fauna,
-avatar, all deep-space phenomena, detailed weather/inventory systems) remain
-to be migrated and tested.
+The source world is retained. The climate control cycles clear, rain, and snow;
+materials respond to wetness and snow cover, fog and daylight change, and
+87 animated wildlife actors include birds, butterflies, dragonflies, ibex and
+fireflies. Valley and spacecraft ambient loops plus three footstep surfaces
+are imported as native audio. Avatar and further deep-space phenomena remain
+to be migrated; the new systems still require Unreal build verification.
 
 ## Build / open
 
 Requires an authorized Unreal Engine installation (5.7 or a compatible newer
 version), Python editor scripting and Interchange, plus supported Android
-SDK/NDK setup, Python 3 with Pillow and network access to the pinned NASA
-Blue Marble source (or its cached, checksum-verified JPEG). The user/developer must accept Epic's applicable terms.
+SDK/NDK setup, Python 3 with Pillow, FFmpeg and network access to pinned NASA
+texture sources (or cached, checksum-verified originals). The user/developer must accept Epic's applicable terms.
 The actual editor is not redistributed in this repository.
 
 From the repository root on this branch:
@@ -68,6 +73,7 @@ From the repository root on this branch:
 npm ci --ignore-scripts --no-audit --no-fund
 node --import tsx scripts/bake-unreal.mjs
 python3 scripts/fetch-unreal-earth.py
+python3 scripts/prepare-unreal-audio.py
 node scripts/verify-unreal.mjs
 ```
 
@@ -95,9 +101,9 @@ GitHub-hosted runner contains Unreal.
 ## Verification / limitations
 
 The original source export and independent GLB validation have run successfully.
-Night lights are disabled until a geographically aligned photographic night atlas
-is available; the former procedural lights would be misplaced on Blue Marble.
-NASA source: https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/
+NASA sources: Blue Marble Next Generation, Black Marble 2016, GEOS-5
+cloud data and LROC color map; exact URLs and checksums are in the fetch script.
+Weather comparison: `blender -b -P scripts/render-unreal-weather.py`.
 The Unreal Engine/editor itself is not installed in the development sandbox.
 C++ compilation, native material graph compilation, import/cook and Android
 device testing therefore remain outstanding, and no APK is claimed.

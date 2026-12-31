@@ -16,6 +16,9 @@ class UStaticMeshComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
 class UPointLightComponent;
+class UAudioComponent;
+class UInstancedStaticMeshComponent;
+class UExponentialHeightFogComponent;
 
 UCLASS()
 class SPACETEST_API ASpaceTestExplorer : public ACharacter {
@@ -41,6 +44,8 @@ public:
  void UpdateOrbitCamera(ASpaceTestExplorer* Player);
  void TogglePause(){bPaused=!bPaused;}
  void CycleRate();
+ int32 WeatherMode=0;
+ void CycleWeather();
  void ChangeHour(float Delta){SetHour(FMath::Fmod(Hour+Delta+24.f,24.f));}
  FVector SpawnPoint = FVector(10800,-20500,18500);
  float Hour=10.5f,OrbitRate=1.f,Pitch=18.f,Yaw=38.f,ZoomFactor=3.6f;
@@ -64,7 +69,22 @@ private:
  TMap<FString,TArray<UHierarchicalInstancedStaticMeshComponent*>> PickupMeshes;
  struct FBody {FString Id,Name,Info;double Radius=1,Distance=0,Eccentricity=0,Period=0,Inclination=0,Tilt=0,Sidereal=24;};
  TArray<FBody> Bodies;
- float Elapsed=0,DriveSpeed=0; FVector ScooterLocation;
+ float Elapsed=0,DriveSpeed=0,SurfaceElapsed=0,StepClock=0; int32 StepVariant=0; FVector ScooterLocation;
+ UPROPERTY() TObjectPtr<UAudioComponent> AmbientAudio;
+ UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WeatherMaterials;
+ UPROPERTY() TObjectPtr<UExponentialHeightFogComponent> WeatherFog;
+ UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainParticles;
+ UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> SnowParticles;
+ float WeatherElapsed=0;
+ void BuildWeather();
+ void TickWeather(float Dt);
+ void ApplyWeather();
+ struct FAnimal {FString Kind;USceneComponent* Root=nullptr;TMap<FString,UStaticMeshComponent*> Parts;FVector Anchor=FVector::ZeroVector;int32 Index=0;float Scale=1;};
+ TArray<FAnimal> Animals;
+ void BuildWildlife();
+ void TickWildlife(float Dt);
+ void BuildAmbient(bool bSurface);
+ void Footstep(ASpaceTestExplorer* Player,float Dt);
  UStaticMesh* Mesh(int32 Id) const;
  UMaterialInterface* Material(const FString& Name) const;
  UStaticMeshComponent* StaticPart(int32 MeshId,const FString& MaterialName,const FTransform& T,USceneComponent* Parent=nullptr,bool Collision=false);

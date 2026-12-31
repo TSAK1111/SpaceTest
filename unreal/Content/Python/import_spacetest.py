@@ -13,7 +13,7 @@ MEL=unreal.MaterialEditingLibrary
 
 def ensure_dir(p):
     if not EAL.does_directory_exist(p): EAL.make_directory(p)
-for path in [BASE,BASE+'/Meshes',BASE+'/Textures',BASE+'/Materials','/Game/Maps']: ensure_dir(path)
+for path in [BASE,BASE+'/Meshes',BASE+'/Textures',BASE+'/Materials',BASE+'/Audio','/Game/Maps']: ensure_dir(path)
 def load(path): return EAL.load_asset(path)
 def task(path,dest,name):
     t=unreal.AssetImportTask()
@@ -140,6 +140,18 @@ def instanced_tint(m):
     a2=node(m,unreal.MaterialExpressionAppendVector);conn(a1,a2,'A');conn(a[2],a2,'B')
     q=node(m,unreal.MaterialExpressionVertexInterpolator);conn(a2,q,'Input');return q
 
+# Weather scalar parameters are shared by runtime dynamic instances.
+def weather_param(m,name):return node(m,unreal.MaterialExpressionScalarParameter,parameter_name=name,default_value=0.)
+def climate_color(m,color,allow_snow):
+    wet=weather_param(m,'WeatherWet');snow=weather_param(m,'WeatherSnow')
+    color=mix(m,color,mul(m,color,v(m,[.52,.61,.65])),wet)
+    if allow_snow:
+        normal0=node(m,unreal.MaterialExpressionVertexNormalWS);normal1=node(m,unreal.MaterialExpressionVertexInterpolator);conn(normal0,normal1,'Input')
+        amount=custom(m,'return Snow*smoothstep(.18,.82,N.z);',[('Snow',snow),('N',normal1)],unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        color=mix(m,color,v(m,[.86,.91,.97]),amount)
+    return color
+def climate_roughness(m,r):
+    return mix(m,r,c(m,.25),weather_param(m,'WeatherWet'))
 # Architecture/vegetation: material color, roughness, metal, emission, alpha,
 # original texture and per-vertex pigment, and RGB tint for every original instance.
 for i,d in enumerate(CAT['materials']):
@@ -159,10 +171,13 @@ for i,d in enumerate(CAT['materials']):
                 'float3 p=WorldPos*0.0065; float3 w=pow(abs(Normal),5); w/=max(dot(w,float3(1,1,1)),0.001); return Texture2DSample(Tex,TexSampler,p.yz).rgb*w.x+Texture2DSample(Tex,TexSampler,p.xz).rgb*w.y+Texture2DSample(Tex,TexSampler,p.xy).rgb*w.z;',
                 [('WorldPos',wp),('Normal',pn),('Tex',t)])
         color=mul(m,color,tex)
+    if not d.get('unlit') and not d.get('transparent'):
+        snowy=any(k in d['name'].lower() for k in ('roof','road-','meadow','grass','pine','deciduous','boulder','seam','fascia'))
+        color=climate_color(m,color,snowy)
     if d.get('unlit'):
         prop(add(m,color,v(m,d['emission'])),MP.MP_EMISSIVE_COLOR)
     else:
-        prop(color,MP.MP_BASE_COLOR);prop(c(m,d['metallic']),MP.MP_METALLIC);prop(c(m,d['roughness']),MP.MP_ROUGHNESS);prop(v(m,d['emission']),MP.MP_EMISSIVE_COLOR)
+        prop(color,MP.MP_BASE_COLOR);prop(c(m,d['metallic']),MP.MP_METALLIC);prop(climate_roughness(m,c(m,d['roughness'])),MP.MP_ROUGHNESS);prop(v(m,d['emission']),MP.MP_EMISSIVE_COLOR)
         if d.get('relief') and d['relief'] in textures:
             # Height-derived detail normals evaluated in world-space metric projection.
             m.set_editor_property('tangent_space_normal',False)
@@ -175,7 +190,7 @@ return normalize(abs(det)*Normal-sign(det)*(ddx(h)*r1+ddy(h)*r2)*Bump*18);''',
                 [('WorldPos',wp),('Normal',vn),('Tex',t),('Bump',c(m,d.get('bump',.02)))])
             prop(n,MP.MP_NORMAL)
             rr=custom(m,'float3 p=WorldPos*0.0065;float3 w=pow(abs(Normal),5);w/=max(dot(w,float3(1,1,1)),.001);return saturate((Texture2DSample(Tex,TexSampler,p.yz).g*w.x+Texture2DSample(Tex,TexSampler,p.xz).g*w.y+Texture2DSample(Tex,TexSampler,p.xy).g*w.z)*.55+R*.45);',[('WorldPos',wp),('Normal',vn),('Tex',t),('R',c(m,d['roughness']))],unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-            prop(rr,MP.MP_ROUGHNESS)
+            prop(climate_roughness(m,rr),MP.MP_ROUGHNESS)
     if d.get('transparent'):
         if 'glazing' in d['name'] or 'window-glass' in d['name']:
             m.set_editor_property('translucency_lighting_mode',unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
@@ -210,8 +225,8 @@ albedo=blend_all(detail)
 color=mix(m,base,mul(m,base,mul(m,albedo,c(m,2.0))),c(m,.72))
 wp=node(m,unreal.MaterialExpressionWorldPosition);vn0=node(m,unreal.MaterialExpressionVertexNormalWS);vn=node(m,unreal.MaterialExpressionVertexInterpolator);conn(vn0,vn,'Input')
 color=custom(m,'''float3 q=P*.01;float slope=1-smoothstep(.28,.78,abs(N.z));float strata=.5+.5*sin(q.z*.31+sin(q.x*.12)*2.5+cos(q.y*.095)*2.1);float fracture=.5+.5*sin(q.z*1.23+sin(q.x*.37)*2.8+sin(q.y*.22));float3 cliff=Rock*lerp(float3(.19,.20,.19),float3(.54,.50,.44),strata*.75+fracture*.25);return lerp(C,cliff,slope*.80);''',[('P',wp),('N',vn),('C',color),('Rock',detail[2])])
-prop(color,MP.MP_BASE_COLOR)
-packed=blend_all(norms);nn=sub(m,mul(m,packed,c(m,2)),v(m,[1,1,1]));prop(normal(m,mix(m,v(m,[0,0,1]),nn,c(m,.68))),MP.MP_NORMAL);prop(c(m,.88),MP.MP_ROUGHNESS);done(m)
+prop(climate_color(m,color,True),MP.MP_BASE_COLOR)
+packed=blend_all(norms);nn=sub(m,mul(m,packed,c(m,2)),v(m,[1,1,1]));prop(normal(m,mix(m,v(m,[0,0,1]),nn,c(m,.68))),MP.MP_NORMAL);prop(climate_roughness(m,c(m,.88)),MP.MP_ROUGHNESS);done(m)
 
 # Planetary materials: independent high-resolution albedo with solar angle,
 # limb atmosphere and city illumination on the night side.
@@ -238,6 +253,17 @@ p=node(m,unreal.MaterialExpressionWorldPosition);time=node(m,unreal.MaterialExpr
 wave=custom(m,'float2 p=P.xy*.01;float x=sin(dot(p,float2(.9,.47))+T*1.2)+.42*sin(dot(p,float2(-2.1,1.4))-T*1.6);float y=cos(dot(p,float2(.3,1.5))-T)+.35*cos(dot(p,float2(1.9,-1.2))+T*1.8);return normalize(float3(.10*x,.10*y,1));',[('P',p),('T',time)])
 prop(v(m,[.025,.16,.125]),MP.MP_BASE_COLOR);prop(c(m,.17),MP.MP_ROUGHNESS);prop(c(m,.72),MP.MP_OPACITY);prop(wave,MP.MP_NORMAL);done(m)
 
+# Native SoundWave imports. Looping environmental beds and nine procedural
+# terrain footstep variants are authored as cooking assets, never web audio.
+audio_dir=GEN/'audio'
+for path in sorted(audio_dir.glob('*.wav')):
+    t=task(path,BASE+'/Audio',path.stem);ASSETS.import_asset_tasks([t])
+    w=load(BASE+'/Audio/'+path.stem)
+    if not isinstance(w,unreal.SoundWave):raise RuntimeError('Missing native sound '+path.stem)
+    if path.stem in ('Valley','Orbit'):w.set_editor_property('looping',True)
+    EAL.save_loaded_asset(w)
+if not (audio_dir/'Valley.wav').exists() or not (audio_dir/'Orbit.wav').exists():
+    raise RuntimeError('Run scripts/prepare-unreal-audio.py before importing')
 # Asset paths referenced by C++ must match. A completely independent map for
 # each mode is created by the editor, so packaging never relies on web views.
 sub=unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
