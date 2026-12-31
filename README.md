@@ -223,3 +223,30 @@ qualidade gráfica, estados determinísticos e restauração dos ajustes anterio
 ao encerrar. Também permite saltar para o impacto ou sair com Esc. Os efeitos
 sonoros são sintetizados pelo mecanismo Web Audio já existente e respeitam o
 controle de áudio; não representam propagação real de som no vácuo.
+
+## Expedição terrestre — Vale Aurora
+
+A exploração da Terra é um cenário procedural de vale alpino, não uma
+reprodução geográfica em escala real. Entre pelo botão **1ª Pessoa** com a
+Terra selecionada; a cena inicia de dia, com o HUD da expedição e quatro
+destinos de exploração.
+
+- Relevo contínuo de 2,4 km no campo de visão, montanhas, florestas, neve de
+  altitude, trilhas, margens, rio e lago. O terreno define a altura de contato,
+  áreas ribeirinhas e a profundidade da água.
+- Refúgio científico Aurora, escadas e plataforma caminhável, telhado e
+  fachadas texturizadas, painéis solares, equipamentos e sinalização.
+  Árvores variadas, rochas, flores e vegetação próxima instanciadas.
+- Céu atmosférico terrestre com espalhamento de Rayleigh/Mie, disco solar de
+  dimensão angular, nuvens procedurais iluminadas e deslocamento de vento;
+  iluminação e neblina ajustadas ao sol. A noite preserva o céu estrelado.
+- Travessia terrestre: caminhada, corrida, resistência, agachamento, salto,
+  colisão em encostas, água rasa e flutuação na água profunda. Som de passos
+  procedural varia entre grama, cascalho, água e outras superfícies.
+- HUD mostra localização, rumo, velocidade, estado de movimento e destinos
+  realmente visitados. Sensibilidade do olhar e intensidade de movimento da
+  câmera podem ser ajustadas; os controles táteis e desktop permanecem.
+
+O ambiente terrestre tem limites de detalhe por qualidade e hardware; os
+outros mundos, o observatório orbital e a sequência de cataclismo foram
+preservados.

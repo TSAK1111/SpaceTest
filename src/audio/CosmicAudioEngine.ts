@@ -8,6 +8,20 @@
  *   and crystalline reconstruction bells swimming in deep-space reverb.
  */
 
+export type SurfaceFootstepKind = 'rock' | 'sand' | 'ice' | 'soft' | 'plasma' | 'grass' | 'water' | 'gravel';
+export function footstepTimbre(kind: SurfaceFootstepKind) {
+  switch (kind) {
+    case 'grass': return { heel:76, frequency:1800, variation:850, q:0.8, noiseGain:0.65, decay:0.145, type:'bandpass' as BiquadFilterType };
+    case 'water': return { heel:105, frequency:900, variation:750, q:0.55, noiseGain:0.92, decay:0.24, type:'bandpass' as BiquadFilterType };
+    case 'gravel': return { heel:94, frequency:1450, variation:850, q:1.05, noiseGain:0.85, decay:0.115, type:'bandpass' as BiquadFilterType };
+    case 'ice': return { heel:118, frequency:2400, variation:600, q:0.9, noiseGain:0.72, decay:0.075, type:'highpass' as BiquadFilterType };
+    case 'sand': return { heel:88, frequency:760, variation:240, q:1.6, noiseGain:0.72, decay:0.11, type:'bandpass' as BiquadFilterType };
+    case 'plasma': return { heel:76, frequency:420, variation:140, q:1.6, noiseGain:0.72, decay:0.075, type:'bandpass' as BiquadFilterType };
+    case 'soft': return { heel:68, frequency:300, variation:90, q:1.6, noiseGain:0.45, decay:0.075, type:'bandpass' as BiquadFilterType };
+    default: return { heel:88, frequency:1180, variation:380, q:1.6, noiseGain:0.72, decay:0.075, type:'bandpass' as BiquadFilterType };
+  }
+}
+
 export class CosmicAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -751,7 +765,7 @@ export class CosmicAudioEngine {
    * Subtle procedural planetary footstep (rock, sand/regolith, ice, cloud-deck soft, plasma boot)
    */
   public playFootstep(
-    kind: 'rock' | 'sand' | 'ice' | 'soft' | 'plasma',
+    kind: SurfaceFootstepKind,
     sprint = false
   ): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
@@ -762,7 +776,8 @@ export class CosmicAudioEngine {
     const thud = this.ctx.createOscillator();
     const tg = this.ctx.createGain();
     thud.type = 'sine';
-    const baseF = kind === 'ice' ? 118 : kind === 'plasma' ? 76 : kind === 'soft' ? 68 : 88;
+    const timbre = footstepTimbre(kind);
+    const baseF = timbre.heel;
     thud.frequency.setValueAtTime(baseF * (0.94 + Math.random() * 0.14), now);
     thud.frequency.exponentialRampToValueAtTime(34, now + 0.07);
     tg.gain.setValueAtTime(0.001, now);
@@ -772,37 +787,30 @@ export class CosmicAudioEngine {
     tg.connect(this.sfxGain);
     thud.start(now);
     thud.stop(now + 0.095);
+    thud.addEventListener('ended', () => { thud.disconnect(); tg.disconnect(); }, {once:true});
 
     // Surface crunch / grit texture
     if (this.noiseBuffer) {
       const n = this.ctx.createBufferSource();
       n.buffer = this.noiseBuffer;
-      const startOff = Math.random() * Math.max(0.1, this.noiseBuffer.duration - 0.15);
+      const length = timbre.decay + 0.035;
+      const startOff = Math.random() * Math.max(0, this.noiseBuffer.duration - length);
       const bp = this.ctx.createBiquadFilter();
-      bp.type = kind === 'ice' ? 'highpass' : 'bandpass';
-      bp.frequency.setValueAtTime(
-        kind === 'ice'
-          ? 2400 + Math.random() * 600
-          : kind === 'sand'
-          ? 760 + Math.random() * 240
-          : kind === 'plasma'
-          ? 420 + Math.random() * 140
-          : kind === 'soft'
-          ? 300 + Math.random() * 90
-          : 1180 + Math.random() * 380,
-        now
-      );
-      bp.Q.setValueAtTime(kind === 'ice' ? 0.9 : 1.6, now);
-
+      bp.type = timbre.type;
+      bp.frequency.setValueAtTime(timbre.frequency + Math.random() * timbre.variation, now);
+      bp.Q.setValueAtTime(timbre.q, now);
+      if (kind === 'grass' || kind === 'water') {
+        bp.frequency.exponentialRampToValueAtTime(timbre.frequency * 0.65, now + timbre.decay);
+      }
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.001, now);
-      ng.gain.linearRampToValueAtTime(vol * (kind === 'soft' ? 0.45 : 0.72), now + 0.01);
-      ng.gain.exponentialRampToValueAtTime(0.0008, now + (kind === 'sand' ? 0.11 : 0.075));
-
+      ng.gain.linearRampToValueAtTime(vol * timbre.noiseGain, now + 0.01);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + timbre.decay);
       n.connect(bp);
       bp.connect(ng);
-      ng.connect(this.reverbSend || this.sfxGain);
-      n.start(now, startOff, 0.13);
+      ng.connect(this.sfxGain);
+      n.addEventListener('ended', () => { n.disconnect(); bp.disconnect(); ng.disconnect(); }, {once:true});
+      n.start(now, startOff, length);
     }
   }
 
@@ -811,7 +819,7 @@ export class CosmicAudioEngine {
    */
   public playJumpLand(
     intensity: number,
-    kind: 'rock' | 'sand' | 'ice' | 'soft' | 'plasma'
+    kind: SurfaceFootstepKind
   ): void {
     if (!this.enabled || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;

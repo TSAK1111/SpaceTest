@@ -47,3 +47,15 @@ test('ambient objects are bounded and reused; disposal removes every child',()=>
   assert.equal(moon.group.children[0].name,'surface-research-rover');
   moon.dispose();
 });
+
+test('grass clumps have tapered, varied multi-segment blades and aligned shader attributes', async()=>{
+  const {buildGrassClump}=await import('./surfaceAmbience');
+  const clump=buildGrassClump(7);
+  assert.equal(clump.positions.length/3,clump.tips.length);
+  assert.equal(clump.tips.length,clump.tones.length);
+  assert.equal(clump.tips.length,7*5*3);
+  assert.ok(clump.positions.every(Number.isFinite));
+  assert.equal(Math.min(...clump.tips),0);
+  assert.equal(Math.max(...clump.tips),1);
+  assert.ok(new Set(clump.tones).size>3);
+});

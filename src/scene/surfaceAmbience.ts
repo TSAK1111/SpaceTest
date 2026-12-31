@@ -70,7 +70,42 @@ type SurfaceAmbienceHandle = {
   dispose: () => void;
 };
 
-export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:number,z:number)=>number): SurfaceAmbienceHandle {
+export interface SurfaceAmbienceOptions {
+  /** Biome cover density, 0 for water, paths and built surfaces. */
+  grassDensityAt?: (x:number,z:number)=>number;
+  /** 0 = lighter profile, 1 = full detail. */
+  detail?: number;
+}
+
+/** Multi-segment tapered grass blades with consistent per-vertex tip coordinates.
+ * The one clump is instanced; no per-frame mesh or texture work. */
+export function buildGrassClump(bladeCount = 6) {
+  const positions:number[] = [], tips:number[] = [], tones:number[] = [];
+  function push(p:number[],tip:number,tone:number) { positions.push(...p); tips.push(tip); tones.push(tone); }
+  for (let i=0;i<bladeCount;i++) {
+    const angle = (i*2.3999632297) % (Math.PI*2);
+    const radialX = Math.cos(angle), radialZ = Math.sin(angle);
+    const baseX = radialX*(0.025+0.012*i), baseZ = radialZ*(0.025+0.012*i);
+    const height = 0.29 + ((i*17)%7)*0.036;
+    const width = 0.024 + ((i*13)%5)*0.004;
+    const lean = 0.10+((i*9)%5)*0.018;
+    const tone = (i*9%11)/10;
+    function vertex(t:number,side:number):number[] {
+      const taper = Math.max(0,1-t);
+      const bend = t*t*lean;
+      return [baseX+radialX*bend-radialZ*side*width*taper, height*t, baseZ+radialZ*bend+radialX*side*width*taper];
+    }
+    // Two trapezoidal segments and a thin tapered tip.
+    for(let seg=0;seg<3;seg++){
+      const lo=seg/3, hi=(seg+1)/3;
+      push(vertex(lo,-1),lo,tone);push(vertex(lo,1),lo,tone);push(vertex(hi,-1),hi,tone);
+      if(seg<2){push(vertex(lo,1),lo,tone);push(vertex(hi,1),hi,tone);push(vertex(hi,-1),hi,tone);}
+    }
+  }
+  return {positions:new Float32Array(positions),tips:new Float32Array(tips),tones:new Float32Array(tones)};
+}
+
+export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:number,z:number)=>number, options:SurfaceAmbienceOptions = {}): SurfaceAmbienceHandle {
   const group = new THREE.Group();
   group.name = 'surface-world-ambience';
   const preset=surfaceAmbientPreset(profile);
@@ -83,8 +118,11 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   const gustUniform = {value:0};
   let grass: THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial> | null=null;
   let grassSnapX=Number.NaN, grassSnapZ=Number.NaN;
-  const grassCell = 3.2;
-  const grassRadius=9;
+  const detail = THREE.MathUtils.clamp(options.detail ?? 0.8, 0, 1);
+  const grassCell = detail < .45 ? 1.8 : 1.25;
+  const grassRadius = detail < .45 ? 10 : 13;
+  const grassPerCell = detail < .45 ? 2 : 3;
+  const grassOriginUniform = { value:new THREE.Vector2() };
   const dummy = new THREE.Object3D();
   let science:THREE.Group|null=null;
   let scanner:THREE.Group|null=null;
@@ -162,38 +200,44 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
   }
 
   if(preset.grass){
-    // Three narrow blades per tuft. Vertex bend is entirely GPU-side.
-    const verts = new Float32Array([
-      -.11,0,0,.10,0,0,-.04,.46,.07,
-      .04,0,-.09,.16,0,-.01,.20,.36,-.04,
-      -.14,0,.08,-.02,0,.13,-.23,.29,.23
-    ]);
-    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(verts,3));
+    const clump=buildGrassClump(detail < .45 ? 4 : 7);
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.BufferAttribute(clump.positions,3));
+    geo.setAttribute('aTip',new THREE.BufferAttribute(clump.tips,1));
+    geo.setAttribute('aTone',new THREE.BufferAttribute(clump.tones,1));
     const mat=new THREE.ShaderMaterial({
-      uniforms:{uTime:timeUniform,uLight:lightUniform,uGust:gustUniform},
+      uniforms:{uTime:timeUniform,uLight:lightUniform,uGust:gustUniform,uGrassOrigin:grassOriginUniform},
       vertexShader:`
-        uniform float uTime;uniform float uGust;
-        varying float vTip;varying float vVariation;
+        uniform float uTime;uniform float uGust;uniform vec2 uGrassOrigin;
+        attribute float aTip;attribute float aTone;
+        varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;
         void main(){
           vec3 p=position;
-          vec3 origin=instanceMatrix[3].xyz;
-          vTip=clamp(p.y*2.17,0.0,1.0);
-          vVariation=.5+.5*sin(origin.x*1.7+origin.z*3.1);
-          float bend=sin(uTime*1.55+origin.x*.31-origin.z*.29)+.35*sin(uTime*3.1+origin.z*.89);
-          p.x+=vTip*vTip*bend*(.10+.13*uGust);
-          p.z+=vTip*vTip*bend*.07;
-          gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.0);
+          vec2 origin=instanceMatrix[3].xz+uGrassOrigin;
+          vTip=aTip;vTone=aTone;
+          vVariation=.5+.5*sin(origin.x*1.7+origin.y*3.1);
+          float bend=sin(uTime*1.25+origin.x*.22-origin.y*.24)+.30*sin(uTime*2.8+origin.y*.71);
+          float sway=aTip*aTip*bend*(.075+.13*uGust);
+          p.x+=sway*.78;p.z+=sway*.42;
+          vec4 mv=modelViewMatrix*instanceMatrix*vec4(p,1.0);
+          vDistance=max(0.,-mv.z);
+          gl_Position=projectionMatrix*mv;
         }`,
       fragmentShader:`
-        uniform float uLight;varying float vTip;varying float vVariation;
+        uniform float uLight;varying float vTip;varying float vVariation;varying float vTone;varying float vDistance;
         void main(){
-          vec3 c=mix(vec3(.035,.095,.035),vec3(.27,.39,.13),vTip);
-          c*=mix(.65,1.15,vVariation)*(.22+.78*uLight);
+          vec3 lush=mix(vec3(.025,.075,.017),vec3(.26,.44,.085),pow(vTip,.72));
+          vec3 amber=mix(vec3(.07,.09,.018),vec3(.56,.48,.12),pow(vTip,.85));
+          vec3 c=mix(lush,amber,smoothstep(.62,.94,vTone)*.72);
+          c*=mix(.76,1.18,vVariation)*(.18+.82*uLight);
+          c=mix(c,vec3(.08,.13,.07)*(.25+.75*uLight),smoothstep(15.,26.,vDistance)*.68);
           gl_FragColor=vec4(c,1.0);
         }`,side:THREE.DoubleSide,transparent:true,depthWrite:true,depthTest:true,fog:false
     });
-    grass=new THREE.InstancedMesh(geo,mat,(grassRadius*2+1)**2*2);
+    grass=new THREE.InstancedMesh(geo,mat,(grassRadius*2+1)**2*grassPerCell);
     grass.name='surface-earth-alpine-grass';
+    // Surface horizon clears the depth buffer between the sky and terrain;
+    // keep these opaque-looking blades in its later transparent render queue.
     grass.frustumCulled=false;grass.renderOrder=8;
     grass.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     group.add(grass);resources.push(geo,mat);
@@ -204,12 +248,16 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
     let n=0;
     for(let iz=-grassRadius;iz<=grassRadius;iz++)for(let ix=-grassRadius;ix<=grassRadius;ix++){
       const cx=sx+ix,cz=sz+iz;
-      if(hash(cx,cz,seed)<.17)continue;
-      for(let j=0;j<2;j++){
+      const distance=Math.hypot(ix,iz);
+      const edgeDensity=1-THREE.MathUtils.smoothstep(distance,grassRadius*.65,grassRadius*1.35)*.65;
+      if(hash(cx,cz,seed)>edgeDensity)continue;
+      for(let j=0;j<grassPerCell;j++){
         const x=(cx+hash(cx*2+j,cz+3,seed)*.85+.07)*grassCell;
         const z=(cz+hash(cx+5,cz*2+j,seed)*.85+.07)*grassCell;
-        if(Math.hypot(x,z)<2.5||Math.hypot(x-14,z+30)<4.0)continue;
-        const h=heightAt(x,z),scale=.52+hash(cx*2+j,cz+19,seed)*.86;
+        const cover=THREE.MathUtils.clamp(options.grassDensityAt?.(x,z) ?? 1, 0, 1);
+        if(Math.hypot(x,z)<1.5||Math.hypot(x-14,z+30)<4.0||hash(cx*3+j,cz+71,seed)>cover)continue;
+        const h=heightAt(x,z),scale=.55+hash(cx*3+j,cz+19,seed)*.85;
+        if(!Number.isFinite(h))continue;
         dummy.position.set(x-sx*grassCell,h-.035,z-sz*grassCell);
         dummy.rotation.set(0,hash(cx+j,cz,seed)*Math.PI*2,0);
         dummy.scale.set(scale,scale,scale);dummy.updateMatrix();
@@ -268,6 +316,7 @@ export function createSurfaceAmbience(profile: SurfaceWorldProfile, heightAt:(x:
       if(grass){
         const sx=Math.floor(walkX/grassCell),sz=Math.floor(walkZ/grassCell);
         if(sx!==grassSnapX||sz!==grassSnapZ){grassSnapX=sx;grassSnapZ=sz;rebuildGrass(sx,sz);}
+        grassOriginUniform.value.set(sx*grassCell,sz*grassCell);
         grass.position.set(sx*grassCell-walkX,0,sz*grassCell-walkZ);
       }
       if(science)science.position.set(stationX-walkX,stationY,stationZ-walkZ);

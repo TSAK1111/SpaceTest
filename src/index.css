@@ -795,3 +795,297 @@ input[type=range]:focus-visible { outline-offset: 5px; }
 @media (prefers-reduced-motion: reduce) {
   .cosmic-event-hud__progress > span { transition: none; }
 }
+
+/* ─── Expedição terrestre ─────────────────────────────────────────
+   Earth has its own compact, legible mission panel. The section is a normal
+   flex child of surface-hud, leaving controls/dock outside the overlay. */
+.expedition-hud {
+  --exp-panel: #0b1921ed;
+  --exp-border: #a4d2c242;
+  --exp-accent: #a9f3cb;
+  --exp-light: #f4fbf8;
+  --exp-muted: #b0c9c0;
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--exp-light);
+  font: 11px/1.3 'Share Tech Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  gap: 7px;
+}
+.expedition-hud__top {
+  display: grid;
+  grid-template-columns: minmax(220px, min(37vw, 380px)) minmax(0, 1fr);
+  justify-content: space-between;
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 32px; /* the permanent 'Exibir/Ocultar UI' button remains clear */
+}
+.expedition-hud__mission, .expedition-hud__controls { min-width: 0; }
+.expedition-hud__mission {
+  background: var(--exp-panel);
+  border: 1px solid var(--exp-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 26px #0008;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  overflow: hidden;
+}
+.expedition-hud__identity { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.expedition-hud__identity-main { display: flex; gap: 7px; min-width: 0; align-items: center; }
+.expedition-hud__identity-main > div { min-width: 0; }
+.expedition-hud__globe { color: var(--exp-accent); flex: 0 0 auto; }
+.expedition-hud__eyebrow {
+  color: var(--exp-muted);
+  display: block;
+  font-size: 8px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.expedition-hud__identity h2 {
+  font: 600 clamp(14px, 1.8vw, 22px)/1.15 'Orbitron', 'Share Tech Mono', sans-serif;
+  margin: 2px 0 0;
+  color: var(--exp-light);
+  overflow-wrap: anywhere;
+}
+.expedition-hud__biome { color: var(--exp-accent); display: flex; align-items: center; gap: 4px; font-size: 10px; line-height: 1.2; margin: 4px 0 0; }
+.expedition-hud__biome svg { flex: 0 0 auto; }
+.expedition-hud__heading { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; align-items: flex-end; }
+.expedition-hud__heading-value { font-size: 14px; color: var(--exp-light); font-weight: 600; }
+.expedition-hud__heading-value > i { color: var(--exp-accent); }
+.expedition-hud__quality { display: flex; align-items: center; gap: 3px; color: var(--exp-muted); font-size: 9px; white-space: nowrap; }
+.expedition-hud__quality small { font-size: 7px; border: 1px solid var(--exp-border); border-radius: 3px; color: var(--exp-accent); padding: 1px 3px; }
+.expedition-hud__telemetry, .expedition-hud__waypoint-readouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  min-width: 0;
+  align-items: center;
+  color: var(--exp-muted);
+}
+.expedition-hud__telemetry { border-top: 1px solid var(--exp-border); padding-top: 6px; }
+.expedition-hud__telemetry:empty { display: none; }
+.expedition-hud__readout {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+.expedition-hud__readout:has(.expedition-hud__telemetry-value:empty) { display: none; }
+.expedition-hud__readout > i { color: var(--exp-accent); display: inline-grid; place-items: center; flex-shrink: 0; font-style: normal; }
+.expedition-hud__readout--wide { flex-basis: 100%; font-size: 11px; color: var(--exp-light); }
+.expedition-hud__readout--water { color: #aae4ff; }
+.expedition-hud__readout--water > i { color: #aae4ff; }
+.expedition-hud__heading .expedition-hud__heading-value { font-size: 13px; white-space: nowrap; }
+
+.expedition-hud__waypoint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--exp-border);
+  padding-top: 7px;
+  min-width: 0;
+}
+.expedition-hud__waypoint-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.expedition-hud__waypoint-title > svg { color: var(--exp-accent); flex: 0 0 auto; }
+.expedition-hud__waypoint-title > div { flex: 1 1 auto; min-width: 0; }
+.expedition-hud__waypoint-title h3 { margin: 2px 0 0; color: var(--exp-light); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.expedition-hud__description { color: var(--exp-muted); line-height: 1.35; font-size: 10px; margin: 0; overflow-wrap: anywhere; }
+.expedition-hud__waypoint-readouts { color: var(--exp-accent); }
+.expedition-hud__icon-action {
+  pointer-events: auto;
+  border: 1px solid var(--exp-border);
+  border-radius: 6px;
+  background: #152a31;
+  color: var(--exp-light);
+  cursor: pointer;
+  width: 32px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.expedition-hud__icon-action:hover { border-color: var(--exp-accent); }
+.expedition-hud__controls { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.expedition-hud__existing-controls { max-width: 100%; min-width: 0; pointer-events: auto; overflow-x: auto; scrollbar-width: thin; }
+.expedition-hud__existing-controls > * { min-width: 0; }
+.expedition-hud__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  pointer-events: none;
+}
+.expedition-hud__action {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid var(--exp-border);
+  border-radius: 6px;
+  background: var(--exp-panel);
+  color: var(--exp-light);
+  padding: 6px 8px;
+  min-height: 33px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 10px;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.expedition-hud__action:hover { border-color: var(--exp-accent); background: #16313a; }
+.expedition-hud__action[aria-pressed=true] { border-color: var(--exp-accent); color: var(--exp-accent); }
+.expedition-hud__action--exit { color: var(--exp-accent); border-color: #a9f3cb7c; }
+.expedition-hud__settings { position: relative; pointer-events: auto; }
+.expedition-hud__settings summary { list-style: none; }
+.expedition-hud__settings summary::-webkit-details-marker { display: none; }
+.expedition-hud__settings[open] summary { border-color: var(--exp-accent); color: var(--exp-accent); }
+.expedition-hud__action:focus-visible, .expedition-hud__icon-action:focus-visible, .expedition-hud__settings summary:focus-visible {
+  outline-offset: 3px; outline: 2px solid var(--exp-accent);
+}
+.expedition-hud__preferences {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: min(250px, calc(100vw - 24px));
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--exp-panel);
+  color: var(--exp-light);
+  border: 1px solid var(--exp-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px #0008;
+}
+.expedition-hud__setting label { display: flex; flex-direction: column; gap: 7px; }
+.expedition-hud__setting label > span { display: flex; justify-content: space-between; color: var(--exp-light); gap: 10px; font-size: 11px; }
+.expedition-hud__setting output { color: var(--exp-accent); }
+.expedition-hud__setting input { width: 100%; cursor: pointer; touch-action: pan-y; }
+.expedition-hud__setting p { color: var(--exp-muted); margin: 6px 0 0; font-size: 9px; }
+
+.expedition-hud__bottom { display: flex; flex-shrink: 0; justify-content: center; margin-top: auto; padding-bottom: 3px; min-width: 0; }
+.expedition-hud__hints {
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px 9px;
+  background: #07131ce6;
+  border: 1px solid var(--exp-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--exp-muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+.expedition-hud__hints span { white-space: nowrap; }
+.expedition-hud__hints kbd {
+  font: inherit;
+  color: var(--exp-light);
+  background: #a9f3cb10;
+  border: 1px solid #a9f3cb38;
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+.expedition-hud__hints b { color: var(--exp-light); font-weight: 500; }
+.expedition-hud__reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  height: 29px;
+  width: 29px;
+  pointer-events: none;
+  opacity: .6;
+}
+.expedition-hud__reticle span { position: absolute; background: #dcf4e7bb; box-shadow: 0 0 2px #0008; }
+.expedition-hud__reticle span:nth-child(1), .expedition-hud__reticle span:nth-child(2) { width: 1px; height: 5px; left: 14px; }
+.expedition-hud__reticle span:nth-child(1) { top: 0; }
+.expedition-hud__reticle span:nth-child(2) { bottom: 0; }
+.expedition-hud__reticle span:nth-child(3), .expedition-hud__reticle span:nth-child(4) { height: 1px; width: 5px; top: 14px; }
+.expedition-hud__reticle span:nth-child(3) { left: 0; }
+.expedition-hud__reticle span:nth-child(4) { right: 0; }
+.expedition-hud__reticle i { position: absolute; inset: 13px; border-radius: 50%; background: #f1ffe9; box-shadow: 0 0 3px #000a; }
+
+@media (max-width: 900px) {
+  .expedition-hud__top { grid-template-columns: minmax(0, 1fr); padding-top: 32px; gap: 5px; }
+  .expedition-hud__mission { padding: 6px 8px; gap: 4px; }
+  .expedition-hud__identity h2 { font-size: 15px; }
+  .expedition-hud__controls { gap: 4px; align-items: stretch; }
+  .expedition-hud__existing-controls { width: 100%; }
+  .expedition-hud__existing-controls > * { flex-wrap: nowrap; width: max-content; max-width: none; }
+  .expedition-hud__existing-controls > * > * { flex: 0 0 auto; }
+  .expedition-hud__actions { justify-content: flex-start; }
+  .expedition-hud__description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .expedition-hud__waypoint { padding-top: 5px; gap: 3px; }
+  .expedition-hud__telemetry { padding-top: 4px; gap: 3px 5px; }
+  .expedition-hud__readout--wide { flex-basis: auto; }
+}
+@media (max-width: 480px) {
+  .expedition-hud__eyebrow { font-size: 7px; letter-spacing: .08em; }
+  .expedition-hud__identity h2 { font-size: 14px; }
+  .expedition-hud__identity-main { gap: 5px; }
+  .expedition-hud__globe { width: 18px; }
+  .expedition-hud__heading { gap: 2px; }
+  .expedition-hud__waypoint-title h3 { font-size: 11px; }
+  .expedition-hud__readout { font-size: 9px; }
+  .expedition-hud__action { padding-inline: 5px; min-height: 33px; gap: 4px; font-size: 9px; }
+  .expedition-hud__preferences { position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(58px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); width: auto; max-width: 280px; margin-inline: auto; }
+  .expedition-hud__hints { font-size: 8px; padding: 3px 6px; gap: 2px 5px; }
+  .expedition-hud[data-touch=true] .expedition-hud__hints { max-width: min(94vw, 260px); }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .expedition-hud__top { grid-template-columns: minmax(220px, 39%) minmax(0, 1fr); gap: 6px; padding-top: 24px; }
+  .expedition-hud__mission { max-height: calc(100dvh - 100px); overflow-y: auto; }
+  .expedition-hud__description { display: none; }
+  .expedition-hud__hints { display: none; }
+}
+@media (pointer: coarse) {
+  .expedition-hud__action, .expedition-hud__icon-action { min-height: 38px; }
+  .expedition-hud__preferences input[type=range] { height: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .expedition-hud * { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+
+.expedition-hud__readout-label { color: var(--exp-muted); }
+
+/* With the labeled analog controls already visible, keep their thumb
+   targets completely unobstructed on compact or coarse-pointer displays.
+   Preserve the navigation instructions for assistive technologies. */
+@media (max-width: 900px), (pointer: coarse) {
+  .expedition-hud[data-touch=true] .expedition-hud__bottom {
+    position: relative;
+    height: 0;
+    padding: 0;
+  }
+  .expedition-hud[data-touch=true] .expedition-hud__hints {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

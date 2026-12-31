@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {createEarthAtmosphereFX, sampleEarthCloudNoise, buildEarthCloudVolume, earthCloudWeather, earthSkyLightFactors, earthCloudShadowAt} from './EarthAtmosphereFX';
+
+test('cloud volume is deterministic, tileable, and independently eroded',()=>{
+  const a=new Float32Array(3),b=new Float32Array(3);
+  sampleEarthCloudNoise(.23,.52,.75,a);
+  sampleEarthCloudNoise(1.23,-.48,1.75,b);
+  for(let i=0;i<3;i++)assert.ok(Math.abs(a[i]-b[i])<.0001);
+  assert.notEqual(a[0],a[1]);
+  const volume=buildEarthCloudVolume(16);
+  assert.equal(volume.length,16**3*4);
+  assert.equal(buildEarthCloudVolume(16),volume);
+  let min=255,max=0;
+  for(let i=0;i<volume.length;i+=4){min=Math.min(min,volume[i]);max=Math.max(max,volume[i]);}
+  assert.ok(max-min>75);
+  assert.throws(()=>buildEarthCloudVolume(2));
+});
+
+test('world-pinned weather repeats without a seam',()=>{
+  assert.ok(Math.abs(earthCloudWeather(12,35)-earthCloudWeather(9612,-9565))<.0001);
+  const cloud=earthCloudShadowAt(200,-400,2,.8);
+  assert.ok(cloud>=.64&&cloud<=1);
+});
+
+test('sunlight and sky exposure follow elevation',()=>{
+  const day=earthSkyLightFactors(.8),dusk=earthSkyLightFactors(.01),night=earthSkyLightFactors(-.6);
+  assert.ok(day.direct>.99&&day.daylight>.99&&day.night<.01);
+  assert.ok(dusk.twilight>.95&&dusk.direct<.1);
+  assert.ok(night.direct===0&&night.night===1);
+});
+
+test('Earth sky handle follows local sun, obeys quality/motion, disposes once',()=>{
+  const group=new THREE.Group();
+  const fx=createEarthAtmosphereFX(group,{quality:'low'});
+  assert.equal(group.children.length,1);
+  const base={sunDir:new THREE.Vector3(0,.8,-.6),walkX:12,walkZ:-35,observerHeight:20};
+  fx.update({...base,time:0});
+  fx.update({...base,time:.05,quality:'high'});
+  const uniforms=fx.mesh.material.uniforms;
+  assert.equal(uniforms.uQuality.value,2);
+  assert.ok(uniforms.uTime.value>.04);
+  const t=uniforms.uTime.value;
+  fx.update({...base,time:.1,reducedMotion:true});
+  assert.equal(uniforms.uTime.value,t);
+  const daylight=fx.lighting.sunIntensity;
+  fx.update({...base,time:.15,sunDir:new THREE.Vector3(0,-.6,-.8)});
+  assert.ok(fx.lighting.sunIntensity<daylight*.1);
+  fx.dispose();fx.dispose();
+  assert.equal(group.children.length,0);
+});

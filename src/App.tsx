@@ -68,7 +68,10 @@ import { PlanetIcon } from './components/PlanetIcon';
 import { SpotifyPlayerModal } from './components/SpotifyPlayerModal';
 import { FloatingLyricsOverlay } from './components/FloatingLyricsOverlay';
 import { SurfaceTouchControls } from './components/SurfaceTouchControls';
-import { createSurfaceWalker, getExplorationMode, getJumpImpulse, stepSurfaceWalker } from './scene/surfaceTraversal';
+import { createSurfaceWalker, getExplorationMode, stepSurfaceWalker, updateSurfaceLook, type SurfaceMovementInput, type SurfaceTraversalSample } from './scene/surfaceTraversal';
+import { sampleEarthTerrain } from './scene/earthTerrain';
+import { EXPEDITION_GOALS, createExpeditionState, visitExpeditionGoal, nextExpeditionGoal, expeditionVisitedCount, expeditionCompleteMask, expeditionBearing, expeditionBiome } from './scene/surfaceExpedition';
+import { ExpeditionHUD } from './components/ExpeditionHUD';
 import { CATACLYSM_PHASES, CATACLYSM_IMPACT_TIME, CATACLYSM_TOTAL, advanceCataclysm, cataclysmFrameAt, cataclysmCameraPose, ease, impactFlash, planetBlastScale } from './scene/cosmicCataclysm';
 import { createCosmicExplosionFX } from './scene/cosmicExplosionFX';
 import { CosmicEventHUD } from './components/CosmicEventHUD';
@@ -228,12 +231,50 @@ export default function App() {
   const surfaceFovRef = useRef<number>(74);
   const surfaceLonOffsetRef = useRef<number>(0);
   const surfaceWalkRef = useRef(createSurfaceWalker());
+  const readSurfaceSetting = (key: string, fallback: number, lo: number, hi: number) => {
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved === null) return fallback;
+      const value = Number(saved);
+      return Number.isFinite(value) ? Math.max(lo, Math.min(hi,value)) : fallback;
+    } catch { return fallback; }
+  };
+  const [surfaceSensitivity,setSurfaceSensitivity] = useState(()=>readSurfaceSetting('spacetest.surface.sensitivity',1,.5,2));
+  const [surfaceMotion,setSurfaceMotion] = useState(()=>readSurfaceSetting('spacetest.surface.motion',.65,0,1));
+  const surfaceSensitivityRef=useRef(surfaceSensitivity);
+  const surfaceMotionRef=useRef(surfaceMotion);
+  const nonEarthSurfaceTimeRef=useRef<'day'|'dusk'|'night'|'auto'>('dusk');
+  const [earthOrbitOverlay,setEarthOrbitOverlay]=useState(false);
+  const earthOrbitOverlayRef=useRef(false);
+  const [expedition,setExpedition]=useState(createExpeditionState);
+  const expeditionRef=useRef(expedition);
+  const [surfaceBiome,setSurfaceBiome]=useState('Pradaria alpina');
+  const surfaceBiomeRef=useRef('Pradaria alpina');
+  const surfaceSampleRef=useRef(sampleEarthTerrain(0,0));
+  const lastSurfaceSampleRef=useRef({x:Infinity,z:Infinity});
+  const expeditionBearingRef=useRef({distance:0,bearing:0,relative:0});
+  const surfaceMovementRef=useRef<SurfaceMovementInput>({forward:0,strafe:0,yaw:0,sprinting:false,crouching:false,vertical:0,gravityG:1,mode:'walk'});
+  const surfaceWaypointDistanceRef=useRef<HTMLSpanElement|null>(null);
+  const surfaceWaypointBearingRef=useRef<HTMLSpanElement|null>(null);
+  const surfaceWaypointProgressRef=useRef<HTMLSpanElement|null>(null);
+  const surfaceWaterTextRef=useRef<HTMLSpanElement|null>(null);
+  const surfaceStaminaTextRef=useRef<HTMLSpanElement|null>(null);
+  const surfaceStanceTextRef=useRef<HTMLSpanElement|null>(null);
+  const earthOverlayWasActiveRef=useRef(false);
+
   const surfaceCrouchRef = useRef(false);
   const [surfaceCrouchActive, setSurfaceCrouchActive] = useState(false);
   const [surfacePointerLocked, setSurfacePointerLocked] = useState(false);
+  const surfaceLockReleasedAtRef=useRef(-Infinity);
   const surfaceJumpQueuedRef = useRef(false);
   const surfaceGroundAtRef = useRef((x: number, z: number) => realSurfaceRef.current?.getGroundHeight(x, z) ?? 0);
   const surfaceCollisionRef = useRef((x: number, z: number) => realSurfaceRef.current?.isBlocked(x, z) ?? false);
+  const surfaceWaterAtRef=useRef((x:number,z:number)=>realSurfaceRef.current?.getWaterDepth?.(x,z)??0);
+  const surfaceTraversalSampleRef=useRef((x:number,z:number,out:SurfaceTraversalSample)=>{
+    const handle=realSurfaceRef.current;
+    if(handle?.getTraversalSample)handle.getTraversalSample(x,z,out);
+    else{out.height=handle?.getGroundHeight(x,z)??0;out.waterDepth=handle?.getWaterDepth?.(x,z)??0;}
+  });
   const surfaceDragRef = useRef<{ active: boolean; x: number; y: number }>({ active: false, x: 0, y: 0 });
   const surfacePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const surfacePinchDistRef = useRef<number | null>(null);
@@ -297,6 +338,8 @@ export default function App() {
   const [showZodiacal, setShowZodiacal] = useState<boolean>(true);
   const [showComets, setShowComets] = useState<boolean>(true);
   const [showSpacecraft, setShowSpacecraft] = useState<boolean>(true);
+  const surfaceLayerPreferencesRef=useRef({orbits:showOrbits,belts:showBelts,spacecraft:showSpacecraft});
+  useEffect(()=>{surfaceLayerPreferencesRef.current={orbits:showOrbits,belts:showBelts,spacecraft:showSpacecraft};},[showOrbits,showBelts,showSpacecraft]);
 
   // Cutscene state
   const [cutsceneActive, setCutsceneActive] = useState<boolean>(false);
@@ -618,6 +661,47 @@ export default function App() {
     }
   }, [uiVisible, isMusicModalOpen, isPhotoMode, cutsceneActive, scheduleIdleHide]);
 
+  const changeSurfaceSensitivity=useCallback((value:number)=>{
+    const next=THREE.MathUtils.clamp(value,.5,2);
+    surfaceSensitivityRef.current=next;setSurfaceSensitivity(next);
+    try{window.localStorage.setItem('spacetest.surface.sensitivity',String(next));}catch{/* settings remain in session */}
+  },[]);
+  const changeSurfaceMotion=useCallback((value:number)=>{
+    const next=THREE.MathUtils.clamp(value,0,1);
+    surfaceMotionRef.current=next;setSurfaceMotion(next);
+    try{window.localStorage.setItem('spacetest.surface.motion',String(next));}catch{/* settings remain in session */}
+  },[]);
+  const advanceExpedition=useCallback(()=>{
+    const next=nextExpeditionGoal(expeditionRef.current);
+    expeditionRef.current=next;setExpedition(next);
+  },[]);
+  const resetSurfaceWalker=useCallback(()=>{
+    surfaceWalkRef.current=createSurfaceWalker();
+    surfaceJumpQueuedRef.current=false;
+    surfaceCrouchRef.current=false;setSurfaceCrouchActive(false);
+    touchSprintRef.current=false;setTouchSprintActive(false);
+    touchMoveRef.current.x=touchMoveRef.current.y=0;
+    if(selectedBodyIdRef.current==='earth'){
+      surfaceAzimuthRef.current=0;surfaceYawRef.current=.50;surfacePitchRef.current=-.07;
+    }
+    audioRef.current?.playWhoosh();
+  },[]);
+  const configureSurfaceWorld=(id:string, previous?:string)=>{
+    if(id==='earth'){
+      if(previous!=='earth')nonEarthSurfaceTimeRef.current=surfaceTimeModeRef.current;
+      surfaceTimeModeRef.current='day';setSurfaceTimeMode('day');
+      surfaceYawRef.current=.50;surfacePitchRef.current=-.07;surfaceFovRef.current=78;
+      lastSurfaceSampleRef.current.x=lastSurfaceSampleRef.current.z=Infinity;
+      const next=createExpeditionState();expeditionRef.current=next;setExpedition(next);
+      const biome=expeditionBiome(surfaceSampleRef.current=sampleEarthTerrain(0,0,surfaceSampleRef.current));surfaceBiomeRef.current=biome;setSurfaceBiome(biome);
+      earthOrbitOverlayRef.current=false;setEarthOrbitOverlay(false);
+    }else{
+      surfaceFovRef.current=74;
+      if(previous==='earth'){surfaceTimeModeRef.current=nonEarthSurfaceTimeRef.current;setSurfaceTimeMode(nonEarthSurfaceTimeRef.current);}
+    }
+    surfaceLastUiUpdateRef.current=0;
+  };
+
   const triggerSurfaceJump = useCallback(() => {
     surfaceJumpQueuedRef.current = true;
   }, []);
@@ -632,6 +716,15 @@ export default function App() {
       // Mouse drag remains available when Pointer Lock is unsupported or denied.
     }
   }, []);
+
+  useEffect(()=>{
+    if(cameraMode!=='SURFACE'||(!isMusicModalOpen&&!isPhotoMode))return;
+    if(document.pointerLockElement===canvasRef.current)document.exitPointerLock?.();
+    freeFlyRef.current.keys={};
+    touchMoveRef.current.x=touchMoveRef.current.y=0;
+    touchSprintRef.current=false;setTouchSprintActive(false);
+    surfaceJumpQueuedRef.current=false;
+  },[cameraMode,isMusicModalOpen,isPhotoMode]);
 
   const toggleSurfaceCrouch = useCallback(() => {
     setSurfaceCrouchActive(prev => {
@@ -735,6 +828,7 @@ export default function App() {
     if (!data) return;
     setSelectedPhenomenon(null);
     setSelectedBody(data);
+    const previousBodyId=selectedBodyIdRef.current;
     selectedBodyIdRef.current = id;
     setPlanetPOV('DEFAULT');
     planetPOVRef.current = 'DEFAULT';
@@ -798,6 +892,8 @@ export default function App() {
         surfacePointersRef.current.clear();
         surfacePinchDistRef.current = null;
         setSurfaceGazeUp(false);
+        configureSurfaceWorld(id,previousBodyId);
+        if(cameraRef.current){cameraRef.current.fov=surfaceFovRef.current;cameraRef.current.updateProjectionMatrix();}
       } else {
         focusOnSelected(id);
       }
@@ -1014,6 +1110,9 @@ export default function App() {
     setSurfaceCrouchActive(false);
 
     const prevMode = cameraModeRef.current;
+    if(prevMode==='SURFACE' && mode!=='SURFACE' && selectedBodyIdRef.current==='earth'){
+      surfaceTimeModeRef.current=nonEarthSurfaceTimeRef.current;setSurfaceTimeMode(nonEarthSurfaceTimeRef.current);
+    }
     setCameraMode(mode);
     cameraModeRef.current = mode;
     audioRef.current?.playWhoosh();
@@ -1091,11 +1190,13 @@ export default function App() {
       setSurfaceGazeUp(false);
       setSurfacePanPaused(false);
       surfacePanPausedRef.current = false;
-      camera.fov = 74;
-      camera.near = 0.12;
+      configureSurfaceWorld(selectedBodyIdRef.current);
+      camera.fov = surfaceFovRef.current;
+      camera.near = selectedBodyIdRef.current==='earth'?.08:.12;
       camera.far = 75000;
       camera.updateProjectionMatrix();
       cameraOffsetRef.current.set(0, 0, 0);
+      canvasRef.current?.focus({preventScroll:true});
     } else if (mode === 'ECLIPSE' || mode === 'POLE' || mode === 'RINGS' || mode === 'DRONE' || mode === 'SYSTEM') {
       controls.enabled = false;
       cameraOffsetRef.current.set(0, 0, 0);
@@ -1165,11 +1266,12 @@ export default function App() {
     const controls = controlsRef.current;
 
     if (next) {
+      if(document.pointerLockElement===canvasRef.current)document.exitPointerLock?.();
       // Freeze orbital movement by default so the user can frame their shot cleanly
       setIsPaused(true);
       isPausedRef.current = true;
       cameraOffsetRef.current.set(0, 0, 0);
-      if (controls) {
+      if (controls && cameraModeRef.current!=='SURFACE') {
         controls.enabled = true;
         controls.enablePan = true;
         controls.screenSpacePanning = true;
@@ -1663,8 +1765,10 @@ export default function App() {
         if (e.code === 'Escape') { e.preventDefault(); handleRestoreSystem(); }
         return;
       }
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const element = e.target as HTMLElement | null;
+      if (element?.closest?.('input,textarea,select,[contenteditable=true]')) return;
+      if(element?.closest?.('button,a')&&(e.code==='Space'||e.code==='Enter'))return;
+      if(isMusicModalOpenRef.current && cameraModeRef.current==='SURFACE')return;
 
       if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       if (cameraModeRef.current === 'SURFACE' && e.code.startsWith('Arrow')) e.preventDefault();
@@ -1701,13 +1805,13 @@ export default function App() {
         handleSelectPlanet(prev.id, true);
         audioRef.current?.playHoloClick();
       } else if (e.code === 'KeyR' && cameraModeRef.current === 'SURFACE') {
-        surfaceWalkRef.current = createSurfaceWalker();
-        audioRef.current?.playWhoosh();
+        resetSurfaceWalker();
       } else if (e.code === 'Escape') {
         if (document.pointerLockElement === canvasRef.current) {
           document.exitPointerLock?.();
           return;
         }
+        if(cameraModeRef.current==='SURFACE'&&performance.now()-surfaceLockReleasedAtRef.current<250)return;
         if (isPhotoModeRef.current) {
           setIsPhotoMode(false);
           isPhotoModeRef.current = false;
@@ -1731,6 +1835,7 @@ export default function App() {
       surfaceJumpQueuedRef.current = false;
       surfacePointersRef.current.clear();
       surfacePinchDistRef.current = null;
+      surfaceDragRef.current.active=false;
     };
     window.addEventListener('blur', releaseMovement);
     document.addEventListener('visibilitychange', releaseMovement);
@@ -1833,7 +1938,7 @@ export default function App() {
     nebulaMaterialsRef.current = [];
 
     // Real-scene translucent atmospheric horizon rig for true 1st-person surface mode
-    const realSurface = createRealSurfaceHorizon(scene, SURFACE_PROFILES.earth);
+    const realSurface = createRealSurfaceHorizon(scene, SURFACE_PROFILES.earth,{softwareGl:isSoftwareGl});
     realSurfaceRef.current = realSurface;
 
     // Belts (Asteroid & Kuiper) with soft circular sprites & natural rock/ice color variation
@@ -2938,7 +3043,9 @@ export default function App() {
     // Real-scene 1st-person surface multi-touch free-look, pinch-to-zoom & scroll optical FOV zoom
     const handleSurfacePointerDown = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
-      if (document.pointerLockElement === canvas) return;
+      if (document.pointerLockElement === canvas || isMusicModalOpenRef.current) return;
+      canvas.focus({preventScroll:true});
+      if(e.pointerType==='mouse'&&e.button!==0)return;
       const ptrs = surfacePointersRef.current;
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       surfaceDragRef.current.active = true;
@@ -2951,9 +3058,10 @@ export default function App() {
     };
     const handleSurfacePointerMove = (e: PointerEvent) => {
       if (cameraModeRef.current !== 'SURFACE') return;
+      if(isMusicModalOpenRef.current)return;
       if (document.pointerLockElement === canvas && e.pointerType === 'mouse') {
-        surfaceYawRef.current += e.movementX * 0.0028;
-        surfacePitchRef.current = THREE.MathUtils.clamp(surfacePitchRef.current - e.movementY * 0.0028, -1.48, 1.48);
+        const next=updateSurfaceLook(surfaceYawRef.current,surfacePitchRef.current,e.movementX,e.movementY,surfaceSensitivityRef.current,'mouse');
+        surfaceYawRef.current=next.yaw;surfacePitchRef.current=next.pitch;
         return;
       }
       const ptrs = surfacePointersRef.current;
@@ -2962,7 +3070,7 @@ export default function App() {
       const prevPt = ptrs.get(e.pointerId)!;
       const dx = e.clientX - prevPt.x;
       const dy = e.clientY - prevPt.y;
-      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      prevPt.x=e.clientX;prevPt.y=e.clientY;
 
       if (ptrs.size >= 2) {
         const pts = Array.from(ptrs.values());
@@ -2979,14 +3087,8 @@ export default function App() {
         return;
       }
 
-      const lookSens = e.pointerType === 'touch' ? 0.0062 : 0.0044;
-      const pitchSens = e.pointerType === 'touch' ? 0.0058 : 0.0042;
-      surfaceYawRef.current -= dx * lookSens;
-      surfacePitchRef.current = THREE.MathUtils.clamp(
-        surfacePitchRef.current + dy * pitchSens,
-        -1.48,
-        1.48
-      );
+      const next=updateSurfaceLook(surfaceYawRef.current,surfacePitchRef.current,dx,dy,surfaceSensitivityRef.current,e.pointerType==='touch'?'touch':'drag');
+      surfaceYawRef.current=next.yaw;surfacePitchRef.current=next.pitch;
     };
     const handleSurfacePointerUp = (e: PointerEvent) => {
       const ptrs = surfacePointersRef.current;
@@ -3011,7 +3113,9 @@ export default function App() {
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('click', handleCanvasClick);
     const handleSurfacePointerLock = () => {
-      setSurfacePointerLocked(document.pointerLockElement === canvas);
+      const locked=document.pointerLockElement===canvas;
+      setSurfacePointerLocked(locked);
+      if(!locked && cameraModeRef.current==='SURFACE'){surfaceLockReleasedAtRef.current=performance.now();freeFlyRef.current.keys={};surfaceJumpQueuedRef.current=false;}
       surfacePointersRef.current.clear();
       surfacePinchDistRef.current = null;
     };
@@ -3695,6 +3799,22 @@ export default function App() {
 
       // Camera Mode Handlers (zero-GC scratch vectors + frame-rate-independent exponential damping)
       const cMode = cameraModeRef.current;
+      const isEarthSurface=cMode==='SURFACE'&&selectedBodyIdRef.current==='earth';
+      if(!cutsceneRef.current.active&&(isEarthSurface || earthOverlayWasActiveRef.current)){
+        const prefs=surfaceLayerPreferencesRef.current;
+        const showTrail=isEarthSurface?earthOrbitOverlayRef.current:prefs.orbits;
+        orbitLinesMapRef.current.forEach(l=>{l.visible=showTrail;});
+        orbitBeamsMapRef.current.forEach(l=>{l.visible=showTrail;});
+        if(asteroidBeltRef.current)asteroidBeltRef.current.visible=!isEarthSurface&&prefs.belts;
+        if(asteroidRocksRef.current)asteroidRocksRef.current.visible=!isEarthSurface&&prefs.belts;
+        if(kuiperBeltRef.current)kuiperBeltRef.current.visible=!isEarthSurface&&prefs.belts;
+        if(axisGuideRef.current)axisGuideRef.current.group.visible=!isEarthSurface&&showAxisGuidesRef.current;
+        if(isEarthSurface!==earthOverlayWasActiveRef.current)spacecraftPackRef.current?.setSpacecraftVisible(!isEarthSurface&&prefs.spacecraft);
+        const earthMesh=planetsMapRef.current.get('earth')?.mesh;
+        const localOrbit=earthMesh?.getObjectByName('moon-orbit-line');if(localOrbit)localOrbit.visible=showTrail;
+        if(issPivotRef.current)issPivotRef.current.visible=!isEarthSurface;
+        earthOverlayWasActiveRef.current=isEarthSurface;
+      }
       const damp = (rate: number) => 1 - Math.exp(-rate * delta);
       const smoothFov = (targetFov: number, rate = 4.5) => {
         if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -4052,8 +4172,9 @@ export default function App() {
         const rad = camProfile.visualRadius;
 
         // Crisp depth precision for 1.5km planetary horizon + crystal-clear 75km deep space
-        if (Math.abs(camera.near - 0.12) > 0.005) {
-          camera.near = 0.12;
+        const surfaceNear=activeId==='earth'?.08:.12;
+        if (Math.abs(camera.near - surfaceNear) > 0.005) {
+          camera.near = surfaceNear;
           camera.updateProjectionMatrix();
         }
         if (scene.fog instanceof THREE.FogExp2 && Math.abs(scene.fog.density - 0.000005) > 0.000001) {
@@ -4099,62 +4220,69 @@ export default function App() {
           }
         }
 
-        // --- Walkable Physics (WASD/Arrows + Analog Touch Joystick, Shift/Touch sprint, Space/Touch jump!) ---
-        const ks = freeFlyRef.current.keys;
-        const wk = surfaceWalkRef.current;
-        const tm = touchMoveRef.current;
-        const isSprint = Boolean(
-          ks['ShiftLeft'] ||
-            ks['ShiftRight'] ||
-            touchSprintRef.current
-        );
-        const gravG = getWorldGravityG(activeId);
-        const footKind = getFootstepSurfaceKind(surfProfile);
-
-        // Optional Q/E camera yaw rotation for keyboard-only explorers
-        if (ks['KeyQ']) surfaceYawRef.current -= delta * 1.45;
-        if (ks['KeyE']) surfaceYawRef.current += delta * 1.45;
-
-        const yaw = surfaceYawRef.current + surfaceAzimuthRef.current;
-        const kbFwd = (ks['KeyW'] || ks['ArrowUp'] ? 1 : 0) - (ks['KeyS'] || ks['ArrowDown'] ? 1 : 0);
-        const kbStrafe = (ks['KeyD'] || ks['ArrowRight'] ? 1 : 0) - (ks['KeyA'] || ks['ArrowLeft'] ? 1 : 0);
-        const explorationMode = getExplorationMode(surfProfile);
-        const isWalk = explorationMode === 'walk';
-        const crouching = Boolean(ks['ControlLeft'] || ks['ControlRight'] || ks['KeyC'] || surfaceCrouchRef.current);
+        // Stable player input and short physics substeps, independent of orbit playback speed.
+        const ks=freeFlyRef.current.keys,wk=surfaceWalkRef.current,tm=touchMoveRef.current;
+        const isEarth=activeId==='earth';
+        const inputSuspended=isMusicModalOpenRef.current || isPhotoModeRef.current;
+        const stepDelta=Math.min(Math.max(0,rawDelta),.10);
+        const gravG=getWorldGravityG(activeId);
+        const explorationMode=getExplorationMode(surfProfile);
+        const isWalk=explorationMode==='walk';
+        if(!inputSuspended){
+          if(ks['KeyQ'])surfaceYawRef.current-=stepDelta*1.55*surfaceSensitivityRef.current;
+          if(ks['KeyE'])surfaceYawRef.current+=stepDelta*1.55*surfaceSensitivityRef.current;
+        }
+        const yaw=surfaceYawRef.current+surfaceAzimuthRef.current;
+        const kbFwd=(ks['KeyW']||ks['ArrowUp']?1:0)-(ks['KeyS']||ks['ArrowDown']?1:0);
+        const kbStrafe=(ks['KeyD']||ks['ArrowRight']?1:0)-(ks['KeyA']||ks['ArrowLeft']?1:0);
+        const input=surfaceMovementRef.current;
+        input.forward=inputSuspended?0:kbFwd+tm.y;input.strafe=inputSuspended?0:kbStrafe+tm.x;input.yaw=yaw;
+        input.sprinting=!inputSuspended&&Boolean(ks['ShiftLeft']||ks['ShiftRight']||touchSprintRef.current);
+        input.crouching=!inputSuspended&&Boolean(ks['ControlLeft']||ks['ControlRight']||ks['KeyC']||surfaceCrouchRef.current);
+        input.gravityG=gravG;input.mode=explorationMode;input.realistic=isEarth;input.jumpRequested=!inputSuspended&&surfaceJumpQueuedRef.current;
+        input.vertical=inputSuspended?0:(ks['Space']?1:0)-(input.crouching?1:0);
+        surfaceJumpQueuedRef.current=false;
         realSurfaceRef.current?.setWorld(surfProfile);
-        if (surfaceJumpQueuedRef.current) {
-          surfaceJumpQueuedRef.current = false;
-          if (isWalk && wk.grounded && wk.initialized) {
-            wk.vy = getJumpImpulse(gravG);
-            wk.grounded = false;
-            audioRef.current?.playFootstep(footKind, true);
-          } else if (!isWalk) {
-            wk.altitude = THREE.MathUtils.clamp(wk.altitude + 6, 6, 90);
-          }
+        const previousDistance=wk.distance;
+        const impact=stepSurfaceWalker(wk,input,stepDelta,surfaceGroundAtRef.current,surfaceCollisionRef.current,
+          isEarth?surfaceWaterAtRef.current:undefined,isEarth?surfaceTraversalSampleRef.current:undefined);
+        let footKind:Parameters<CosmicAudioEngine['playFootstep']>[0]=getFootstepSurfaceKind(surfProfile);
+        if(isEarth){
+          const last=lastSurfaceSampleRef.current;
+          if(Math.hypot(wk.x-last.x,wk.z-last.z)>.45){sampleEarthTerrain(wk.x,wk.z,surfaceSampleRef.current);last.x=wk.x;last.z=wk.z;}
+          const sample=surfaceSampleRef.current;
+          footKind=wk.waterDepth>.075?'water':sample.snow>.55?'ice':sample.trailWeight>.40?'gravel':sample.rockiness>.5?'rock':'grass';
         }
-        const impact = stepSurfaceWalker(wk, {
-          forward: kbFwd + tm.y, strafe: kbStrafe + tm.x, yaw,
-          sprinting: isSprint, crouching, gravityG: gravG, mode: explorationMode,
-          vertical: (ks['Space'] ? 1 : 0) - (crouching ? 1 : 0)
-        }, delta, surfaceGroundAtRef.current, surfaceCollisionRef.current);
-        if (impact > 2.2) audioRef.current?.playJumpLand(Math.min(1, impact / 12), footKind);
+        if(wk.justJumped)audioRef.current?.playFootstep(footKind,false);
+        if(impact>2.0)audioRef.current?.playJumpLand(Math.min(1,impact/10),footKind);
 
-        // Footfalls and camera motion follow distance, not elapsed time.
-        const horizSpeed = Math.hypot(wk.vx, wk.vz);
-        if (isWalk && wk.grounded && horizSpeed > 0.55) {
-          const strideLength = crouching ? 0.64 : isSprint ? 1.8 : 1.25;
-          wk.stridePhase += delta * horizSpeed / strideLength * Math.PI * 2;
-          const sinS = Math.sin(wk.stridePhase);
-          if (wk.prevSinStride <= 0 && sinS > 0) audioRef.current?.playFootstep(footKind, isSprint);
-          wk.prevSinStride = sinS;
-          const bobAmp = crouching ? 0.025 : isSprint ? 0.065 : 0.035;
-          wk.headBob = THREE.MathUtils.damp(wk.headBob, prefersReducedMotion ? 0 : Math.abs(sinS) * bobAmp, 14, delta);
-        } else {
-          wk.headBob = THREE.MathUtils.damp(wk.headBob, 0, 10, delta);
-          wk.prevSinStride = 0;
+        // Foot contact, roll and bob are tied to actual traversed distance, not key presses.
+        const horizSpeed=Math.hypot(wk.vx,wk.vz),isSprint=wk.sprinting,crouching=wk.crouching;
+        const travelled=Math.max(0,wk.distance-previousDistance);
+        const motionAmount=prefersReducedMotion?0:isEarth?surfaceMotionRef.current:1;
+        let lateralSway=0,viewRoll=0;
+        if(isWalk&&wk.grounded&&travelled>.0001&&horizSpeed>.24){
+          const strideLength=isEarth?(wk.waterDepth>.075?.84:crouching?.44:isSprint?1.08:.72):(crouching?.64:isSprint?1.8:1.25);
+          const prevCycle=Math.floor(wk.stridePhase/(Math.PI*2));
+          wk.stridePhase+=travelled/strideLength*Math.PI*2;
+          const cycle=Math.floor(wk.stridePhase/(Math.PI*2));
+          if(cycle>prevCycle)audioRef.current?.playFootstep(footKind,isSprint);
+          const gait=Math.sin(wk.stridePhase);
+          const bobAmp=(crouching?.022:isSprint?.055:.037)*motionAmount;
+          wk.headBob=THREE.MathUtils.damp(wk.headBob,(1-Math.cos(wk.stridePhase))*bobAmp*.5,15,stepDelta);
+          lateralSway=gait*(crouching?.012:isSprint?.033:.021)*motionAmount;
+          viewRoll=gait*(isSprint?.009:.005)*motionAmount;
+        }else if(isEarth&&wk.swimming){
+          wk.headBob=THREE.MathUtils.damp(wk.headBob,Math.sin(elapsedReal*2.0)*.018*motionAmount,5,stepDelta);
+          lateralSway=Math.sin(elapsedReal*1.0)*.014*motionAmount;
+        }else{
+          wk.headBob=THREE.MathUtils.damp(wk.headBob,0,14,stepDelta);
         }
-        const targetFov = THREE.MathUtils.clamp(surfaceFovRef.current + (!prefersReducedMotion && isSprint && horizSpeed > 5 ? 3 : 0), 18, 98);
-        smoothFov(targetFov, 6.2);
+        // Compact yaw values after hours of keyboard exploration.
+        if(Math.abs(wk.stridePhase)>Math.PI*20000)wk.stridePhase%=Math.PI*2;
+        const fovBoost=isSprint&&horizSpeed>3.2?3.3*motionAmount:0;
+        const targetFov=THREE.MathUtils.clamp(surfaceFovRef.current+fovBoost,18,98);
+        smoothFov(targetFov,7.5);
 
         selectedObj.mesh.getWorldPosition(_scratchB);
 
@@ -4177,10 +4305,10 @@ export default function App() {
 
         const modeT = surfaceTimeModeRef.current;
         // Walking far actually rotates your planet position subtly beneath the real stars & Sun!
-        const hikeTiltLon = THREE.MathUtils.clamp(wk.z * -0.00055, -1.2, 1.2);
-        const hikeTiltLat = THREE.MathUtils.clamp(wk.x * 0.00045, -0.8, 0.8);
+        const hikeTiltLon=isEarth?wk.z*-1.57e-7:THREE.MathUtils.clamp(wk.z*-0.00055,-1.2,1.2);
+        const hikeTiltLat=isEarth?wk.x*1.57e-7:THREE.MathUtils.clamp(wk.x*.00045,-.8,.8);
         let elevRad = THREE.MathUtils.degToRad(5.5);
-        if (modeT === 'day') elevRad = THREE.MathUtils.degToRad(32) + hikeTiltLon;
+        if (modeT === 'day') elevRad = THREE.MathUtils.degToRad(isEarth?41:32) + hikeTiltLon;
         else if (modeT === 'dusk') elevRad = THREE.MathUtils.degToRad(5.5) + hikeTiltLon;
         else if (modeT === 'night') elevRad = THREE.MathUtils.degToRad(-28) + hikeTiltLon;
         else {
@@ -4201,6 +4329,7 @@ export default function App() {
         const surfaceR = activeId === 'sun' ? rad * 1.15 : rad * 1.045;
         // Anchor horizon rig directly on planet surface; raise camera eyes above ground height + jump + bob!
         camera.position.copy(_scratchB).addScaledVector(localUp, surfaceR);
+        const eyeOffset=(isEarth?wk.cameraY:wk.y)+wk.eyeHeight+wk.headBob+wk.landingOffset*motionAmount;
 
         if (realSurfaceRef.current) {
           realSurfaceRef.current.setVisible(true);
@@ -4211,7 +4340,9 @@ export default function App() {
             sunDir,
             wk.x,
             wk.z,
-            surfacePanPausedRef.current
+            surfacePanPausedRef.current,
+            eyeOffset,
+            isSoftwareGl || graphicsQualityRef.current==='LOW'?'low':graphicsQualityRef.current==='MEDIUM'?'medium':'high'
           );
           if (elapsedReal - surfaceLastUiUpdateRef.current > 0.22) {
             surfaceLastUiUpdateRef.current = elapsedReal;
@@ -4230,7 +4361,29 @@ export default function App() {
             }
             if (surfaceWalkerStatsRef.current) {
               const altitude = isWalk ? wk.y - telem.groundY : wk.altitude;
-              surfaceWalkerStatsRef.current.innerText = `${isWalk ? 'Solo' : 'Alt'} +${Math.max(0, altitude).toFixed(1)} m · ${horizSpeed.toFixed(1)} m/s · ${Math.round(wk.distance)} m`;
+              surfaceWalkerStatsRef.current.innerText = isEarth?`Alt. local ${telem.groundY>=0?'+':''}${telem.groundY.toFixed(1)} m · ${horizSpeed.toFixed(1)} m/s · ${Math.round(wk.distance)} m`:`${isWalk ? 'Solo' : 'Alt'} +${Math.max(0, altitude).toFixed(1)} m · ${horizSpeed.toFixed(1)} m/s · ${Math.round(wk.distance)} m`;
+            }
+            if(isEarth){
+              const biome=expeditionBiome(surfaceSampleRef.current);
+              if(biome!==surfaceBiomeRef.current){surfaceBiomeRef.current=biome;setSurfaceBiome(biome);}
+              const updated=visitExpeditionGoal(expeditionRef.current,wk.x,wk.z);
+              if(updated!==expeditionRef.current){expeditionRef.current=updated;setExpedition(updated);audioRef.current?.playHoloClick();}
+              const complete=updated.visited===expeditionCompleteMask;
+              const target=EXPEDITION_GOALS[updated.active];
+              if(!complete&&target){
+                const b=expeditionBearing(wk.x,wk.z,target.x,target.z,yaw,expeditionBearingRef.current);
+                const dirs=['N','NE','L','SE','S','SO','O','NO'];
+                const relative=Math.abs(b.relative)<22?'à frente':Math.abs(b.relative)>150?'atrás':b.relative>0?'à direita':'à esquerda';
+                if(surfaceWaypointDistanceRef.current)surfaceWaypointDistanceRef.current.textContent=`${Math.round(b.distance)} m`;
+                if(surfaceWaypointBearingRef.current)surfaceWaypointBearingRef.current.textContent=`${dirs[Math.round(b.bearing/45)%8]} ${Math.round(b.bearing)%360}° · ${relative}`;
+              }else{
+                if(surfaceWaypointDistanceRef.current)surfaceWaypointDistanceRef.current.textContent='Rota concluída';
+                if(surfaceWaypointBearingRef.current)surfaceWaypointBearingRef.current.textContent='Explore livremente';
+              }
+              if(surfaceWaypointProgressRef.current)surfaceWaypointProgressRef.current.textContent=`${expeditionVisitedCount(updated.visited)}/${EXPEDITION_GOALS.length} locais`;
+              if(surfaceWaterTextRef.current)surfaceWaterTextRef.current.textContent=wk.swimming?'A nado':wk.waterDepth>.075?`Vau ${wk.waterDepth.toFixed(1)} m`:'Solo seco';
+              if(surfaceStaminaTextRef.current)surfaceStaminaTextRef.current.textContent=`${Math.round(wk.stamina*100)}%`;
+              if(surfaceStanceTextRef.current)surfaceStanceTextRef.current.textContent=wk.swimming?'Nadando':!wk.grounded?'No ar':crouching?'Agachado':isSprint?'Correndo':horizSpeed>.18?'Caminhando':'Parado';
             }
             if (surfaceBaseDistRef.current) {
               surfaceBaseDistRef.current.innerText = `Base ${Math.round(telem.landmarkDistM)}m`;
@@ -4255,8 +4408,7 @@ export default function App() {
           }
         }
 
-        // Apply player eye height (2.15m) + actual terrain height + jump + head-bob along planet zenith normal
-        const eyeOffset = wk.y + wk.eyeHeight + wk.headBob;
+        // Smooth grounded eye height and camera motion along planet zenith.
         camera.position.addScaledVector(localUp, eyeOffset);
 
         // Lock look basis directly to the terrain rig quaternion so WASD walks straight toward
@@ -4267,7 +4419,8 @@ export default function App() {
           fwd0.applyQuaternion(realSurfaceRef.current.group.quaternion).normalize();
           right0.applyQuaternion(realSurfaceRef.current.group.quaternion).normalize();
         }
-        const pitch = surfacePitchRef.current;
+        if(lateralSway!==0)camera.position.addScaledVector(right0,lateralSway);
+        const pitch=surfacePitchRef.current;
         const cosP = Math.cos(pitch);
         const lookDir = _surfLookDir
           .copy(fwd0).multiplyScalar(Math.cos(yaw) * cosP)
@@ -4275,8 +4428,9 @@ export default function App() {
           .addScaledVector(localUp, Math.sin(pitch))
           .normalize();
 
-        cameraRollRef.current = 0;
+        cameraRollRef.current=0;
         camera.up.copy(localUp);
+        if(viewRoll!==0)camera.up.applyAxisAngle(lookDir,viewRoll).normalize();
         camera.lookAt(
           camera.position.x + lookDir.x * 200,
           camera.position.y + lookDir.y * 200,
@@ -4785,6 +4939,8 @@ export default function App() {
       {/* WebGL 3D Canvas */}
       <canvas
         ref={canvasRef}
+        tabIndex={-1}
+        aria-label="Visualização tridimensional do SpaceTest"
         id="webgl-canvas"
         style={photoRoll !== 0 ? { transform: `rotate(${photoRoll}deg) scale(1.06)` } : undefined}
         className="absolute top-0 left-0 w-full h-full z-0 transition-transform duration-150 touch-none"
@@ -7158,14 +7314,148 @@ export default function App() {
       {/* Minimal Real-Scene 1st-Person Planetary Surface HUD (keeps the live Solar System visible overhead) */}
       {cameraMode === 'SURFACE' && !cutsceneActive && !isPhotoMode && (() => {
         const activeSurf = SURFACE_PROFILES[selectedBody.id] || SURFACE_PROFILES.earth;
+        const surfaceToolbar=(
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#080d18]/90 border border-white/12 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[10px]">
+                {(
+                  [
+                    ['day', 'Dia'],
+                    ['dusk', 'Crepúsculo'],
+                    ['night', 'Noite'],
+                    ['auto', 'Auto']
+                  ] as const
+                ).map(([tMode, label]) => (
+                  <button
+                    key={tMode}
+                    onClick={() => {
+                      setSurfaceTimeMode(tMode);
+                      surfaceTimeModeRef.current = tMode;
+                      audioRef.current?.playHoloClick();
+                    }}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                      surfaceTimeMode === tMode
+                        ? 'bg-white text-[#090e18] font-medium'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <div className="w-px h-3.5 bg-white/12 mx-0.5" />
+                <button
+                  onClick={() => {
+                    const nextUp = !surfaceGazeUp;
+                    setSurfaceGazeUp(nextUp);
+                    surfacePitchRef.current = nextUp ? 1.12 : activeSurf.id==='earth'?-.07:.18;
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Alternar entre olhar o horizonte ou o zênite"
+                >
+                  {surfaceGazeUp ? 'Horizonte' : 'Céu ↑'}
+                </button>
+                <button
+                  onClick={() => {
+                    surfaceFovRef.current = surfaceFovRef.current < 42 ? activeSurf.id==='earth'?78:74 : 28;
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Zoom telescópio para ver planetas e anéis em detalhe"
+                >
+                  Zoom
+                </button>
+                {activeSurf.id!=='earth' && <button
+                  onClick={resetSurfaceWalker}
+                  className="px-2 py-1 rounded-lg text-amber-200 hover:bg-amber-200/12 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  title="Voltar à Base / Sonda [R]"
+                >
+                  Base
+                </button>}
+                <button
+                  onClick={() => {
+                    if(activeSurf.id==='earth'){
+                      const nextVal=!earthOrbitOverlayRef.current;
+                      earthOrbitOverlayRef.current=nextVal;setEarthOrbitOverlay(nextVal);
+                      audioRef.current?.playHoloClick();return;
+                    }
+                    const nextVal = !showOrbits;
+                    setShowOrbits(nextVal);
+                    orbitLinesMapRef.current.forEach(l => {
+                      l.visible = nextVal;
+                    });
+                    orbitBeamsMapRef.current.forEach(b => {
+                      b.visible = nextVal;
+                    });
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    (activeSurf.id==='earth'?earthOrbitOverlay:showOrbits)
+                      ? 'bg-white/14 text-white font-medium'
+                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                  }`}
+                >
+                  {activeSurf.id==='earth'?'Trajetórias':'Órbitas'}
+                </button>
+                {activeSurf.id!=='earth' && <button
+                  id="btn-surface-mouse"
+                  onClick={toggleSurfacePointerLock}
+                  className="hidden md:block px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 transition-colors"
+                  title="Ativar visão FPS com mouse [V]"
+                  aria-pressed={surfacePointerLocked}
+                >
+                  {surfacePointerLocked ? 'Soltar mouse' : 'Visão FPS'}
+                </button>}
+                <button
+                  id="btn-surface-touch"
+                  onClick={() => {
+                    setShowTouchControls(prev => !prev);
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    showTouchControls
+                      ? 'bg-sky-200/20 text-sky-100 font-medium'
+                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                  }`}
+                  title="Mostrar ou ocultar controles por toque"
+                >
+                  Touch
+                </button>
+                <button
+                  onClick={() => {
+                    setIsPaused(prev => !prev);
+                    setSurfacePanPaused(prev => !prev);
+                    audioRef.current?.playHoloClick();
+                  }}
+                  className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-100 hover:bg-white/12 transition-colors cursor-pointer text-[9px]"
+                  title={isPaused ? 'Retomar' : 'Pausar'}
+                  aria-label={isPaused ? 'Retomar' : 'Pausar'}
+                >
+                  {isPaused ? '▶' : '⏸'}
+                </button>
+              </div>
+        );
         return (
           <div
             id="surface-hud"
             className={`absolute inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 transition-opacity duration-500 ${
-              uiVisible && !isIdleHidden ? 'opacity-100' : 'opacity-0'
+              uiVisible && !isIdleHidden ? 'opacity-100 visible' : 'opacity-0 invisible'
             }`}
           >
-            {/* Top Bar */}
+            {/* Earth has a dedicated expedition visor; other worlds retain EVA/sonde HUD. */}
+            {activeSurf.id==='earth'?(
+              <ExpeditionHUD location="Vale alpino" biome={surfaceBiome} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution}
+                sensitivity={surfaceSensitivity} onSensitivityChange={changeSurfaceSensitivity}
+                motion={surfaceMotion} onMotionChange={changeSurfaceMotion}
+                telemetryRefs={{compass:surfaceCompassRef,stats:surfaceWalkerStatsRef,base:surfaceBaseDistRef,phase:surfacePhaseTextRef,elevation:surfaceElevTextRef,
+                  waypointDistance:surfaceWaypointDistanceRef,waypointBearing:surfaceWaypointBearingRef,waypointProgress:surfaceWaypointProgressRef,water:surfaceWaterTextRef,stamina:surfaceStaminaTextRef,stance:surfaceStanceTextRef}}
+                waypoint={{name:expedition.visited===expeditionCompleteMask?'Rota concluída':EXPEDITION_GOALS[expedition.active].label,
+                  description:expedition.visited===expeditionCompleteMask?'Todos os locais foram visitados. Explore o vale livremente.':EXPEDITION_GOALS[expedition.active].description,
+                  count:expeditionVisitedCount(expedition.visited),total:EXPEDITION_GOALS.length}}
+                onNextWaypoint={advanceExpedition} onReset={resetSurfaceWalker}
+                onPointerLock={toggleSurfacePointerLock} pointerLocked={surfacePointerLocked}
+                onExit={()=>handleChangeCameraMode('ORBITAL')} onPhoto={handleTogglePhotoMode} onToggleClean={toggleUi}>
+                {surfaceToolbar}
+              </ExpeditionHUD>
+            ):(
             <div className="flex flex-wrap items-start justify-between gap-2">
               {/* Top-left: Return + Planet Atmospheric & Live Explorer Readout */}
               <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
@@ -7212,123 +7502,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Top-right: Time-of-day, Gaze, Zoom, Base, Orbits & Pause */}
-              <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#080d18]/90 border border-white/12 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[10px]">
-                {(
-                  [
-                    ['day', 'Dia'],
-                    ['dusk', 'Crepúsculo'],
-                    ['night', 'Noite'],
-                    ['auto', 'Auto']
-                  ] as const
-                ).map(([tMode, label]) => (
-                  <button
-                    key={tMode}
-                    onClick={() => {
-                      setSurfaceTimeMode(tMode);
-                      surfaceTimeModeRef.current = tMode;
-                      audioRef.current?.playHoloClick();
-                    }}
-                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                      surfaceTimeMode === tMode
-                        ? 'bg-white text-[#090e18] font-medium'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <div className="w-px h-3.5 bg-white/12 mx-0.5" />
-                <button
-                  onClick={() => {
-                    const nextUp = !surfaceGazeUp;
-                    setSurfaceGazeUp(nextUp);
-                    surfacePitchRef.current = nextUp ? 1.12 : 0.18;
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                  title="Alternar entre olhar o horizonte ou o zênite"
-                >
-                  {surfaceGazeUp ? 'Horizonte' : 'Céu ↑'}
-                </button>
-                <button
-                  onClick={() => {
-                    surfaceFovRef.current = surfaceFovRef.current < 42 ? 74 : 28;
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className="px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                  title="Zoom telescópio para ver planetas e anéis em detalhe"
-                >
-                  Zoom
-                </button>
-                <button
-                  onClick={() => {
-                    surfaceWalkRef.current = createSurfaceWalker();
-                    audioRef.current?.playWhoosh();
-                  }}
-                  className="px-2 py-1 rounded-lg text-amber-200 hover:bg-amber-200/12 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                  title="Voltar à Base / Sonda [R]"
-                >
-                  Base
-                </button>
-                <button
-                  onClick={() => {
-                    const nextVal = !showOrbits;
-                    setShowOrbits(nextVal);
-                    orbitLinesMapRef.current.forEach(l => {
-                      l.visible = nextVal;
-                    });
-                    orbitBeamsMapRef.current.forEach(b => {
-                      b.visible = nextVal;
-                    });
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    showOrbits
-                      ? 'bg-white/14 text-white font-medium'
-                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
-                  }`}
-                >
-                  Órbitas
-                </button>
-                <button
-                  id="btn-surface-mouse"
-                  onClick={toggleSurfacePointerLock}
-                  className="hidden md:block px-2 py-1 rounded-lg text-slate-200 hover:bg-white/10 transition-colors"
-                  title="Ativar visão FPS com mouse [V]"
-                  aria-pressed={surfacePointerLocked}
-                >
-                  {surfacePointerLocked ? 'Soltar mouse' : 'Visão FPS'}
-                </button>
-                <button
-                  id="btn-surface-touch"
-                  onClick={() => {
-                    setShowTouchControls(prev => !prev);
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    showTouchControls
-                      ? 'bg-sky-200/20 text-sky-100 font-medium'
-                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
-                  }`}
-                  title="Mostrar ou ocultar controles por toque"
-                >
-                  Touch
-                </button>
-                <button
-                  onClick={() => {
-                    setIsPaused(prev => !prev);
-                    setSurfacePanPaused(prev => !prev);
-                    audioRef.current?.playHoloClick();
-                  }}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-100 hover:bg-white/12 transition-colors cursor-pointer text-[9px]"
-                  title={isPaused ? 'Retomar' : 'Pausar'}
-                  aria-label={isPaused ? 'Retomar' : 'Pausar'}
-                >
-                  {isPaused ? '▶' : '⏸'}
-                </button>
-              </div>
-            </div>
+              {surfaceToolbar}
+            </div>)}
 
             {/* Tactile Multi-Touch Analog Joystick & Action Buttons */}
             <SurfaceTouchControls
@@ -7345,7 +7520,7 @@ export default function App() {
 
             {/* Bottom-center: Explorer Controls Hint + Planet Teleporter Dock */}
             <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
-              <ExplorationHUD variant="surface" target={activeSurf.name} mode="SURFACE" site={activeSurf.surfaceTag} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution} explorationMode={getExplorationMode(activeSurf)} />
+              {activeSurf.id!=='earth'&&<ExplorationHUD variant="surface" target={activeSurf.name} mode="SURFACE" site={activeSurf.surfaceTag} touch={showTouchControls} quality={graphicsQuality} adaptive={adaptiveResolution} explorationMode={getExplorationMode(activeSurf)} />}
               <div
                 id="surface-world-dock"
                 className="flex items-center gap-0.5 p-1 rounded-2xl bg-[#080d18]/92 border border-white/12 shadow-[0_10px_28px_rgba(0,0,0,0.5)] max-w-[95vw] overflow-x-auto no-scrollbar"
